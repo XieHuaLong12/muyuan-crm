@@ -17,7 +17,7 @@ const pages = {
   'data-quality':{title:'数据质量',description:'留资、消息与订单的身份链缺口，以及待认领的留资和消息。'},
 };
 const value = (v:unknown) => v===null||v===undefined?'—':String(v);
-const SPEND_STATUS: Record<string,string> = { AVAILABLE:'广告花费已同步', NO_SYNCED_DATA:'这段时间没有同步到广告花费：花费、成本与 ROAS 显示为“—”', UNAVAILABLE_FOR_CREATIVE_HISTORY:'按素材查看时无法拆分历史花费', UNAVAILABLE_FOR_FILTER:'当前筛选条件下无法拆分花费', RESTRICTED:'没有查看广告花费的权限' };
+const SPEND_STATUS: Record<string,string> = { AVAILABLE:'有广告花费记录', NO_SYNCED_DATA:'当前范围没有广告花费记录，花费、成本与 ROAS 显示为“—”', UNAVAILABLE_FOR_CREATIVE_HISTORY:'按素材查看时无法拆分历史花费', UNAVAILABLE_FOR_FILTER:'当前筛选条件下无法拆分花费', RESTRICTED:'没有查看广告花费的权限' };
 const typeLabel = (key:string) => purchases[key as keyof typeof purchases] ?? ({UNKNOWN:'未判断',PROJECT:'工程客户',PERSONAL:'个人',DROPSHIPPING:'代发'} as Record<string,string>)[key] ?? key;
 const PERIOD_KEYS = ['range','startDate','endDate'];
 
@@ -56,11 +56,61 @@ export default async function Page({params,searchParams}:{params:Promise<{sectio
   </div></BOSShell>;
 }
 type Props={input:unknown;user:Awaited<ReturnType<typeof adminWorkspacePage>>['user'];period?:Record<string,string>};
-async function Ads({input,user,period={}}:Props){const r=await adsAnalytics(input,user);return <>
-  <Card><Badge tone={r.current.spendStatus==='AVAILABLE'?'green':'warning'}>{SPEND_STATUS[r.current.spendStatus]??r.current.spendStatus}</Badge><p>{r.window.from} 至 {r.window.to}：{r.current.cohortCustomers} 位留资客户；上一个等长时间段（{r.window.previousFrom} 至 {r.window.previousTo}）{r.previous.cohortCustomers} 位。</p><p>客户按留资日期统计，订单按成交日期统计；花费按 Meta 广告账户的自然日。不同币种分开显示。{METRIC_NOTES.qualified}</p></Card>
-  {r.current.summaries.map(row=><Card key={row.currency||'UNKNOWN'}><h2>{row.currency||'币种待确认'} · 留资与成交合计</h2><Table caption="实际广告与销售汇总" headings={['花费','留资','有效客户','报价客户','订单','销售额','毛利','有效客户成本','报价成本','每单成本','ROAS / 毛利 ROAS']}><tr><td>{value(row.spend)}</td><td>{row.leads}</td><td>{row.qualified}</td><td>{row.quoted}</td><td>{row.orders}</td><td>{value(row.revenue)}</td><td>{value(row.profit)}</td><td>{value(row.cpql?.toFixed(2))}</td><td>{value(row.costPerQuote?.toFixed(2))}</td><td>{value(row.costPerOrder?.toFixed(2))}</td><td>{value(row.roas?.toFixed(2))} / {value(row.profitRoas?.toFixed(2))}</td></tr></Table><p>客户 {row.customers} → 已联系 {row.contacted} → 已回复 {row.replied} → 已确认有效 {row.qualified} → 批发身份 {row.wholesale} → 高意向 {row.highIntent} → 正式报价 {row.quoted} → 订单 {row.orders}</p><p>各项是实际发生的数量，不一定逐级递减。合计包括追溯不到广告的「未归因」部分；某个广告带来了什么，看下表对应的行。</p></Card>)}
+async function Ads({input,user,period={}}:Props){
+  const r = await adsAnalytics(input, user);
+  const sync = r.lastAdsSync?.status;
+  const warning = sync === 'PARTIAL' ? '上次广告同步部分失败' : sync === 'FAILED' ? '上次广告同步失败' : sync === 'RUNNING' ? '广告同步中' : '';
+  return <>
+  <Card>
+    <Badge tone={!warning && r.current.spendStatus === 'AVAILABLE' ? 'green' : 'warning'}>
+      {SPEND_STATUS[r.current.spendStatus] ?? r.current.spendStatus}
+    </Badge>
+    {warning && <p role="status"><Badge tone="warning">{warning}</Badge> 当前报表可能包含上次保存的数据，请核对同步记录后再调整预算。</p>}
+    <p>{r.window.from} 至 {r.window.to} 共 {r.current.cohortCustomers} 位留资客户，上一个等长时间段（{r.window.previousFrom} 至 {r.window.previousTo}）{r.previous.cohortCustomers} 位。</p>
+    <p>客户按留资日期统计，订单按成交日期统计，花费按 Meta 广告账户的自然日。不同币种分开显示。{METRIC_NOTES.qualified}</p>
+  </Card>
+  {r.current.summaries.map(row => <Card key={row.currency || 'UNKNOWN'}>
+    <h2>{row.currency || '币种待确认'} · 留资与成交合计</h2>
+    <p>
+      已归因销售额 <strong>{value(row.attributedRevenue)}</strong>（{row.attributedOrders} 单，毛利 {value(row.attributedProfit)}）
+      · 未归因销售额 <strong>{value(row.unattributedRevenue)}</strong>（{row.unattributedOrders} 单，毛利 {value(row.unattributedProfit)}）
+    </p>
+    {row.currencyMismatch && <p><Badge tone="warning">跨币种</Badge> 同一广告的花费与成交币种不同。金额按原币列示，未换汇，本组不计算每单成本、ROAS 和毛利 ROAS。</p>}
+    {row.missingSpend && <p><Badge tone="warning">花费不全</Badge> 部分已归因订单缺少对应广告的花费记录，无法计算本组总花费、成本与回报。</p>}
+    {row.attributedRevenue === null && <p><Badge tone="warning">金额待补</Badge> 部分已归因订单未登记成交金额，暂不计算广告回报。</p>}
+    <Table caption="实际广告与销售汇总" headings={['花费','ROAS / 毛利 ROAS','每单成本','订单合计','总销售额','总毛利','留资','有效客户','报价客户','有效客户成本','报价成本']}>
+      <tr>
+        <td>{value(row.spend)}</td><td>{value(row.roas?.toFixed(2))} / {value(row.profitRoas?.toFixed(2))}</td><td>{value(row.costPerOrder?.toFixed(2))}</td>
+        <td>{row.orders}</td><td>{value(row.revenue)}</td><td>{value(row.profit)}</td>
+        <td>{row.leads}</td><td>{row.qualified}</td><td>{row.quoted}</td><td>{value(row.cpql?.toFixed(2))}</td><td>{value(row.costPerQuote?.toFixed(2))}</td>
+      </tr>
+    </Table>
+    <p>客户 {row.customers} → 已联系 {row.contacted} → 已回复 {row.replied} → 已确认有效 {row.qualified} → 批发身份 {row.wholesale} → 高意向 {row.highIntent} → 正式报价 {row.quoted} → 订单 {row.orders}</p>
+    <p>订单合计、总销售额和总毛利包含未归因订单。每单成本和广告回报只计算已归因订单。</p>
+  </Card>)}
   <Card><h2>客户质量与采购身份</h2><p>质量评级：{Object.entries(r.current.qualityCounts).map(([key,n])=>`${key==='UNKNOWN'?'未评级':`${key} 级`} ${n} 位`).join(' · ')}</p><p>采购身份：{Object.entries(r.current.customerTypes).map(([key,n])=>`${typeLabel(key)} ${n} 位`).join(' · ')||'暂无采购身份分析'}</p></Card>
-  <Card>{r.current.rows.length?<Table caption="广告身份链与实际成交" headings={['广告维度 / ID','币种','花费','平台线索 / CRM 留资','客户','联系 / 回复','有效 / 批发 / 高意向','报价客户','订单','销售额 / 毛利','CPL / CPQL / 每单成本']}>{r.current.rows.map(row=><tr key={`${row.id}:${row.currency}`}><td>{row.id==='UNATTRIBUTED'?<>未归因<br/><small>没有可追溯的广告来源</small></>:<>{r.query.group==='ad'?<Link href={`/analytics/ads/${encodeURIComponent(row.id)}`}>{row.name}</Link>:row.name}<br/><small>{row.id}</small></>}{row.customerIds.slice(0,3).map(id=><p key={id}><Link href={`/customers/${id}`}>客户记录 ↗</Link></p>)}</td><td>{value(row.currency)}</td><td>{value(row.spend)}</td><td>{value(row.platformLeads)} / {row.leads}</td><td>{row.customers}</td><td>{row.contacted} / {row.replied}</td><td>{row.qualified} / {row.wholesale} / {row.highIntent}</td><td>{row.quoted}</td><td>{row.orders}{row.orderIds.slice(0,3).map(id=><p key={id}><Link href={`/orders/detail/${encodeURIComponent(id)}`}>订单归因 ↗</Link></p>)}</td><td>{value(row.revenue)} / {value(row.profit)}</td><td>{row.cpl?.toFixed(2)||'—'} / {row.cpql?.toFixed(2)||'—'} / {row.costPerOrder?.toFixed(2)||'—'}</td></tr>)}</Table>:<EmptyState title="暂无可追溯数据" description="同步 Meta 广告并补齐历史留资身份后，将显示真实广告与客户关联。未接入数据不按零花费计算。"/>}</Card>
+  <Card>{r.current.rows.length ? <Table caption="广告身份链与实际成交" headings={['广告维度 / ID','币种','花费','ROAS / 毛利 ROAS','平台线索 / CRM 留资','客户','联系 / 回复','有效 / 批发 / 高意向','报价客户','订单','销售额 / 毛利','CPL / CPQL / 每单成本']}>
+    {r.current.rows.map(row => <tr key={`${row.id}:${row.currency}`}>
+      <td>
+        {row.id === 'UNATTRIBUTED' ? <>未归因<br/><small>没有可追溯的广告来源</small></> : <>
+          {r.query.group === 'ad' ? <Link href={`/analytics/ads/${encodeURIComponent(row.id)}`}>{row.name}</Link> : row.name}
+          <br/><small>{row.id}</small>
+        </>}
+        {row.customerIds.slice(0,3).map(id => <p key={id}><Link href={`/customers/${id}`}>客户记录 ↗</Link></p>)}
+      </td>
+      <td>{value(row.currency)}</td>
+      <td>{value(row.spend)}{row.missingSpend && <small>花费不全</small>}</td>
+      <td>
+        {value(row.roas?.toFixed(2))} / {value(row.profitAdRatio?.toFixed(2))}
+        {row.currencyMismatch && <small>跨币种，未换汇</small>}
+      </td>
+      <td>{value(row.platformLeads)} / {row.leads}</td><td>{row.customers}</td><td>{row.contacted} / {row.replied}</td>
+      <td>{row.qualified} / {row.wholesale} / {row.highIntent}</td><td>{row.quoted}</td>
+      <td>{row.orders}{row.orderIds.slice(0,3).map(id => <p key={id}><Link href={`/orders/detail/${encodeURIComponent(id)}`}>订单归因 ↗</Link></p>)}</td>
+      <td>{value(row.revenue)} / {value(row.profit)}</td>
+      <td>{value(row.cpl?.toFixed(2))} / {value(row.cpql?.toFixed(2))} / {value(row.costPerOrder?.toFixed(2))}</td>
+    </tr>)}
+  </Table> : <EmptyState title="暂无可追溯数据" description="同步 Meta 广告并补齐历史留资身份后，将显示真实广告与客户关联。未接入数据不按零花费计算。"/>}</Card>
   <Card><p>{r.definitions.cohort}。{r.definitions.costPerOrder}。{r.definitions.creative}。</p><p>共 {r.current.total} 个广告/币种组合，第 {r.query.page} 页。</p><Paging q={r.query} total={r.current.total} period={period}/></Card>
 </>;}
 async function Conversations({input,user,period={}}:Props){const r=await conversationAnalytics(input,user);return <Card><p>本期会话客户 {r.summary.customers} · 已联系 {r.summary.contacted} · 已回复 {r.summary.replied} · 尚无回复 {r.summary.noReply} · 待销售回复 {r.summary.waiting} · AI 跟进建议已逾期 {r.summary.overdue}</p><p>历史首次联系至首次回复平均 {value(r.summary.averageFirstReplyMinutes?.toFixed(1))} 分钟（{r.summary.responseSamples} 位有完整时间的客户；不将未知时间计作零）。</p>{r.rows.length?<><p>本期有消息的已绑定会话 {r.total} 个。未绑定消息在数据质量与待认领中处理。</p><Table caption="WhatsApp 会话及分析" headings={['客户','同步来源 / 匹配','最后消息 / 同步','待回复','质量 / 意向','下一步建议']}>{r.rows.map(row=><tr key={row.id}><td><Link href={`/customers/${row.contact.customerId}`}>{row.contact.customer?.name}</Link></td><td>{row.contact.provider} / {row.contact.status}</td><td>{row.lastMessageAt?.toISOString()}<br/>{row.lastSyncedAt?.toISOString()}</td><td>{row.waitingForReply?'待回复':'—'}</td><td>{row.analysis?.quality||'—'} / {row.analysis?.intent||'—'}</td><td>{row.analysis?.nextAction||'等待分析'}</td></tr>)}</Table><Paging q={r.query} total={r.total} period={period}/></>:<EmptyState title="暂无已绑定会话" description="可使用现有本地同步助手或 Cloud API/BSP；陌生号码不会自动创建客户。"/>}</Card>;}

@@ -1,7 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { graphGet, pagedGraphGet } from '@/lib/meta-graph';
+import { graphGet } from '@/lib/meta-graph';
+import { insightFields, metricDay, leadCountFromActions, summarizeMetaRows, syncMetaRows } from './meta-sync-rows';
+import { syncAdFacts } from './meta-ad-facts-service';
+
+export { leadCountFromActions };
 
 /**
  * Meta Marketing API 广告数据同步
@@ -26,34 +30,14 @@ export function normalizeAccountId(raw: string) {
 
 // ── 结构与纯函数（供测试直接调用） ────────────────────────────
 
-const insightSchema = z.object({
-  campaign_id: z.string(),
+const insightSchema = insightFields.extend({
+  campaign_id: z.string().min(1).max(191),
   campaign_name: z.string().default(''),
-  date_start: z.string(),
-  date_stop: z.string(),
-  spend: z.string().default('0'),
-  impressions: z.string().default('0'),
-  clicks: z.string().default('0'),
+  date_stop: metricDay,
   ctr: z.string().default('0'),
-  account_currency: z.string().optional(),
-  actions: z.array(z.object({ action_type: z.string(), value: z.string().default('0') })).optional(),
 });
 
 export type InsightRow = z.infer<typeof insightSchema>;
-
-/**
- * 从 insights 的 actions 里取线索数。
- * 优先 lead（Lead Ads 表单线索），回退 onsite_conversion.lead_grouped（网站事件归组）。
- */
-export function leadCountFromActions(actions: InsightRow['actions']): number {
-  if (!actions?.length) return 0;
-  const lead = actions.find(a => a.action_type === 'lead');
-  const grouped = actions.find(a => a.action_type === 'onsite_conversion.lead_grouped');
-  const picked = lead ?? grouped;
-  if (!picked) return 0;
-  const value = Number(picked.value);
-  return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
-}
 
 export type MetricRow = {
   campaignId: string;
@@ -67,32 +51,32 @@ export type MetricRow = {
 };
 
 /** insights 行 → MarketingMetric 行。metricDate 取 Meta 的 date_start（账户时区的自然日）。 */
+const metricSchema = insightSchema.transform((row): MetricRow => ({
+  campaignId: row.campaign_id,
+  campaignName: row.campaign_name,
+  metricDate: new Date(`${row.date_start}T00:00:00.000Z`),
+  spend: Number(row.spend),
+  impressions: Number(row.impressions),
+  clicks: Number(row.clicks),
+  leads: leadCountFromActions(row.actions),
+  currency: row.account_currency,
+}));
+
 export function metricRowsFromInsights(rows: unknown[]): MetricRow[] {
-  const out: MetricRow[] = [];
-  for (const raw of rows) {
-    const parsed = insightSchema.safeParse(raw);
-    if (!parsed.success) continue;
-    const row = parsed.data;
-    const date = new Date(`${row.date_start}T00:00:00.000Z`);
-    if (Number.isNaN(date.getTime())) continue;
-    const spend = Number(row.spend);
-    out.push({
-      campaignId: row.campaign_id,
-      campaignName: row.campaign_name,
-      metricDate: date,
-      spend: Number.isFinite(spend) ? spend : 0,
-      impressions: Number(row.impressions) || 0,
-      clicks: Number(row.clicks) || 0,
-      leads: leadCountFromActions(row.actions),
-      currency: row.account_currency || 'USD',
-    });
-  }
-  return out;
+  return rows.flatMap(raw => {
+    const parsed = metricSchema.safeParse(raw);
+    return parsed.success ? [parsed.data] : [];
+  });
 }
 
+const accountSchema = z.object({
+  id: z.string().min(1), name: z.string(), currency: z.string().length(3), timezone_name: z.string().default(''),
+  account_status: z.number().int().default(0), disable_reason: z.number().int().default(0),
+});
+
 const campaignSchema = z.object({
-  id: z.string(),
-  name: z.string().default(''),
+  id: z.string().min(1).max(191),
+  name: z.string(),
   status: z.string().default(''),
   effective_status: z.string().optional(),
   objective: z.string().optional(),
@@ -100,17 +84,25 @@ const campaignSchema = z.object({
 
 // ── 同步执行记录 ──────────────────────────────────────────────
 
-/** 把一次同步包进 MetaSyncRun：RUNNING → OK/FAILED，失败原因落库便于排查。 */
-export async function withSyncRun<T extends object>(kind: 'ADS' | 'FORMS' | 'ALL', fn: () => Promise<T>): Promise<T & { runId: string }> {
+/** Persist partial runs too. A resolved promise does not guarantee that every Graph query succeeded. */
+export async function withSyncRun<T extends { ok: boolean; status?: 'OK' | 'PARTIAL' | 'FAILED'; error?: string }>(
+  kind: 'ADS' | 'FORMS' | 'ALL', fn: () => Promise<T>,
+) {
   const run = await db.metaSyncRun.create({ data: { kind, status: 'RUNNING', error: '' } });
   try {
     const result = await fn();
-    await db.metaSyncRun.update({ where: { id: run.id }, data: { status: 'OK', detail: result as Prisma.InputJsonValue, finishedAt: new Date() } });
-    return { ...result, runId: run.id };
+    const status = result.ok ? 'OK' : result.status === 'PARTIAL' ? 'PARTIAL' : 'FAILED';
+    const error = (result.error ?? '').slice(0, 2000);
+    await db.metaSyncRun.update({ where: { id: run.id }, data: {
+      status, error, detail: result as Prisma.InputJsonValue, finishedAt: new Date(),
+    } });
+    return { ...result, status, runId: run.id };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await db.metaSyncRun.update({ where: { id: run.id }, data: { status: 'FAILED', error: message.slice(0, 2000), finishedAt: new Date() } }).catch(() => undefined);
-    return { ok: false, error: message, runId: run.id } as unknown as T & { runId: string };
+    const message = error instanceof Error ? error.message.slice(0, 2000) : 'Meta 同步失败';
+    await db.metaSyncRun.update({ where: { id: run.id }, data: {
+      status: 'FAILED', error: message, finishedAt: new Date(),
+    } });
+    return { ok: false as const, status: 'FAILED' as const, error: message, runId: run.id };
   }
 }
 
@@ -139,13 +131,13 @@ export async function syncAds() {
     }
 
     // 1. 广告账户
-    const accountResult = await graphGet<{ id: string; name: string; currency: string; timezone_name: string; account_status: number; disable_reason: number }>(
-      `act_${accountId}`,
-      token,
-      { fields: 'id,name,currency,timezone_name,account_status,disable_reason' },
-    );
+    const accountResult = await graphGet<unknown>(`act_${accountId}`, token, {
+      fields: 'id,name,currency,timezone_name,account_status,disable_reason',
+    });
     if (!accountResult.ok) throw new Error(accountResult.error);
-    const account = accountResult.data;
+    const parsed = accountSchema.safeParse(accountResult.data);
+    if (!parsed.success || normalizeAccountId(parsed.data.id) !== accountId) throw new Error('Meta 广告账户 ID 不一致或返回格式错误');
+    const account = parsed.data;
     const admin = await adminId();
     await db.metaAdAccount.upsert({
       where: { externalId: account.id },
@@ -153,23 +145,17 @@ export async function syncAds() {
       update: { name: account.name, currency: account.currency || 'USD', timezone: account.timezone_name || '', status: account.account_status || 0, disableReason: account.disable_reason || 0, syncedAt: new Date() },
     });
 
-    // 2. 广告系列目录
-    const campaignResult = await pagedGraphGet<unknown>(`act_${accountId}/campaigns`, token, { fields: 'id,name,status,effective_status,objective', limit: '500' });
-    if (campaignResult.error) throw new Error(campaignResult.error);
-    const campaigns = campaignResult.rows.flatMap(raw => {
-      const parsed = campaignSchema.safeParse(raw);
-      return parsed.success ? [parsed.data] : [];
-    });
-
-    // 3. 线索来源（channel=FACEBOOK 的幂等入口，供 Campaign.sourceId 关联）
+    // 2. 线索来源（channel=FACEBOOK 的幂等入口，供 Campaign.sourceId 关联）
     const source = await db.leadSource.findFirst({ where: { channel: 'FACEBOOK', createdBy: admin } })
       ?? await db.leadSource.create({ data: { name: 'Meta Ads', channel: 'FACEBOOK', externalId: account.id, createdBy: admin } });
 
-    // 4. 广告系列 upsert（幂等键：channel + externalId）
+    // 3. 广告系列目录与日指标分开校验，失败的维度不覆盖已有数据。
     const campaignIds = new Map<string, string>(); // meta campaign_id → CRM id
     let created = 0;
     let updated = 0;
-    for (const c of campaigns) {
+    const campaigns = await syncMetaRows('CAMPAIGNS', `act_${accountId}/campaigns`, token, {
+      fields: 'id,name,status,effective_status,objective',
+    }, campaignSchema, async c => {
       const existing = await db.campaign.findFirst({ where: { channel: 'FACEBOOK', externalId: c.id }, select: { id: true } });
       const status = c.effective_status || c.status || 'ACTIVE';
       if (existing) {
@@ -181,21 +167,13 @@ export async function syncAds() {
         campaignIds.set(c.id, row.id);
         created++;
       }
-    }
-
-    // 5. 近 30 天 insights（按天），写入 MarketingMetric（幂等键：campaignId + metricDate）
-    const insightsResult = await pagedGraphGet<unknown>(`act_${accountId}/insights`, token, {
-      fields: 'campaign_id,campaign_name,date_start,date_stop,spend,impressions,clicks,ctr,account_currency,actions',
-      date_preset: 'last_30d',
-      level: 'campaign',
-      time_increment: '1',
-      limit: '500',
     });
-    if (insightsResult.error) throw new Error(insightsResult.error);
 
-    const metrics = metricRowsFromInsights(insightsResult.rows);
-    let metricsUpserted = 0;
-    for (const m of metrics) {
+    const dates: number[] = [];
+    const metrics = await syncMetaRows('CAMPAIGN_INSIGHTS', `act_${accountId}/insights`, token, {
+      fields: 'campaign_id,campaign_name,date_start,date_stop,spend,impressions,clicks,ctr,account_currency,actions',
+      date_preset: 'last_30d', level: 'campaign', time_increment: '1',
+    }, metricSchema, async m => {
       // insights 里可能出现目录请求之后才新建的系列：懒创建，避免丢指标
       let campaignRowId = campaignIds.get(m.campaignId);
       if (!campaignRowId) {
@@ -214,17 +192,18 @@ export async function syncAds() {
         create: { campaignId: campaignRowId, metricDate: m.metricDate, spend: new Prisma.Decimal(m.spend.toFixed(2)), impressions: m.impressions, clicks: m.clicks, leads: m.leads },
         update: { spend: new Prisma.Decimal(m.spend.toFixed(2)), impressions: m.impressions, clicks: m.clicks, leads: m.leads },
       });
-      metricsUpserted++;
-    }
+      dates.push(m.metricDate.getTime());
+    });
 
-    const adFacts=await (await import('./meta-ad-facts-service')).syncAdFacts(token,accountId);
-    const dates = metrics.map(m => m.metricDate.getTime()).sort((a, b) => a - b);
+    const adFacts = await syncAdFacts(token, accountId);
+    const { status, errors } = summarizeMetaRows([campaigns, metrics, ...adFacts.results]);
+    dates.sort((a, b) => a - b);
     return {
-      ok: true,
+      ok: status === 'OK', status, error: errors.join('；').slice(0, 2000),
       account: { id: account.id, name: account.name, currency: account.currency, timezone: account.timezone_name, status: account.account_status },
       adFacts,
-      campaigns: { created, updated, total: campaigns.length },
-      metrics: { upserted: metricsUpserted },
+      campaigns: { created, updated, total: campaigns.succeeded, failed: campaigns.failed },
+      metrics: { upserted: metrics.succeeded, failed: metrics.failed },
       window: dates.length ? { from: new Date(dates[0]).toISOString().slice(0, 10), to: new Date(dates[dates.length - 1]).toISOString().slice(0, 10) } : null,
     };
   });

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { api } from '@/lib/client';
 import { invalidReasons, pipeline, stages } from '@/lib/constants';
 import { KANBAN_REASON_STAGES } from '@/lib/bos-kanban';
-import { dayKey } from '@/lib/time';
+import { dealTimeInput } from '@/lib/customer-date';
 import { formatDateTime } from './types';
 
 // Short enough for seven steps in the profile column; the full name is in the title, the label and the header.
@@ -124,7 +124,7 @@ export function StageControl({ customerId, stage: saved, hasDeal, invalidReason,
 
 /** 登记成交 without leaving the chat: amount, cost, currency and date, as on the customer page. */
 function DealForm({ customerId, currency, timezone, onCancel, onDone }: { customerId: string; currency: string; timezone: string; onCancel: () => void; onDone: () => void }) {
-  const [form, setForm] = useState({ dealAmount: '', productCost: '', currency: ['CNY', 'USD', 'EUR'].includes(currency) ? currency : 'USD', dealDate: dayKey(new Date(), timezone) });
+  const [form, setForm] = useState(() => ({ dealAmount: '', productCost: '', currency: ['CNY', 'USD', 'EUR'].includes(currency) ? currency : 'USD', dealDate: dealTimeInput(new Date(), timezone) }));
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value }));
   async function save(e: React.FormEvent) {
@@ -136,9 +136,9 @@ function DealForm({ customerId, currency, timezone, onCancel, onDone }: { custom
     <div className="bos-chat-stage-grid">
       <label>成交金额<input inputMode="decimal" required value={form.dealAmount} onChange={set('dealAmount')} /></label>
       <label>币种<select value={form.currency} onChange={set('currency')}><option value="CNY">CNY</option><option value="USD">USD</option><option value="EUR">EUR</option></select></label>
-      <label>成交日期<input type="date" required value={form.dealDate} onChange={set('dealDate')} /></label>
       <label>产品成本<input inputMode="decimal" required value={form.productCost} onChange={set('productCost')} /></label>
     </div>
+    <label>成交时间（{timezone}）<input type="datetime-local" step="1" required value={form.dealDate} onChange={set('dealDate')} /></label>
     {error && <p className="bos-chat-error" role="alert">{error}</p>}
     <div className="bos-chat-actions"><button type="submit" className="is-primary" disabled={busy}>{busy ? '保存中…' : '登记成交'}</button><button type="button" onClick={onCancel}>取消</button></div>
   </form>;

@@ -6,6 +6,7 @@ import { Actor, HttpError, scope, requireAdmin } from '@/lib/auth';
 import { dayKey, localDate } from '@/lib/time';
 import { isQualified } from '@/lib/metrics';
 import { feedbackConnection } from './advertising-feedback-service';
+import { adsEnv } from './meta-ads-service';
 import { finalIntelligence, lossReasons } from './customer-intelligence-service';
 import { callDeepSeek } from './deepseek-customer-service';
 import { isTerminalStage } from '@/lib/constants';
@@ -45,6 +46,44 @@ function customerFilter(user:Actor,q:z.infer<typeof analyticsQuery>):Prisma.Cust
     ...((q.campaignId||q.adsetId||q.adId||q.creativeId||q.platform!=='ALL')?{leadAttributions:{some:{status:'MATCHED',...(q.campaignId?{campaignId:q.campaignId}:{}),...(q.adsetId?{adsetId:q.adsetId}:{}),...(q.adId?{adId:q.adId}:{}),...(q.creativeId?{creativeId:q.creativeId}:{}),...(q.platform!=='ALL'?{platform:{in:platformAliases(q.platform)}}:{})}}}:{})};
 }
 
+// Missing Deal amounts stay unknown within their own attribution bucket.
+type Sales = { orders: number; revenue: Prisma.Decimal | null; profit: Prisma.Decimal | null };
+const emptySales = (): Sales => ({ orders: 0, revenue: new Prisma.Decimal(0), profit: new Prisma.Decimal(0) });
+const addSales = (a: Sales, b: Sales): Sales => ({
+  orders: a.orders + b.orders,
+  revenue: a.revenue === null || b.revenue === null ? null : a.revenue.add(b.revenue),
+  profit: a.profit === null || b.profit === null ? null : a.profit.add(b.profit),
+});
+type AdFinancials = {
+  attributed: Sales;
+  unattributed: Sales;
+  spend: Prisma.Decimal | null;
+  currencyMismatch: boolean;
+  missingSpend: boolean;
+};
+
+// Called on an individual group and again across all groups in a currency, before pagination.
+function adReturns(rows: AdFinancials[]) {
+  const attributed = rows.reduce((total, r) => addSales(total, r.attributed), emptySales());
+  const unattributed = rows.reduce((total, r) => addSales(total, r.unattributed), emptySales());
+  const all = addSales(attributed, unattributed);
+  const currencyMismatch = rows.some(r => r.currencyMismatch);
+  const missingSpend = rows.some(r => r.missingSpend);
+  const costs = rows.flatMap(r => r.spend === null ? [] : [r.spend]);
+  // Organic orders have no ad spend by design. Missing spend for an attributed ad is a real gap.
+  const spend = !costs.length || missingSpend ? null : costs.reduce((a, b) => a.add(b)).toFixed(2);
+  const comparable = currencyMismatch || spend === null ? null : Number(spend);
+  return {
+    spend, currencyMismatch, missingSpend,
+    orders: all.orders, revenue: all.revenue?.toFixed(2) ?? null, profit: all.profit?.toFixed(2) ?? null,
+    attributedOrders: attributed.orders, attributedRevenue: attributed.revenue?.toFixed(2) ?? null, attributedProfit: attributed.profit?.toFixed(2) ?? null,
+    unattributedOrders: unattributed.orders, unattributedRevenue: unattributed.revenue?.toFixed(2) ?? null, unattributedProfit: unattributed.profit?.toFixed(2) ?? null,
+    costPerOrder: ratio(comparable, attributed.orders),
+    roas: ratio(attributed.revenue === null ? null : Number(attributed.revenue), comparable ?? 0),
+    profitRoas: ratio(attributed.profit === null ? null : Number(attributed.profit), comparable ?? 0),
+  };
+}
+
 async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:ReturnType<typeof analyticsWindow>) {
   const cwhere=customerFilter(user,q);
   const leadWhere:Prisma.CustomerLeadAttributionWhereInput={customer:cwhere,status:'MATCHED',occurredAt:{gte:window.start,lt:window.end},
@@ -66,15 +105,40 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     const ad=v.adId?dim.get(v.adId):null;
     return q.group==='campaign'?v.campaignId||ad?.campaignId||'UNATTRIBUTED':q.group==='adset'?v.adsetId||ad?.adsetId||'UNATTRIBUTED':q.group==='creative'?v.creativeId||'UNKNOWN_CREATIVE':v.adId||'UNATTRIBUTED';
   };
-  type Row={key:string;id:string;name:string;currency:string|null;hasMetric:boolean;orderIds:string[];spend:Prisma.Decimal|null;impressions:number;clicks:number;platformLeads:number;leads:number;customers:Set<string>;contacted:Set<string>;replied:Set<string>;qualified:Set<string>;wholesale:Set<string>;highIntent:Set<string>;quoted:Set<string>;orders:number;revenue:Prisma.Decimal;profit:Prisma.Decimal;profitKnown:boolean;revenueKnown:boolean;customerIds:string[]};
-  const groups=new Map<string,Row>();
-  const get=(group:string,currency:string|null,name='')=>{const key=`${group}:${currency||'UNKNOWN'}`;if(!groups.has(key))groups.set(key,{key,id:group,name:name||group,currency,hasMetric:false,orderIds:[],spend:canUseSpend?new Prisma.Decimal(0):null,impressions:0,clicks:0,platformLeads:0,leads:0,customers:new Set(),contacted:new Set(),replied:new Set(),qualified:new Set(),wholesale:new Set(),highIntent:new Set(),quoted:new Set(),orders:0,revenue:new Prisma.Decimal(0),profit:new Prisma.Decimal(0),profitKnown:true,revenueKnown:true,customerIds:[]});return groups.get(key)!;};
+  type Row = AdFinancials & {
+    id: string; name: string; currency: string | null; orderIds: string[]; customerIds: string[];
+    impressions: number; clicks: number; platformLeads: number; leads: number;
+    customers: Set<string>; contacted: Set<string>; replied: Set<string>; qualified: Set<string>;
+    wholesale: Set<string>; highIntent: Set<string>; quoted: Set<string>;
+  };
+  const groups = new Map<string, Row>();
+  const get = (group: string, currency: string | null, name = '') => {
+    const key = `${group}:${currency || 'UNKNOWN'}`;
+    if (!groups.has(key)) groups.set(key, {
+      id: group, name: name || group, currency, orderIds: [], customerIds: [],
+      spend: null, currencyMismatch: false, missingSpend: false, attributed: emptySales(), unattributed: emptySales(),
+      impressions: 0, clicks: 0, platformLeads: 0, leads: 0, customers: new Set(), contacted: new Set(), replied: new Set(),
+      qualified: new Set(), wholesale: new Set(), highIntent: new Set(), quoted: new Set(),
+    });
+    return groups.get(key)!;
+  };
+  // Match the actual ad before grouping: another ad in the same campaign can have a different currency.
+  const spendByAd = new Map<string, Map<string, Row>>();
   for(const m of metrics){const d=dim.get(m.adId);if(q.adId&&m.adId!==q.adId||q.campaignId&&d?.campaignId!==q.campaignId||q.adsetId&&d?.adsetId!==q.adsetId||q.creativeId&&d?.creativeId!==q.creativeId)continue;
     const g=grouping({...d,adId:m.adId,creativeId:q.group==='creative'?d?.creativeId:null});
     const name=q.group==='campaign'?d?.campaignName:q.group==='adset'?d?.adsetName:q.group==='creative'?d?.creativeName:d?.adName;
-    const row=get(g,m.currency,name||'');row.hasMetric=true;row.spend=row.spend!.add(m._sum.spend||0);row.impressions+=m._sum.impressions||0;row.clicks+=m._sum.clicks||0;row.platformLeads+=m._sum.leads||0;
+    const row = get(g, m.currency, name || '');
+    row.spend = (row.spend ?? new Prisma.Decimal(0)).add(m._sum.spend ?? 0);
+    row.impressions += m._sum.impressions || 0;
+    row.clicks += m._sum.clicks || 0;
+    row.platformLeads += m._sum.leads || 0;
+    if (!spendByAd.has(m.adId)) spendByAd.set(m.adId, new Map());
+    spendByAd.get(m.adId)!.set(m.currency, row);
   }
-  const currencyFor=(adId:string|null)=>{const currencies=[...new Set(metrics.filter(m=>m.adId===adId).map(m=>m.currency))];return currencies.length===1?currencies[0]:null;};
+  const currencyFor = (adId: string | null) => {
+    const currencies = adId ? spendByAd.get(adId) : null;
+    return currencies?.size === 1 ? currencies.keys().next().value ?? null : null;
+  };
   for(const lead of leads)get(grouping(lead),currencyFor(lead.adId),q.group==='campaign'?lead.campaignName||'':q.group==='adset'?lead.adsetName||'':q.group==='creative'?lead.creativeName||'':lead.adName||'').leads++;
   for(const [customerId,lead] of cohort){const row=get(grouping(lead),currencyFor(lead.adId));const c=lead.customer!;row.customers.add(customerId);row.customerIds.push(customerId);
     if(c.contactedAt)row.contacted.add(customerId);if(c.firstReplyAt)row.replied.add(customerId);if(isQualified(c))row.qualified.add(customerId);
@@ -93,30 +157,72 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     // Order conversion is locked last-touch. Alternative cohort first-touch does not relabel orders.
     if(q.platform!=='ALL'||q.country){const snapshot=a?.snapshot as {lastTouch?:{platform?:string;phoneE164?:string}}|null;
       if(q.platform!=='ALL'&&!platformAliases(q.platform).map(v=>v.toLowerCase()).includes(snapshot?.lastTouch?.platform?.toLowerCase()||''))continue;}
-    const row=get(grouping({adId:a?.adId||null,campaignId:a?.campaignId,adsetId:a?.adsetId,creativeId:a?.creativeId}),order.deal?.currency||order.currency);
-    row.orders++;row.orderIds.push(order.id);if(order.deal){row.revenue=row.revenue.add(order.deal.dealAmount);row.profit=row.profit.add(order.deal.grossProfit);}else{row.revenueKnown=false;row.profitKnown=false;}
+    const currency = order.deal?.currency || order.currency;
+    const adId = a?.status === 'ATTRIBUTED' ? a.adId : null;
+    const row = get(adId ? grouping({ ...a, adId }) : 'UNATTRIBUTED', currency);
+    row.orderIds.push(order.id);
+    const bucket = adId ? 'attributed' : 'unattributed';
+    row[bucket] = addSales(row[bucket], {
+      orders: 1, revenue: order.deal?.dealAmount ?? null, profit: order.deal?.grossProfit ?? null,
+    });
+    if (adId && canUseSpend) {
+      const costs = spendByAd.get(adId);
+      if (!costs) row.missingSpend = true;
+      else for (const [spendCurrency, spendRow] of costs) {
+        if (spendCurrency !== currency) row.currencyMismatch = spendRow.currencyMismatch = true;
+      }
+    }
   }
   const qualityCounts:Record<string,number>={A:0,B:0,C:0,D:0,UNKNOWN:0};const customerTypes:Record<string,number>={};
   for(const lead of cohort.values()){const c=lead.customer!;const final=c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;qualityCounts[final?.quality||'UNKNOWN']++;const type=final?.customerType&&final.customerType!=='UNKNOWN'?final.customerType:c.purchaseType||'UNKNOWN';customerTypes[type]=(customerTypes[type]||0)+1;}
-  const result=[...groups.values()].map(r=>{if(!r.hasMetric)r.spend=null;return ({id:r.id,name:r.name,currency:r.currency,spend:r.spend?.toFixed(2)||null,impressions:canUseSpend&&r.hasMetric?r.impressions:null,reach:null,
-    clicks:canUseSpend&&r.hasMetric?r.clicks:null,platformLeads:canUseSpend&&r.hasMetric?r.platformLeads:null,leads:r.leads,customers:r.customers.size,contacted:r.contacted.size,replied:r.replied.size,
-    qualified:r.qualified.size,wholesale:r.wholesale.size,highIntent:r.highIntent.size,quoted:r.quoted.size,orders:r.orders,revenue:r.revenueKnown?r.revenue.toFixed(2):null,profit:r.profitKnown?r.profit.toFixed(2):null,
-    ctr:ratio(canUseSpend?r.clicks:null,r.impressions),cpc:ratio(r.spend?Number(r.spend):null,r.clicks),cpm:ratio(r.spend?Number(r.spend)*1000:null,r.impressions),
-    cpl:ratio(r.spend?Number(r.spend):null,r.platformLeads),cpql:ratio(r.spend?Number(r.spend):null,r.qualified.size),cpwholesale:ratio(r.spend?Number(r.spend):null,r.wholesale.size),
-    cphighIntent:ratio(r.spend?Number(r.spend):null,r.highIntent.size),costPerQuotedCustomer:ratio(r.spend?Number(r.spend):null,r.quoted.size),costPerOrder:ratio(r.spend?Number(r.spend):null,r.orders),
-    roas:ratio(r.revenueKnown?Number(r.revenue):null,r.spend?Number(r.spend):0),profitAdRatio:ratio(r.profitKnown?Number(r.profit):null,r.spend?Number(r.spend):0),customerIds:r.customerIds.slice(0,100),orderIds:r.orderIds.slice(0,100)});}).sort((a,b)=>b.orders-a.orders||b.qualified-a.qualified||b.leads-a.leads);
-  const summaries=[...new Set(result.map(r=>r.currency))].map(currency=>{const rows=result.filter(r=>r.currency===currency);const sum=(key:'leads'|'customers'|'contacted'|'replied'|'qualified'|'wholesale'|'highIntent'|'quoted'|'orders')=>rows.reduce((n,r)=>n+r[key],0);
-    const total=(key:'spend'|'revenue'|'profit')=>rows.every(r=>r[key]!==null)?rows.reduce((n,r)=>n.add(r[key]!),new Prisma.Decimal(0)).toFixed(2):null;const spend=total('spend'),revenue=total('revenue'),profit=total('profit');return {currency,spend,revenue,profit,leads:sum('leads'),customers:sum('customers'),contacted:sum('contacted'),replied:sum('replied'),qualified:sum('qualified'),wholesale:sum('wholesale'),highIntent:sum('highIntent'),quoted:sum('quoted'),orders:sum('orders'),cpql:ratio(spend===null?null:Number(spend),sum('qualified')),costPerQuote:ratio(spend===null?null:Number(spend),sum('quoted')),costPerOrder:ratio(spend===null?null:Number(spend),sum('orders')),roas:ratio(revenue===null?null:Number(revenue),spend===null?0:Number(spend)),profitRoas:ratio(profit===null?null:Number(profit),spend===null?0:Number(spend))};});
-  return {rows:result,summaries,qualityCounts,customerTypes,spendStatus:canUseSpend?(metrics.length?'AVAILABLE':'NO_SYNCED_DATA'):user.role==='ADMIN'?q.group==='creative'||q.creativeId?'UNAVAILABLE_FOR_CREATIVE_HISTORY':'UNAVAILABLE_FOR_FILTER':'RESTRICTED',cohortCustomers:cohort.size,
+  const raw = [...groups.values()];
+  const result = raw.map(r => {
+    const { profitRoas, ...financials } = adReturns([r]);
+    const spend = financials.spend === null ? null : Number(financials.spend);
+    return {
+      id: r.id, name: r.name, currency: r.currency, ...financials, profitAdRatio: profitRoas,
+      impressions: r.spend === null ? null : r.impressions, reach: null,
+      clicks: r.spend === null ? null : r.clicks, platformLeads: r.spend === null ? null : r.platformLeads,
+      leads: r.leads, customers: r.customers.size, contacted: r.contacted.size, replied: r.replied.size,
+      qualified: r.qualified.size, wholesale: r.wholesale.size, highIntent: r.highIntent.size, quoted: r.quoted.size,
+      ctr: ratio(canUseSpend ? r.clicks : null, r.impressions), cpc: ratio(spend, r.clicks),
+      cpm: ratio(spend === null ? null : spend * 1000, r.impressions), cpl: ratio(spend, r.platformLeads),
+      cpql: ratio(spend, r.qualified.size), cpwholesale: ratio(spend, r.wholesale.size),
+      cphighIntent: ratio(spend, r.highIntent.size), costPerQuotedCustomer: ratio(spend, r.quoted.size),
+      customerIds: r.customerIds.slice(0, 100), orderIds: r.orderIds.slice(0, 100),
+    };
+  }).sort((a,b)=>b.orders-a.orders||b.qualified-a.qualified||b.leads-a.leads);
+  const summaries = [...new Set(result.map(r => r.currency))].map(currency => {
+    const rows = result.filter(r => r.currency === currency);
+    const sum = (key: 'leads'|'customers'|'contacted'|'replied'|'qualified'|'wholesale'|'highIntent'|'quoted') =>
+      rows.reduce((n, r) => n + r[key], 0);
+    const financials = adReturns(raw.filter(r => r.currency === currency));
+    const spend = financials.spend === null ? null : Number(financials.spend);
+    return {
+      currency, ...financials, leads: sum('leads'), customers: sum('customers'), contacted: sum('contacted'),
+      replied: sum('replied'), qualified: sum('qualified'), wholesale: sum('wholesale'), highIntent: sum('highIntent'),
+      quoted: sum('quoted'), cpql: ratio(spend, sum('qualified')), costPerQuote: ratio(spend, sum('quoted')),
+    };
+  });
+  return {rows:result,summaries,qualityCounts,customerTypes,spendStatus:canUseSpend?(spendByAd.size?'AVAILABLE':'NO_SYNCED_DATA'):user.role==='ADMIN'?q.group==='creative'||q.creativeId?'UNAVAILABLE_FOR_CREATIVE_HISTORY':'UNAVAILABLE_FOR_FILTER':'RESTRICTED',cohortCustomers:cohort.size,
     coverage:{ledgerLeads:leads.length,unattributedLeads:leads.filter(l=>!l.adId).length},reportingTimezone:'Meta ad account calendar dates; CRM cohorts use company timezone'};
+}
+
+// Form refreshes must never hide a failed advertising sync.
+function latestAdsRun() {
+  return db.metaSyncRun.findFirst({
+    where: { kind: 'ADS' }, orderBy: { startedAt: 'desc' },
+    select: { status: true, error: true, finishedAt: true },
+  });
 }
 
 export async function adsAnalytics(input:unknown,user:Actor){
   const q=analyticsQuery.parse(input);const setting=await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
   const window=analyticsWindow(q,setting.timezone);const previousWindow=analyticsWindow({...q,preset:'custom',from:window.previousFrom,to:window.previousTo},setting.timezone);
-  const [current,previous]=await Promise.all([periodAds(user,q,window),periodAds(user,q,previousWindow)]);
-  return {query:q,window,current:{...current,total:current.rows.length,rows:current.rows.slice((q.page-1)*50,q.page*50)},previous,
-    definitions:{cohort:'周期内按首次/末次留资，每客户只计一次；报价/联系是截至当前的历史事实',orders:'成交日期窗口 + 订单固定末次 Meta 来源',costPerOrder:'花费/订单数，不等同于新获客 CAC',profit:'Deal 已登记毛利；无 Deal 成本不推算',reach:'跨日/广告不可累加，此聚合返回未知',currency:'币种分别呈现，不合并',creative:'素材身份取留资快照；Meta 按广告/天的花费不能可靠拆分到历史素材版本，因此素材成本保持未知'}};
+  const [current,previous,lastRun]=await Promise.all([periodAds(user,q,window),periodAds(user,q,previousWindow),user.role==='ADMIN'?latestAdsRun():null]);
+  const lastAdsSync = lastRun && { status: lastRun.status, finishedAt: lastRun.finishedAt?.toISOString() ?? null };
+  return {query:q,window,lastAdsSync,current:{...current,total:current.rows.length,rows:current.rows.slice((q.page-1)*50,q.page*50)},previous,
+    definitions:{cohort:'周期内按首次/末次留资，每客户只计一次；报价/联系是截至当前的历史事实',orders:'成交日期窗口 + 订单固定末次 Meta 来源',costPerOrder:'每单成本按广告花费除以已归因订单数计算，不等同于新获客 CAC',roas:'仅用已归因订单的销售额和毛利计算回报。广告花费与成交币种不一致时不换汇、不计算回报',profit:'Deal 已登记毛利；无 Deal 成本不推算',reach:'跨日/广告不可累加，此聚合返回未知',currency:'币种分别呈现，不合并',creative:'素材身份取留资快照；Meta 按广告/天的花费不能可靠拆分到历史素材版本，因此素材成本保持未知'}};
 }
 
 export async function conversationAnalytics(input:unknown,user:Actor){
@@ -147,7 +253,7 @@ export async function lossReasonAnalytics(input:unknown,user:Actor){
 
 export async function identityDataQuality(input:unknown,user:Actor){
   const q=analyticsQuery.parse(input);const where=customerFilter(user,q);const admin=user.role==='ADMIN';
-  const [customers,missingPhones,missingLedger,missingConversations,ordersMissingAttribution,ordersUnattributed,pendingMessages,ambiguousMessages,analysisPending,analysisFailures,feedback,runs,metaRuns,missingCreative,duplicatePhones,unmatchedLeads,failedMetaEvents,leadErrors]=await Promise.all([
+  const [customers,missingPhones,missingLedger,missingConversations,ordersMissingAttribution,ordersUnattributed,pendingMessages,ambiguousMessages,analysisPending,analysisFailures,feedback,runs,metaRuns,missingCreative,duplicatePhones,unmatchedLeads,failedMetaEvents,leadErrors,adsRun]=await Promise.all([
     db.customer.count({where}),db.customer.count({where:{...where,phoneE164:null}}),
     db.leadSubmission.count({where:{customer:where}}).then(async total=>({submissions:total,ledger:await db.customerLeadAttribution.count({where:{customer:where}})})),
     db.whatsAppMessage.count({where:{customer:where,conversationId:null}}),db.order.count({where:{customer:where,attribution:{is:null}}}),
@@ -163,8 +269,11 @@ export async function identityDataQuality(input:unknown,user:Actor){
     admin?db.customerLeadAttribution.count({where:{customerId:null}}):Promise.resolve(null),
     admin?db.metaLeadEvent.count({where:{status:'FAILED'}}):Promise.resolve(null),
     admin?db.metaLeadEvent.findMany({where:{status:'FAILED'},select:{leadgenId:true,status:true,error:true,createdAt:true},orderBy:{createdAt:'desc'},take:10}):Promise.resolve([]),
+    admin ? latestAdsRun() : null,
   ]);
-  const metaState=admin?metaRuns[0]?.status==='FAILED'&&/190|TOKEN_EXPIRED|expired/i.test(metaRuns[0].error)?'TOKEN_EXPIRED':process.env.META_PAGE_ACCESS_TOKEN?'CONFIGURED_UNVERIFIED':'NOT_CONNECTED':'RESTRICTED';
+  const failed = adsRun?.status === 'FAILED' || adsRun?.status === 'PARTIAL';
+  const metaState = !admin ? 'RESTRICTED' : failed && /code 190|TOKEN_EXPIRED|expired/i.test(adsRun.error) ? 'TOKEN_EXPIRED'
+    : failed ? adsRun.status : adsEnv().missing.length ? 'NOT_CONNECTED' : adsRun?.status ?? 'CONFIGURED_UNVERIFIED';
   const leadState=admin?leadErrors.some(e=>/code 190|TOKEN_EXPIRED/i.test(e.error))?'TOKEN_EXPIRED_ON_LAST_FAILURE':process.env.META_PAGE_ACCESS_TOKEN?'CONFIGURED_UNVERIFIED':'NOT_CONNECTED':'RESTRICTED';
   return {leadErrors,leadState,customers,missingPhones,unmatchedLeads,failedMetaEvents,leadCoverage:missingLedger,missingConversations,ordersMissingAttribution,ordersUnattributed,pendingMessages,ambiguousMessages,analysisPending,analysisFailures,missingCreative,duplicatePhoneGroups:duplicatePhones.length,
     feedbackStatus:feedbackConnection()?'CONFIGURED_UNVERIFIED':'NOT_CONNECTED',metaState,aiStatus:process.env.DEEPSEEK_API_KEY?'CONFIGURED_UNVERIFIED':'NOT_CONNECTED',feedback,runs,metaRuns};

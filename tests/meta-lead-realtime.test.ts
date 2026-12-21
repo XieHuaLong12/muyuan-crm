@@ -226,6 +226,89 @@ test('ad leads arrive in real time, are recovered by the poll, and reach a sales
       await saveFirstContactPolicy({ adLeadMinutes: 10 }, admin);
       assert.equal((await db.setting.findUniqueOrThrow({ where: { id: 'system' } })).adLeadFirstContactMinutes, 10);
     });
+
+    await t.test('a malformed poll row is auditable and retryable without losing the first 48-hour window or exposing answers', async t => {
+      await db.metaLeadForm.update({ where: { formId }, data: { pollWatermark: null, polledAt: null } });
+      const now = Date.now(), hour = 3600_000;
+      const missingId = addLead(47 * 60 + 59), malformed = addLead(30), good = addLead(1);
+      const old = leads.get(missingId)!, recent = leads.get(good)!;
+      const privateValue = `private-${tag}@example.test`;
+      const since: number[] = [];
+      let fixed = false;
+      t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/' + malformed)) return Response.json(leads.get(malformed));
+        if (!url.pathname.endsWith('/' + formId + '/leads')) return Response.json({ data: [] });
+        const start = JSON.parse(url.searchParams.get('filtering')!)[0].value * 1000;
+        since.push(start);
+        const rows = fixed ? [old, leads.get(malformed)!, recent] : [
+          { ...old, id: undefined, field_data: privateValue },
+          { ...leads.get(malformed)!, field_data: [{ name: 'email', values: privateValue }] },
+          recent,
+        ];
+        return Response.json({ data: rows.filter(row => Date.parse(row.created_time) > start) });
+      });
+      const first = await pollMetaLeads();
+      assert.equal(first.fetched, 3);
+      assert.equal(first.failed, 2);
+      assert.equal(first.recovered, 1);
+      assert.equal(first.errors.filter(e => e.formId === formId).length, 1);
+      const job = await db.syncJob.findFirstOrThrow({ where: { provider: 'META', jobType: 'LEAD_POLL' }, orderBy: { startedAt: 'desc' } });
+      assert.equal(job.status, 'PARTIAL');
+      assert.equal(job.processed, 3);
+      assert.equal(job.failed, 2);
+      assert.match(job.error!, /GRAPH_INVALID_LEAD_ROW/);
+      const form = await db.metaLeadForm.findUniqueOrThrow({ where: { formId } });
+      assert.ok(form.polledAt);
+      assert.equal(form.pollWatermark, null);
+      const failed = await db.metaLeadEvent.findUniqueOrThrow({ where: { leadgenId: malformed } });
+      assert.equal(failed.status, 'FAILED');
+      assert.equal(failed.receivedVia, 'POLL');
+      assert.ok(failed.nextAttemptAt);
+      assert.ok(!JSON.stringify([first, job, failed, await metaLeadHealth(admin)]).includes(privateValue));
+      assert.equal(await db.metaLeadEvent.count({ where: { leadgenId: missingId } }), 0);
+      await db.metaLeadEvent.update({ where: { leadgenId: malformed }, data: { nextAttemptAt: new Date(now - 1000) } });
+      await retryDueMetaLeads();
+      assert.equal((await db.metaLeadEvent.findUniqueOrThrow({ where: { leadgenId: malformed } })).status, 'CREATED');
+
+      t.mock.method(Date, 'now', () => now + 2 * hour);
+      const repeat = await pollMetaLeads();
+      assert.equal(repeat.failed, 1, 'a completed lead stays completed even when its list row is still malformed');
+      assert.equal(repeat.alreadyImported, 2);
+      fixed = true;
+      const recovered = await pollMetaLeads();
+      assert.equal(recovered.recovered, 1);
+      assert.equal(recovered.failed, 0);
+      assert.ok(since[1] <= since[0] && since[2] <= since[0], 'retry from the original boundary even after 48 hours');
+      assert.equal((await db.metaLeadForm.findUniqueOrThrow({ where: { formId } })).pollWatermark?.getTime(), Date.parse(recent.created_time));
+      await pollMetaLeads();
+      assert.ok(since[3] > since[0], 'a clean retry releases the old window');
+      assert.equal(await db.leadSubmission.count({ where: { leadId: { in: [missingId, malformed, good] } } }), 3);
+    });
+
+    await t.test('a failed manual catch-up keeps its older boundary even with a recent watermark', async t => {
+      const prior = new Date(Date.now() - 3600_000);
+      await db.metaLeadForm.update({ where: { formId }, data: { pollWatermark: prior } });
+      const older = leads.get(addLead(5 * 24 * 60))!, newer = leads.get(addLead(2))!;
+      const requests: number[] = [];
+      t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (!url.pathname.endsWith('/' + formId + '/leads')) return Response.json({ data: [] });
+        const start = JSON.parse(url.searchParams.get('filtering')!)[0].value * 1000;
+        requests.push(start);
+        const rows = [requests.length === 1 ? { ...older, id: ' ' } : older, newer];
+        return Response.json({ data: rows.filter(row => Date.parse(row.created_time) > start) });
+      });
+      const partial = await pollMetaLeads({ days: 7 });
+      assert.equal(partial.failed, 1);
+      assert.equal(partial.recovered, 1);
+      assert.equal((await db.metaLeadForm.findUniqueOrThrow({ where: { formId } })).pollWatermark?.getTime(), prior.getTime());
+      const retry = await pollMetaLeads();
+      assert.equal(requests[1], requests[0]);
+      assert.equal(retry.alreadyImported, 1);
+      assert.equal(retry.recovered, 1);
+      assert.equal((await db.metaLeadForm.findUniqueOrThrow({ where: { formId } })).pollWatermark?.getTime(), Date.parse(newer.created_time));
+    });
   } finally {
     globalThis.fetch = original;
     for (const key of ['META_APP_SECRET', 'META_PAGE_ACCESS_TOKEN', 'META_SYNC_SECRET', 'META_PAGE_ID', 'META_ADS_ACCESS_TOKEN']) {

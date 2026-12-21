@@ -6,7 +6,8 @@ import { canonicalPhone, canonicalEmail } from '@/lib/contact-identity';
 import { withPhoneCountry } from '@/lib/phone-country';
 import { customerSchema, dealSchema, followSchema, dealPatchSchema, reasonSchema, followPatchSchema, reasonRequiredStages } from '@/lib/validation';
 import { localDate, dayKey } from '@/lib/time';
-import { inquiryDate, parseInquiryDate } from '@/lib/customer-date';
+import { dealTimeInput, inquiryDate, parseInquiryDate } from '@/lib/customer-date';
+import type { DealTimeSource } from './order-attribution-service';
 import { normalizeWhatsApp } from '@/lib/whatsapp';
 import { retryTransaction } from '@/lib/transaction-retry';
 import { qualifiedFeedback } from './advertising-feedback-service';
@@ -319,32 +320,48 @@ export async function deleteFollowUp(customerId: string, followUpId: string, inp
   return { deleted: true };
 }
 
-async function validDealDate(value: string, customer: { inquiryAt: Date | null; createdAt: Date }) {
-  const s = await db.setting.findUniqueOrThrow({ where: { id: 'system' } });
-  const dealDate = localDate(value, s.timezone);
-  if (dealDate > new Date()) throw new HttpError(400, '成交日期不能在未来');
-  if (dayKey(dealDate, s.timezone) < dayKey(inquiryDate(customer), s.timezone)) {
+async function validDealDate(tx: Tx, value: string, customer: { id: string; inquiryAt: Date | null; createdAt: Date }, previous?: Date):
+  Promise<{dealDate: Date; timeSource: DealTimeSource}> {
+  const { timezone } = await tx.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true } });
+  const now = new Date();
+  const dealDate = localDate(value, timezone);
+  if (!Number.isFinite(dealDate.getTime()) || (!/(Z|[+-]\d{2}:\d{2})$/.test(value)
+    && !dealTimeInput(dealDate, timezone).startsWith(value.slice(0, 19)))) {
+    throw new HttpError(400, '成交时间在公司时区不存在，请重新选择');
+  }
+  if (dealDate > now) throw new HttpError(400, '成交日期不能在未来');
+  if (dayKey(dealDate, timezone) < dayKey(inquiryDate(customer), timezone)) {
     throw new HttpError(400, '成交日期不能早于询盘日期，请先核对客户的实际询盘日期');
   }
-  return dealDate;
+  if (value.length > 10) return { dealDate, timeSource: 'EXACT' };
+  // Older clients send only a calendar date. Keep the original instant on a price-only edit.
+  if (previous && dayKey(previous, timezone) === value) return { dealDate: previous, timeSource: 'EXACT' };
+  if (value === dayKey(now, timezone)) return { dealDate: now, timeSource: 'RECORDED_AT' };
+  // Never guess midnight or end-of-day when it would decide which ad receives credit.
+  const nextDay = new Date(Date.parse(value) + 86_400_000).toISOString().slice(0, 10);
+  const touch = await tx.customerLeadAttribution.findFirst({ where: {
+    customerId: customer.id, status: 'MATCHED', adId: { not: null },
+    occurredAt: { gte: dealDate, lt: localDate(nextDay, timezone) },
+  }, select: { id: true } });
+  if (touch) throw new HttpError(400, '当天有广告留资，请填写具体成交时间以确认广告归属');
+  return { dealDate, timeSource: 'DATE_ONLY' };
 }
 
 export async function addDeal(id: string, input: unknown, user: Actor) {
-  const customer = await accessible(id, user);
   const v = dealSchema.parse(input);
-  const dealDate = await validDealDate(v.dealDate, customer);
   const revenue = new Prisma.Decimal(v.dealAmount), cost = new Prisma.Decimal(v.productCost), profit = revenue.minus(cost);
   const deal = await retryTransaction(() => db.$transaction(async tx => {
     // Order numbers are sequential per day, so deal creation keeps the global lock.
     await lockIdentity(tx);
     const c = await tx.customer.findFirst({ where: { id, ...scope(user) } });
     if (!c) throw new HttpError(404, '客户不存在或无访问权限');
+    const { dealDate, timeSource } = await validDealDate(tx, v.dealDate, c);
     const deal = await tx.deal.create({ data: { ...v, customerId: id, salespersonId: c.ownerId, dealDate, grossProfit: profit, grossMargin: profit.div(revenue) } });
     await tx.customer.update({ where: { id }, data: { stage: 'WON', stageSource: 'SYSTEM', isQualified: true, invalidReason: '', wonAt: c.wonAt ?? dealDate } });
     if (c.stage !== 'WON') await tx.stageHistory.create({ data: { customerId: id, fromStage: c.stage, toStage: 'WON', changedBy: user.id, note: '新增成交订单' } });
     // 客户成交即产生订单：同一事务内建单，按 dealId 幂等，复购会生成新订单
     await qualifiedFeedback(tx, id, dealDate);
-    await ensureOrderForDeal(tx, { dealId: deal.id, customerId: id, amount: revenue, currency: v.currency, orderDate: dealDate, createdBy: user.id });
+    await ensureOrderForDeal(tx, { dealId: deal.id, customerId: id, amount: revenue, currency: v.currency, orderDate: dealDate, timeSource, createdBy: user.id });
     return deal;
   }));
   await (await workflow()).syncCustomerWorkflow(id);
@@ -366,13 +383,13 @@ export async function updateDeal(customerId: string, dealId: string, input: unkn
   requireAdmin(user, '只有管理员可以修改成交');
   const customer = await accessible(customerId, user);
   const { expectedUpdatedAt, ...v } = dealPatchSchema.parse(input);
-  const dealDate = await validDealDate(v.dealDate, customer);
   const revenue = new Prisma.Decimal(v.dealAmount), cost = new Prisma.Decimal(v.productCost), profit = revenue.minus(cost);
   return retryTransaction(() => db.$transaction(async tx => {
     await lockCustomer(tx, customerId);
     const before = await tx.deal.findFirst({ where: { id: dealId, customerId } });
     if (!before) throw new HttpError(404, '成交记录不存在');
     if (before.updatedAt.getTime() !== new Date(expectedUpdatedAt).getTime()) throw new HttpError(409, '成交记录已被其他人修改，请刷新后重试');
+    const { dealDate } = await validDealDate(tx, v.dealDate, customer, before.dealDate);
     const deal = await tx.deal.update({ where: { id: dealId }, data: { ...v, dealDate, grossProfit: profit, grossMargin: profit.div(revenue) } });
     await syncOrderForDeal(tx, deal);
     await refreshWonAt(tx, customerId);

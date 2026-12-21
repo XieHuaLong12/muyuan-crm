@@ -1,6 +1,11 @@
 import { formatInTimeZone } from 'date-fns-tz';
 import { localDate } from './time';
 
+/** datetime-local has no offset. Always display the same company clock used by the deal API. */
+export function dealTimeInput(at: Date | string, timezone: string) {
+  return formatInTimeZone(at, timezone, "yyyy-MM-dd'T'HH:mm:ss");
+}
+
 /** Actual inquiry time; legacy/imported records fall back without changing attribution. */
 export function inquiryDate<T extends Date|string>(c:{inquiryAt?:T|null;createdAt:T}):T {
   return c.inquiryAt ?? c.createdAt;
