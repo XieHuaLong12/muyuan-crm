@@ -1,6 +1,5 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { Archive, Check, ImagePlus, Link2, Loader2, Pencil, Pin, Search, Sparkles, X } from 'lucide-react';
 import { Header } from '@/components/ui/bos';
 import { api } from '@/lib/client';
@@ -82,7 +81,7 @@ export function IdeaWall({ initial, admin }: { initial: Data; admin: boolean }) 
 
         <aside className="iw-side">
           {data.quote && <section className="iw-quote">
-            <span className="iw-quote-head"><b>今日一句</b>{!data.quote.fromSign && <Link href="/workbench">去求今天的签 →</Link>}</span>
+            <b className="iw-quote-head">今日一句</b>
             <p>「{data.quote.text}」</p><small>—— {data.quote.source}</small>
           </section>}
           {!!data.due.length && <section className="iw-due"><b>今天到日子的纸条</b>{data.due.map(d => <button key={d.id} type="button" onClick={() => setSel(d.id)}>{d.text}</button>)}</section>}
@@ -165,7 +164,7 @@ function Detail({ n, admin, busy, close, patch, task, save }: {
         <button type="button" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden />编辑</button>
         {archive}
       </div>
-      <small className="iw-muted">{n.kind === 'IDEA' ? '转成的任务在「任务」里；任务做完，这张自动变成「做完了」。' : n.kind === 'QUOTE' ? '喜欢的话会进「今日一句」，也是每日一签的赠言。' : '常用回复存成「我的」，回客户时打 / 就能用；截图放进产品资料要管理员。'}</small>
+      <small className="iw-muted">{n.kind === 'IDEA' ? '转成的任务在「任务」里；任务做完，这张自动变成「做完了」。' : n.kind === 'QUOTE' ? '「今日一句」每天从你喜欢的话里选一句。' : '常用回复存成「我的」，回客户时打 / 就能用；截图放进产品资料要管理员。'}</small>
     </section>
   );
 }

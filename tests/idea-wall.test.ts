@@ -166,6 +166,8 @@ test('每日一签 service: once a day, the same sign on every ask, folded away,
     const first = v.sign!.content;
     assert.ok(['大吉', '中吉', '吉'].includes(first.grade));
     assert.deepEqual(first.gift, { text: '结硬寨，打呆仗。', source: '曾国藩' }, '赠言 comes from my wall');
+    await db.wallNote.updateMany({ where: { userId: me.id, kind: 'QUOTE' }, data: { archivedAt: morning } });
+    assert.equal((await wall(actor, {}, morning)).quote, null, 'an old sign cannot restore an archived quote on the wall');
     assert.equal(v.streak, 2);
     v = await drawToday(actor, { topic: 'MOOD' }, morning);
     assert.deepEqual([v.sign?.topic, v.sign?.content.no], ['DEAL', first.no], 'one sign a day: asking again changes nothing');
