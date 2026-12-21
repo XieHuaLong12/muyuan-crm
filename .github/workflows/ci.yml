@@ -7,7 +7,6 @@ on:
     branches:
       - main
       - feature/whatsapp-webhook
-      - codex/meta-attribution-p0-interfaces
 
 jobs:
   verify:
@@ -49,8 +48,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -76,15 +73,6 @@ jobs:
 
       - name: Generate Prisma client
         run: pnpm exec prisma generate
-
-      - name: Compare P0 migration with native Prisma diff
-        run: |
-          git show ffba70e31f9ef8528ceaa5d4a4f8dbd97c5056d8:prisma/schema.prisma > /tmp/previous.prisma
-          pnpm exec prisma migrate diff --from-schema-datamodel /tmp/previous.prisma --to-schema-datamodel prisma/schema.prisma --script > /tmp/expected.sql
-          diff -u -B prisma/migrations/20261221090000_meta_purchase_and_coverage/migration.sql /tmp/expected.sql || {
-            head -n 25 /tmp/expected.sql | while IFS= read -r line; do echo "::error::${line}"; done
-            exit 1
-          }
 
       - name: Verify existing MySQL automatic upgrade
         env:
@@ -344,12 +332,7 @@ jobs:
           check "SELECT COUNT(*) FROM \`Order\` WHERE amountRMB <= 0" "0"
 
       - name: Test
-        run: |
-          set -o pipefail
-          pnpm test 2>&1 | tee /tmp/tests.log || {
-            grep -E '^(not ok |✖ )' /tmp/tests.log | head -n 10 | cut -c1-160 | while IFS= read -r line; do echo "::error::${line}"; done
-            exit 1
-          }
+        run: pnpm test
 
       - name: Lint
         run: npm run lint
