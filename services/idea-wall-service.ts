@@ -68,11 +68,8 @@ export async function wall(user: Actor, input: unknown = {}, now = new Date()) {
 }
 export type Wall = Awaited<ReturnType<typeof wall>>;
 
-/** 今日一句: today's sign's words when drawn, else one of the person's own quotes, the same one all day. */
+/** 今日一句 only uses the person's active quotes, even if a legacy sign exists for today. */
 async function todayQuote(user: Actor, today: string) {
-  const sign = await db.dailySign.findUnique({ where: { userId_day: { userId: user.id, day: today } }, select: { content: true } });
-  const gift = (sign?.content as { gift?: { text: string; source: string } } | null)?.gift;
-  if (gift) return { ...gift, fromSign: true };
   const quotes = await db.wallNote.findMany({ where: { userId: user.id, kind: 'QUOTE', archivedAt: null }, select: { text: true, source: true }, orderBy: { createdAt: 'asc' } });
   if (!quotes.length) return null;
   const pick = quotes[[...today].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) % quotes.length];
