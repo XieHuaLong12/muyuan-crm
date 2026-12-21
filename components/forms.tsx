@@ -9,7 +9,7 @@ import { sources, stages, purchases, followTypes, invalidReasons, stageQualifies
 import { api, ApiError, type ApiErrorDetails } from '@/lib/client';
 import { Bootstrap, Customer, Deal } from '@/lib/types';
 import { Dialog } from './ui/dialog';
-import { inquiryDate } from '@/lib/customer-date';
+import { dealTimeInput, inquiryDate } from '@/lib/customer-date';
 
 type FieldProps = { label: string; children: React.ReactNode };
 export function Field({ label, children }: FieldProps) {
@@ -159,14 +159,14 @@ export function DealForm({ customer, deal, timezone, onClose, onSaved, inline = 
   customer: Customer; deal?: Deal; timezone: string; onClose: () => void; onSaved: () => void; inline?: boolean;
 }) {
   const [error, setError] = useState('');
-  const { register, handleSubmit, watch, formState: { errors, isSubmitting } } = useForm<z.input<typeof dealSchema>>({
+  const { register, handleSubmit, watch, formState: { errors, isSubmitting, dirtyFields } } = useForm<z.input<typeof dealSchema>>({
     resolver: zodResolver(dealSchema),
     defaultValues: deal ? {
-      dealAmount: Number(deal.dealAmount), productCost: Number(deal.productCost), dealDate: formatInTimeZone(deal.dealDate, timezone, 'yyyy-MM-dd'),
+      dealAmount: Number(deal.dealAmount), productCost: Number(deal.productCost), dealDate: dealTimeInput(deal.dealDate, timezone),
       currency: deal.currency as 'CNY', orderNumber: deal.orderNumber, product: deal.product ?? '', productModel: deal.productModel ?? '',
       quantity: deal.quantity ?? 0, notes: deal.notes ?? '',
     } : {
-      dealDate: formatInTimeZone(new Date(), timezone, 'yyyy-MM-dd'), currency: customer.currency as 'CNY',
+      dealDate: dealTimeInput(new Date(), timezone), currency: customer.currency as 'CNY',
       product: customer.productInterest, productModel: customer.productModel, quantity: customer.quantity ?? undefined,
     },
   });
@@ -175,7 +175,9 @@ export function DealForm({ customer, deal, timezone, onClose, onSaved, inline = 
     <Dialog inline={inline} open onClose={onClose} title={`${deal ? '修改成交' : '新增成交订单'} · ${customer.name}`}>
       <form onSubmit={handleSubmit(async v => {
         try {
-          if (deal) await api(`customers/${customer.id}/deals/${deal.id}`, 'PATCH', { ...v, expectedUpdatedAt: deal.updatedAt });
+          if (deal) await api(`customers/${customer.id}/deals/${deal.id}`, 'PATCH', {
+            ...v, dealDate: dirtyFields.dealDate ? v.dealDate : deal.dealDate, expectedUpdatedAt: deal.updatedAt,
+          });
           else await api(`customers/${customer.id}/deals`, 'POST', v);
           onSaved();
         } catch (e) { setError((e as Error).message); }
@@ -183,7 +185,7 @@ export function DealForm({ customer, deal, timezone, onClose, onSaved, inline = 
         <div className="form-grid">
           <Field label="成交金额 *"><input type="number" min="0.01" step="0.01" {...register('dealAmount')} /></Field>
           <Field label="产品成本 *"><input type="number" min="0" step="0.01" {...register('productCost')} /></Field>
-          <Field label="成交日期 *"><input type="date" {...register('dealDate')} /></Field>
+          <Field label={`成交时间（${timezone}）*`}><input type="datetime-local" step="1" required {...register('dealDate')} /></Field>
           <Field label="货币"><select {...register('currency')}><Options items={{ CNY: '人民币', USD: '美元', EUR: '欧元' }} /></select></Field>
           <Field label="订单号"><input {...register('orderNumber')} /></Field>
           <Field label="产品"><input {...register('product')} /></Field>

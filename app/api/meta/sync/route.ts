@@ -1,8 +1,7 @@
 import { requireUser } from '@/lib/auth';
-import { handle, ok } from '@/lib/http';
+import { handle } from '@/lib/http';
 import { z } from 'zod';
-import { syncAds } from '@/services/meta-ads-service';
-import { syncLeadForms } from '@/services/meta-form-service';
+import { syncMeta } from '@/services/meta-sync-service';
 export const dynamic = 'force-dynamic';
 
 /**
@@ -15,9 +14,7 @@ export async function POST(req: Request) {
   return handle(async () => {
     await requireUser(true);
     const { kind } = bodySchema.parse(await req.json().catch(() => ({})));
-    const results: Record<string, unknown> = {};
-    if (kind === 'ads' || kind === 'all') results.ads = await syncAds();
-    if (kind === 'forms' || kind === 'all') results.forms = await syncLeadForms();
-    return ok({ kind, results });
+    const result = await syncMeta(kind);
+    return Response.json(result, { status: result.success ? 200 : 502 });
   });
 }

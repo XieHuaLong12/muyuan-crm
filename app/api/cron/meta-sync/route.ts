@@ -25,18 +25,12 @@ export async function GET(req: NextRequest) {
   }
 
   const kind = req.nextUrl.searchParams.get('kind') ?? 'all';
-  const results: Record<string, unknown> = {};
-  if (kind === 'ads' || kind === 'all') {
-    const { syncAds } = await import('@/services/meta-ads-service');
-    results.ads = await syncAds();
-  }
-  if (kind === 'forms' || kind === 'all') {
-    const { syncLeadForms } = await import('@/services/meta-form-service');
-    results.forms = await syncLeadForms();
-  }
-  if (!results.ads && !results.forms) {
+  if (kind !== 'ads' && kind !== 'forms' && kind !== 'all') {
     return new Response('invalid kind', { status: 400 });
   }
 
-  return Response.json({ success: true, data: { kind, results, time: new Date().toISOString() } });
+  const { syncMeta } = await import('@/services/meta-sync-service');
+  const result = await syncMeta(kind);
+  return Response.json({ ...result, data: { ...result.data, time: new Date().toISOString() } },
+    { status: result.success ? 200 : 502 });
 }

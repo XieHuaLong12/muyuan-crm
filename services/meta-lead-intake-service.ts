@@ -3,7 +3,7 @@ import { Actor, HttpError, requireAdmin } from '@/lib/auth';
 import { dayKey, localDate } from '@/lib/time';
 import { explainGraphError, graphGet, graphPost, pagedGraphGet, type GraphErrorHelp } from '@/lib/meta-graph';
 import { sourceInstant } from '@/lib/contact-identity';
-import { GRAPH_LEAD_FIELDS, handleLeadgenEvent, needsHuman, parseGraphLead, retryDueMetaLeads, shouldSkipProcessedLead } from './meta-lead-service';
+import { GRAPH_LEAD_FIELDS, handleLeadgenEvent, needsHuman, parseGraphLead, retryDelayMs, retryDueMetaLeads, shouldSkipProcessedLead } from './meta-lead-service';
 import { formsEnv, syncLeadForms } from './meta-form-service';
 
 /**
@@ -18,6 +18,9 @@ const OVERLAP_MS = 10 * 60_000;
 const FIRST_WINDOW_MS = 48 * 3600_000;
 const MAX_DAYS = 90;
 const FORM_REFRESH_MS = 60 * 60_000;
+const INVALID_ROW = 'GRAPH_INVALID_LEAD_ROW';
+// The lead ledger stores the five-character "meta:" prefix in a 191-character key.
+const POLL_LEAD_ID = /^[A-Za-z0-9_-]{1,186}$/;
 export const POLL_STALE_MS = 20 * 60_000;
 
 type PollResult = {
@@ -25,6 +28,43 @@ type PollResult = {
   forms: number; fetched: number; recovered: number; retried: number; alreadyImported: number; failed: number;
   errors: { formId: string; error: string }[];
 };
+
+// The first 48-hour window slides with the clock. Retain its actual lower bound across
+// polls, including failed manual catch-ups older than the last successful watermark.
+async function incompleteWindows() {
+  const previous = await db.syncJob.findFirst({
+    where: { provider: 'META', jobType: 'LEAD_POLL', status: { in: ['OK', 'PARTIAL'] }, completedAt: { not: null } },
+    orderBy: { completedAt: 'desc' }, select: { detail: true },
+  });
+  const windows = new Map<string, number>();
+  const detail = previous?.detail;
+  if (detail && typeof detail === 'object' && !Array.isArray(detail) && Array.isArray(detail.retryWindows)) {
+    for (const entry of detail.retryWindows) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry) &&
+          typeof entry.formId === 'string' && typeof entry.since === 'number') {
+        windows.set(entry.formId, entry.since);
+      }
+    }
+  }
+  return windows;
+}
+
+/** A malformed payload is never retained. Only a usable Graph ID can be retried individually. */
+async function registerInvalidRow(row: unknown, formId: string, pageId: string) {
+  const leadgenId = row && typeof row === 'object' && 'id' in row ? row.id : null;
+  if (typeof leadgenId !== 'string' || !POLL_LEAD_ID.test(leadgenId)) return 'NO_ID';
+  const event = await db.metaLeadEvent.upsert({
+    where: { leadgenId },
+    create: {
+      leadgenId, formId, pageId, receivedVia: 'POLL', status: 'FAILED', error: INVALID_ROW,
+      attempts: 1, nextAttemptAt: new Date(Date.now() + retryDelayMs(1)),
+      rawPayload: { source: 'POLL', formId, leadgenId },
+    },
+    // The webhook or a previous poll may already own the claim, retry schedule or completed event.
+    update: {}, select: { status: true },
+  });
+  return shouldSkipProcessedLead(event.status) ? 'IMPORTED' : 'RETRY';
+}
 
 /** Forms to poll: active forms in the catalogue plus any form that produced a lead in the last 30 days. */
 async function pollableForms() {
@@ -50,14 +90,15 @@ export async function pollMetaLeads(input: { days?: number } = {}): Promise<Poll
       try { await syncLeadForms(); } catch { /* The poll still runs with the forms already known. */ }
     }
   }
-  const forms = await pollableForms();
+  const [forms, pending] = await Promise.all([pollableForms(), incompleteWindows()]);
   const job = await db.syncJob.create({ data: { provider: 'META', jobType: 'LEAD_POLL', status: 'RUNNING' } });
   const result: PollResult = { ...empty, status: 'CONNECTED', forms: forms.length };
+  const retryWindows: { formId: string; since: number; invalidRows: number; missingIds: number }[] = [];
   const now = Date.now();
   for (const form of forms) {
-    const since = input.days
-      ? now - Math.min(input.days, MAX_DAYS) * 86400_000
-      : form.pollWatermark ? form.pollWatermark.getTime() - OVERLAP_MS : now - FIRST_WINDOW_MS;
+    const scheduled = form.pollWatermark ? form.pollWatermark.getTime() - OVERLAP_MS : now - FIRST_WINDOW_MS;
+    const requested = input.days ? now - Math.min(input.days, MAX_DAYS) * 86400_000 : scheduled;
+    const since = Math.min(requested, pending.get(form.formId) ?? requested);
     const page = await pagedGraphGet<unknown>(`${form.formId}/leads`, token, {
       fields: GRAPH_LEAD_FIELDS,
       limit: '100',
@@ -65,10 +106,18 @@ export async function pollMetaLeads(input: { days?: number } = {}): Promise<Poll
     });
     if (page.error) result.errors.push({ formId: form.formId, error: page.error });
     let watermark = form.pollWatermark?.getTime() ?? 0;
+    let invalidRows = 0, missingIds = 0;
     for (const row of page.rows) {
-      const lead = parseGraphLead(row);
-      if (!lead) continue;
       result.fetched++;
+      const lead = parseGraphLead(row);
+      if (!lead || !POLL_LEAD_ID.test(lead.id)) {
+        const registration = await registerInvalidRow(row, form.formId, pageId || form.pageId);
+        if (registration === 'IMPORTED') { result.alreadyImported++; continue; }
+        if (registration === 'NO_ID') missingIds++;
+        invalidRows++;
+        result.failed++;
+        continue;
+      }
       const createdAt = sourceInstant(lead.created_time)?.getTime() ?? 0;
       if (createdAt > watermark) watermark = createdAt;
       const existing = await db.metaLeadEvent.findUnique({ where: { leadgenId: lead.id }, select: { status: true, rawPayload: true } });
@@ -87,16 +136,19 @@ export async function pollMetaLeads(input: { days?: number } = {}): Promise<Poll
       else if (outcome.status === 'SKIPPED' || outcome.reason.includes('正在处理')) result.alreadyImported++;
       else result.failed++;
     }
-    // Only move the watermark forward when the whole window was read.
-    await db.metaLeadForm.updateMany({ where: { formId: form.formId }, data: {
-      polledAt: new Date(), ...(!page.error && watermark ? { pollWatermark: new Date(watermark) } : {}),
+    if (invalidRows) result.errors.push({ formId: form.formId, error: INVALID_ROW });
+    if (page.error || invalidRows) retryWindows.push({ formId: form.formId, since, invalidRows, missingIds });
+    // A partial page or a shorter manual scan cannot certify the whole scheduled window.
+    const complete = !page.error && !invalidRows && since <= scheduled;
+    await db.metaLeadForm.updateMany({ where: { formId: form.formId, pollWatermark: form.pollWatermark }, data: {
+      polledAt: new Date(), ...(complete && watermark ? { pollWatermark: new Date(watermark) } : {}),
     } });
   }
   await db.syncJob.update({ where: { id: job.id }, data: {
     status: result.errors.length || result.failed ? 'PARTIAL' : 'OK', completedAt: new Date(),
     processed: result.fetched, succeeded: result.recovered + result.retried, failed: result.failed,
     error: result.errors.length ? result.errors.map(e => `${e.formId}: ${e.error}`).join('; ').slice(0, 2000) : null,
-    detail: { forms: result.forms, recovered: result.recovered, retried: result.retried, alreadyImported: result.alreadyImported, days: input.days ?? null, errors: groupErrors(result.errors) },
+    detail: { forms: result.forms, recovered: result.recovered, retried: result.retried, alreadyImported: result.alreadyImported, days: input.days ?? null, errors: groupErrors(result.errors), retryWindows },
   } });
   return result;
 }
@@ -190,7 +242,9 @@ type Problem = { cause: string; fix: string[]; sources: string[]; errors: string
 function groupProblems(rows: { source: string; error: string }[]) {
   const groups = new Map<string, Problem>();
   for (const row of rows) {
-    const help: GraphErrorHelp | null = explainGraphError(row.error);
+    const help: GraphErrorHelp | null = row.error === INVALID_ROW
+      ? { cause: 'Meta 补拉返回了格式异常的线索', fix: ['系统会重读未完成的时间段。有线索 ID 的记录也会单独重试。若持续出现，请核对表单字段和 Graph API 版本。'] }
+      : explainGraphError(row.error);
     const key = help?.cause ?? row.error;
     const group = groups.get(key) ?? { cause: help?.cause ?? '线索处理失败', fix: help?.fix ?? ['点「立即重试失败线索」；仍然失败时，把下面的 Meta 返回内容发给开发排查。'], sources: [], errors: [] };
     group.sources.push(row.source);
@@ -225,7 +279,7 @@ export async function metaLeadHealth(user: Actor, options: { live?: boolean } = 
     db.metaLeadEvent.findFirst({ where: { receivedVia: 'WEBHOOK' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
     db.syncJob.findFirst({ where: { provider: 'META', jobType: 'LEAD_POLL' }, orderBy: { startedAt: 'desc' } }),
     db.metaLeadEvent.groupBy({ by: ['status', 'receivedVia'], where: { createdAt: { gte: todayStart } }, _count: { _all: true } }),
-    db.metaLeadEvent.count({ where: { receivedVia: 'POLL', createdAt: { gte: dayAgo } } }),
+    db.metaLeadEvent.count({ where: { receivedVia: 'POLL', status: { in: ['CREATED', 'LINKED'] }, createdAt: { gte: dayAgo } } }),
     db.metaLeadEvent.findMany({ where: { status: 'FAILED', OR: HUMAN_ERRORS }, orderBy: { createdAt: 'desc' }, take: 20, select: { leadgenId: true, formId: true, error: true, createdAt: true } }),
     db.metaLeadEvent.count({ where: { status: 'FAILED', OR: HUMAN_ERRORS } }),
     db.metaLeadEvent.count({ where: { status: { in: ['FAILED', 'RECEIVED'] }, NOT: HUMAN_ERRORS } }),

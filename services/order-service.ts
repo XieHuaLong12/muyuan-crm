@@ -1,4 +1,4 @@
-import { freezeOrderAttribution } from './order-attribution-service';
+import { freezeOrderAttribution, type DealTimeSource } from './order-attribution-service';
 import { quotationAmount } from '@/lib/quotation-amount';
 import { purchaseFeedback } from './advertising-feedback-service';
 import { Prisma } from '@prisma/client';
@@ -283,7 +283,7 @@ export async function nextOrderNo(date: Date): Promise<string> {
  */
 export async function ensureOrderForDeal(
   tx: Prisma.TransactionClient,
-  input: { dealId: string; customerId: string; amount: Prisma.Decimal | number; currency: string; orderDate: Date; createdBy: string; historical?: boolean },
+  input: { dealId: string; customerId: string; amount: Prisma.Decimal | number; currency: string; orderDate: Date; createdBy: string; historical?: boolean; timeSource?: DealTimeSource },
 ) {
   const existing = await tx.order.findUnique({ where: { dealId: input.dealId }, select: { id: true } });
   if (existing) return existing;
@@ -312,7 +312,7 @@ export async function ensureOrderForDeal(
   });
   // Upgrade backfills run before legacy lead reconciliation. Do not prematurely lock unknown attribution or emit an old Purchase.
   if(!input.historical){
-    await freezeOrderAttribution(tx,order.id,input.customerId,input.orderDate);
+    await freezeOrderAttribution(tx,order.id,input.customerId,input.orderDate,input.timeSource);
     await purchaseFeedback(tx,order.id);
   }
   return order;
@@ -347,6 +347,8 @@ export async function syncOrderForDeal(tx: Prisma.TransactionClient, deal: { id:
     where: { id: order.id },
     data: { amountRMB: amountRMB.toDecimalPlaces(2), sourceAmount: deal.dealAmount.toDecimalPlaces(2), currency: deal.currency, orderDate: deal.dealDate },
   });
+  // Corrections must not create new Purchase events for historical orders that were intentionally backfilled without one.
+  await purchaseFeedback(tx, order.id, { existingOnly: true });
 }
 
 /** 取消订单：广告回传队列会把该订单的 Purchase 标记为业务取消，不再外发。 */

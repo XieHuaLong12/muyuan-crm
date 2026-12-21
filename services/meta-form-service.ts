@@ -66,6 +66,9 @@ export async function syncLeadForms() {
     if (result.error) throw new Error(result.error);
 
     const forms = formRowsFromPayload(result.rows);
+    if (forms.length !== result.rows.length) {
+      throw new Error(`FORMS: 表单目录返回数据格式错误（${result.rows.length - forms.length} 行）`);
+    }
     const toJson = (value: unknown[] | null) => value as unknown as Prisma.InputJsonValue;
     let created = 0;
     let updated = 0;
@@ -85,7 +88,7 @@ export async function syncLeadForms() {
       }
     }
 
-    return { ok: true, pageId, forms: { created, updated, total: forms.length } };
+    return { ok: true as const, pageId, forms: { created, updated, total: forms.length } };
   });
 }
 
