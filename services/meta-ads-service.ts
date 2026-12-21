@@ -2,7 +2,10 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { graphGet } from '@/lib/meta-graph';
-import { insightFields, metricDay, leadCountFromActions, summarizeMetaRows, syncMetaRows } from './meta-sync-rows';
+import {
+  defaultMetaRange, insightFields, metricDay, leadCountFromActions, metaInsightParams,
+  summarizeMetaRows, syncMetaRows, type MetaSyncRange,
+} from './meta-sync-rows';
 import { syncAdFacts } from './meta-ad-facts-service';
 
 export { leadCountFromActions };
@@ -13,7 +16,7 @@ export { leadCountFromActions };
  * 数据线（与 Lead Ads webhook 那条线独立）：
  *   System User Token（ads_read）
  *     → GET /act_{id}/campaigns     广告系列目录
- *     → GET /act_{id}/insights      近 30 天按天粒度的花费/展示/点击/线索
+ *     → GET /act_{id}/insights      指定账户日期按天统计花费/展示/点击/线索
  *     → 写入 CRM 现有表 LeadSource / Campaign / MarketingMetric
  *
  * 写入现有三张表后，Growth Center 的「广告表现」与「渠道分析」无需改前端
@@ -51,7 +54,9 @@ export type MetricRow = {
 };
 
 /** insights 行 → MarketingMetric 行。metricDate 取 Meta 的 date_start（账户时区的自然日）。 */
-const metricSchema = insightSchema.transform((row): MetricRow => ({
+const metricSchema = (range?: MetaSyncRange) => insightSchema.refine(row =>
+  row.date_start === row.date_stop && (!range || row.date_start >= range.from && row.date_start <= range.to)
+).transform((row): MetricRow => ({
   campaignId: row.campaign_id,
   campaignName: row.campaign_name,
   metricDate: new Date(`${row.date_start}T00:00:00.000Z`),
@@ -63,8 +68,9 @@ const metricSchema = insightSchema.transform((row): MetricRow => ({
 }));
 
 export function metricRowsFromInsights(rows: unknown[]): MetricRow[] {
+  const schema = metricSchema();
   return rows.flatMap(raw => {
-    const parsed = metricSchema.safeParse(raw);
+    const parsed = schema.safeParse(raw);
     return parsed.success ? [parsed.data] : [];
   });
 }
@@ -122,8 +128,8 @@ async function adminId(): Promise<string> {
   return owner.id;
 }
 
-/** 同步广告账户 + 广告系列目录 + 近 30 天按天 insights。幂等：重复执行只更新。 */
-export async function syncAds() {
+/** 同步广告账户、目录和指定时间的日指标。默认使用账户时区最近 30 个完整自然日。 */
+export async function syncAds(range?: MetaSyncRange) {
   return withSyncRun('ADS', async () => {
     const { token, accountId, missing } = adsEnv();
     if (!token || !accountId) {
@@ -138,6 +144,8 @@ export async function syncAds() {
     const parsed = accountSchema.safeParse(accountResult.data);
     if (!parsed.success || normalizeAccountId(parsed.data.id) !== accountId) throw new Error('Meta 广告账户 ID 不一致或返回格式错误');
     const account = parsed.data;
+    const requestedRange = range ?? defaultMetaRange(account.timezone_name);
+    const params = metaInsightParams(requestedRange);
     const admin = await adminId();
     await db.metaAdAccount.upsert({
       where: { externalId: account.id },
@@ -172,8 +180,8 @@ export async function syncAds() {
     const dates: number[] = [];
     const metrics = await syncMetaRows('CAMPAIGN_INSIGHTS', `act_${accountId}/insights`, token, {
       fields: 'campaign_id,campaign_name,date_start,date_stop,spend,impressions,clicks,ctr,account_currency,actions',
-      date_preset: 'last_30d', level: 'campaign', time_increment: '1',
-    }, metricSchema, async m => {
+      level: 'campaign', ...params,
+    }, metricSchema(requestedRange), async m => {
       // insights 里可能出现目录请求之后才新建的系列：懒创建，避免丢指标
       let campaignRowId = campaignIds.get(m.campaignId);
       if (!campaignRowId) {
@@ -195,13 +203,13 @@ export async function syncAds() {
       dates.push(m.metricDate.getTime());
     });
 
-    const adFacts = await syncAdFacts(token, accountId);
+    const adFacts = await syncAdFacts(token, accountId, requestedRange);
     const { status, errors } = summarizeMetaRows([campaigns, metrics, ...adFacts.results]);
     dates.sort((a, b) => a - b);
     return {
       ok: status === 'OK', status, error: errors.join('；').slice(0, 2000),
       account: { id: account.id, name: account.name, currency: account.currency, timezone: account.timezone_name, status: account.account_status },
-      adFacts,
+      adFacts, requestedRange,
       campaigns: { created, updated, total: campaigns.succeeded, failed: campaigns.failed },
       metrics: { upserted: metrics.succeeded, failed: metrics.failed },
       window: dates.length ? { from: new Date(dates[0]).toISOString().slice(0, 10), to: new Date(dates[dates.length - 1]).toISOString().slice(0, 10) } : null,

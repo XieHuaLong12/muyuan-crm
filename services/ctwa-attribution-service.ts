@@ -2,6 +2,14 @@ import { Prisma } from '@prisma/client';
 import { identityKey } from '@/lib/contact-identity';
 import { recordLeadAttribution } from './contact-identity-service';
 
+/** Only scrub read-model copies. The ledger and locked order evidence stay intact for delivery. */
+export function hideClickId(value: Prisma.JsonValue | undefined) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  for (const key of ['firstTouch', 'lastTouch', 'answers', 'referral']) hideClickId(value[key]);
+  delete value.ctwaClid;
+  delete value.ctwa_clid;
+}
+
 const string = (r:Record<string,unknown>,key:string,max=2000) => typeof r[key]==='string' ? (r[key] as string).slice(0,max) : null;
 export async function recordCtwaAttribution(tx:Prisma.TransactionClient,input:{provider:string;accountId:string;messageId:string;
   customerId:string|null;phoneRaw:string;phoneE164:string|null;at:Date|null;referral:Record<string,unknown>;status:string}) {

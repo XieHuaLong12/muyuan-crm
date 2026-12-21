@@ -2,7 +2,7 @@ import { db } from '@/lib/db';
 import { Actor, HttpError, requireAdmin } from '@/lib/auth';
 import { dayKey, localDate } from '@/lib/time';
 import { explainGraphError, graphGet, graphPost, pagedGraphGet, type GraphErrorHelp } from '@/lib/meta-graph';
-import { sourceInstant } from '@/lib/contact-identity';
+import { leadSourceInstant, SOURCE_REVIEW } from './meta-lead-source';
 import { GRAPH_LEAD_FIELDS, handleLeadgenEvent, needsHuman, parseGraphLead, retryDelayMs, retryDueMetaLeads, shouldSkipProcessedLead } from './meta-lead-service';
 import { formsEnv, syncLeadForms } from './meta-form-service';
 
@@ -106,7 +106,7 @@ export async function pollMetaLeads(input: { days?: number } = {}): Promise<Poll
     });
     if (page.error) result.errors.push({ formId: form.formId, error: page.error });
     let watermark = form.pollWatermark?.getTime() ?? 0;
-    let invalidRows = 0, missingIds = 0;
+    let invalidRows = 0, missingIds = 0, sourceReview = false;
     for (const row of page.rows) {
       result.fetched++;
       const lead = parseGraphLead(row);
@@ -118,25 +118,38 @@ export async function pollMetaLeads(input: { days?: number } = {}): Promise<Poll
         result.failed++;
         continue;
       }
-      const createdAt = sourceInstant(lead.created_time)?.getTime() ?? 0;
-      if (createdAt > watermark) watermark = createdAt;
-      const existing = await db.metaLeadEvent.findUnique({ where: { leadgenId: lead.id }, select: { status: true, rawPayload: true } });
-      if (existing && shouldSkipProcessedLead(existing.status)) { result.alreadyImported++; continue; }
-      const event = { leadgenId: lead.id, pageId: pageId || form.pageId, formId: lead.form_id || form.formId };
+      const createdAt = leadSourceInstant(lead.created_time)?.getTime() ?? 0;
+      const existing = await db.metaLeadEvent.findUnique({ where: { leadgenId: lead.id }, select: {
+        status: true, rawPayload: true, adId: true, metaCreatedAt: true, formId: true, pageId: true, error: true,
+      } });
+      // Bind to the endpoint's form. A row cannot authenticate its own form_id.
+      const event = { leadgenId: lead.id, pageId: form.pageId || pageId, formId: form.formId };
+      if (createdAt > watermark && (!lead.form_id || lead.form_id === form.formId)) watermark = createdAt;
+      // Keep the overlap scan cheap. Missing fields and contradictory values go through the shared resolver.
+      if (existing && shouldSkipProcessedLead(existing.status) && !existing.error.includes(SOURCE_REVIEW)
+        && existing.adId && existing.metaCreatedAt && existing.formId === event.formId
+        && (!lead.ad_id || existing.adId === lead.ad_id) && (!createdAt || existing.metaCreatedAt.getTime() === createdAt)
+        && (!lead.form_id || lead.form_id === event.formId) && (!event.pageId || existing.pageId === event.pageId)
+        && (!lead.page_id || lead.page_id === existing.pageId) && (!pageId || pageId === existing.pageId)) {
+        result.alreadyImported++;
+        continue;
+      }
       const payload = existing?.rawPayload ?? { source: 'POLL', formId: event.formId, leadgenId: lead.id };
       if (!existing) {
         await db.metaLeadEvent.upsert({
           where: { leadgenId: lead.id },
-          create: { ...event, receivedVia: 'POLL', rawPayload: payload, error: '', metaCreatedAt: createdAt ? new Date(createdAt) : null },
+          create: { ...event, receivedVia: 'POLL', rawPayload: payload, error: '' },
           update: {},
         });
       }
       const outcome = await handleLeadgenEvent(event, payload, undefined, { prefetched: { lead, raw: JSON.stringify(row) } });
+      if (outcome.reason.includes(SOURCE_REVIEW)) sourceReview = true;
       if (outcome.status === 'CREATED' || outcome.status === 'LINKED') { if (existing) result.retried++; else result.recovered++; }
       else if (outcome.status === 'SKIPPED' || outcome.reason.includes('正在处理')) result.alreadyImported++;
       else result.failed++;
     }
     if (invalidRows) result.errors.push({ formId: form.formId, error: INVALID_ROW });
+    if (sourceReview) result.errors.push({ formId: form.formId, error: 'Meta 留资来源不一致，待人工核对' });
     if (page.error || invalidRows) retryWindows.push({ formId: form.formId, since, invalidRows, missingIds });
     // A partial page or a shorter manual scan cannot certify the whole scheduled window.
     const complete = !page.error && !invalidRows && since <= scheduled;
@@ -192,7 +205,11 @@ export async function subscribePageToLeadgen(user: Actor) {
 }
 
 const LEAD_SCOPES = ['leads_retrieval', 'pages_manage_ads', 'pages_read_engagement', 'pages_show_list'];
-const HUMAN_ERRORS = ['AMBIGUOUS', '缺少可确认', '回收站'].map(text => ({ error: { contains: text } }));
+const HUMAN_ERRORS = ['AMBIGUOUS', '缺少可确认', '回收站', SOURCE_REVIEW].map(text => ({ error: { contains: text } }));
+const HUMAN_REVIEW = { OR: [
+  { status: 'FAILED', OR: HUMAN_ERRORS },
+  { status: { in: ['CREATED', 'LINKED'] }, error: { contains: SOURCE_REVIEW } },
+] };
 type TokenInfo = { app_id?: string; type?: string; is_valid?: boolean; expires_at?: number; scopes?: string[]; granular_scopes?: { scope: string; target_ids?: string[] }[] };
 
 /** What the token is allowed to do, from Meta's token debugger (inspected with the app token when the secret is set). */
@@ -280,8 +297,8 @@ export async function metaLeadHealth(user: Actor, options: { live?: boolean } = 
     db.syncJob.findFirst({ where: { provider: 'META', jobType: 'LEAD_POLL' }, orderBy: { startedAt: 'desc' } }),
     db.metaLeadEvent.groupBy({ by: ['status', 'receivedVia'], where: { createdAt: { gte: todayStart } }, _count: { _all: true } }),
     db.metaLeadEvent.count({ where: { receivedVia: 'POLL', status: { in: ['CREATED', 'LINKED'] }, createdAt: { gte: dayAgo } } }),
-    db.metaLeadEvent.findMany({ where: { status: 'FAILED', OR: HUMAN_ERRORS }, orderBy: { createdAt: 'desc' }, take: 20, select: { leadgenId: true, formId: true, error: true, createdAt: true } }),
-    db.metaLeadEvent.count({ where: { status: 'FAILED', OR: HUMAN_ERRORS } }),
+    db.metaLeadEvent.findMany({ where: HUMAN_REVIEW, orderBy: { createdAt: 'desc' }, take: 20, select: { leadgenId: true, formId: true, error: true, createdAt: true } }),
+    db.metaLeadEvent.count({ where: HUMAN_REVIEW }),
     db.metaLeadEvent.count({ where: { status: { in: ['FAILED', 'RECEIVED'] }, NOT: HUMAN_ERRORS } }),
     db.metaLeadEvent.findFirst({ where: { status: 'FAILED', NOT: HUMAN_ERRORS }, orderBy: { createdAt: 'desc' }, select: { error: true, createdAt: true } }),
     db.metaLeadEvent.findMany({ where: { status: { in: ['CREATED', 'LINKED'] }, metaCreatedAt: { not: null }, createdAt: { gte: weekAgo } }, select: { createdAt: true, metaCreatedAt: true } }),
@@ -318,7 +335,7 @@ export async function metaLeadHealth(user: Actor, options: { live?: boolean } = 
   if (missing.length) alerts.push(`缺少环境变量：${missing.join('、')}`);
   if (!lastPoll || now.getTime() - lastPoll.startedAt.getTime() > POLL_STALE_MS) alerts.push('定时补拉没有在运行：请在 Hostinger 定时任务中每 5 分钟调用 /api/cron/meta-leads');
   if (recovered24h) alerts.push(`最近 24 小时有 ${recovered24h} 条线索是定时补拉补回的，Webhook 可能没有送达，请做一次连接检测`);
-  if (humanCount) alerts.push(`${humanCount} 条线索缺少联系方式或匹配到多个客户，需要人工认领`);
+  if (humanCount) alerts.push(`${humanCount} 条线索需要人工核对联系方式或广告来源`);
   if (live?.token.ok === false) alerts.push(`主页 Token 检测失败：${explainGraphError(live.token.error ?? '')?.cause ?? '请检查是否过期或被撤销'}`);
   if (live?.token.pageMatches === false) alerts.push('META_PAGE_ACCESS_TOKEN 不属于 META_PAGE_ID 对应的主页');
   const permissions = live?.permissions.ok ? live.permissions : null;

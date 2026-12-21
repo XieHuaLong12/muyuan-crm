@@ -39,7 +39,7 @@ async function evidenceOf(customerId: string) {
     db.whatsAppMessage.findMany({ where: { customerId, direction: 'INBOUND', messageType: 'TEXT' }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: MESSAGE_LIMIT,
       select: { content: true, sentAt: true } }),
     db.leadSubmission.findFirst({ where: { customerId }, orderBy: { ordinal: 'asc' }, select: { values: true, occurredAt: true } }),
-    db.customerLeadAttribution.findFirst({ where: { customerId }, orderBy: { createdAt: 'asc' }, select: { answers: true, occurredAt: true } }),
+    db.customerLeadAttribution.findFirst({ where: { customerId, source: { not: 'CTWA' } }, orderBy: { createdAt: 'asc' }, select: { answers: true, occurredAt: true } }),
   ]);
   const inbound: Source[] = messages.reverse().map(m => ({ text: m.content, at: m.sentAt }));
   let answers: string[] = [];

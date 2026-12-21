@@ -7,7 +7,18 @@ import { db } from '../lib/db';
 import { token } from '../lib/auth';
 import { POST as manual } from '../app/api/meta/sync/route';
 import { GET as cron } from '../app/api/cron/meta-sync/route';
-import { metaAdsStatus } from '../services/meta-ads-service';
+import { metaAdsStatus, syncAds } from '../services/meta-ads-service';
+import { defaultMetaRange, metaInsightParams } from '../services/meta-sync-rows';
+
+test('默认同步按广告账户时区取截至昨天的 30 个完整自然日，跨夏令时仍按自然日', () => {
+  const now = new Date('2026-03-15T01:00:00Z');
+  assert.deepEqual(defaultMetaRange('America/Los_Angeles', now), { from: '2026-02-12', to: '2026-03-13' });
+  assert.deepEqual(defaultMetaRange('Asia/Shanghai', now), { from: '2026-02-13', to: '2026-03-14' });
+  assert.throws(() => defaultMetaRange('', now), /时区/);
+  assert.throws(() => defaultMetaRange('Invalid/Timezone', now), /时区/);
+  assert.throws(() => metaInsightParams({ from: '2026-02-29', to: '2026-03-01' }), /有效/);
+  assert.throws(() => metaInsightParams({ from: '2026-01-01', to: '2026-01-31' }), /30 天/);
+});
 
 test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数据', async t => {
   const key = randomUUID();
@@ -25,6 +36,7 @@ test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+    await db.metaAdCoverage.deleteMany({ where: { accountId: key } });
     await db.syncJob.deleteMany({ where: { id: { in: jobs } } });
     await db.metaSyncRun.deleteMany({ where: { id: { in: runs } } });
     await db.adDailyMetric.deleteMany({ where: { accountId: key } });
@@ -42,8 +54,9 @@ test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数
     const url = new URL(String(input));
     const path = url.pathname.split('/').at(-1), breakdown = url.searchParams.get('breakdowns');
     const name = fault || 'valid';
-    const metric = { date_start: '2026-09-25', date_stop: '2026-09-25', spend: fault ? '99' : '7', account_currency: 'USD', impressions: '8', clicks: '1' };
-    if (path === account) return Response.json({ id: account, name, currency: 'USD', timezone_name: 'UTC', account_status: 1 });
+    const date = JSON.parse(url.searchParams.get('time_range') || '{}').since;
+    const metric = { date_start: date, date_stop: date, spend: fault === 'unsupported' ? '80' : fault ? '99' : '7', account_currency: 'USD', impressions: '8', clicks: '1' };
+    if (path === account) return Response.json({ id: account, name, currency: 'USD', timezone_name: fault === 'purchases' ? '' : 'UTC', account_status: 1 });
     if (fault === 'unavailable') {
       return Response.json({ error: { code: 190, message: settings.META_ADS_ACCESS_TOKEN } }, { status: 401 });
     }
@@ -57,6 +70,7 @@ test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数
     if (path === 'ads') return Response.json({ data: [{ id: key, name, campaign_id: key, adset_id: key }] });
     if (path === 'leadgen_forms') return Response.json({ data: [{ id: key, name, status: 'ACTIVE' }] });
     assert.equal(path, 'insights');
+    if (fault === 'empty') return Response.json({ data: [] });
     if (url.searchParams.get('level') === 'campaign') {
       return Response.json({ data: [{ ...metric, campaign_id: key, spend: fault === 'campaign' ? 'invalid' : metric.spend }] });
     }
@@ -65,6 +79,18 @@ test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数
     }
     const value = breakdown === 'country' ? 'DE' : breakdown === 'publisher_platform' ? 'facebook' : '01:00:00 - 01:59:59';
     const row = { ...metric, ad_id: key, ...(breakdown && { [breakdown]: value }) };
+    if (!breakdown && url.searchParams.get('fields')?.includes('purchase_roas')) {
+      if (fault === 'unsupported') return Response.json({ error: { code: 100, message: 'purchase_roas not supported' } }, { status: 400 });
+      if (fault === 'purchases') return Response.json({ data: [
+        { ...row, actions: [{ action_type: 'lead', value: '3' }, { action_type: 'purchase', value: '1' }, { action_type: 'omni_purchase', value: '1.25' }],
+          action_values: [{ action_type: 'omni_purchase', value: '103.45' }, { action_type: 'offsite_conversion.fb_pixel_purchase', value: '100' }],
+          purchase_roas: [{ action_type: 'omni_purchase', value: '1.045' }] },
+        { ...row, ad_id: `${key}-zero`, actions: [{ action_type: 'purchase', value: '0' }] },
+        { ...row, ad_id: `${key}-unknown`, actions: null },
+      ] });
+      if (fault === 'duplicate') return Response.json({ data: [row, row] });
+      if (fault === 'outside') return Response.json({ data: [{ ...row, date_start: '2000-01-01', date_stop: '2000-01-01' }] });
+    }
     const badHour = fault === 'hour' && breakdown?.startsWith('hourly');
     return Response.json({ data: badHour ? [row, { ...row, ad_id: 'bad', clicks: 'invalid' }] : [row] });
   });
@@ -96,6 +122,7 @@ test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数
   const initialData = await snapshot();
   assert.equal(initialData[3].length, 3);
   assert.equal(initialData[4].length, 1);
+  assert.equal(await db.metaAdCoverage.count({ where: { accountId: key, status: 'OK' } }), 120);
 
   for (const [issue, source] of [['nullPage', 'manual'], ['country', 'manual'], ['hour', 'cron'], ['campaign', 'manual'], ['directory', 'cron']] as const) {
     await t.test(`${source} 同步遇到 ${issue} 异常`, async () => {
@@ -141,6 +168,72 @@ test('Meta 同步分辨完整、部分和失败，失败时保留上次有效数
     assert.equal((await metaAdsStatus()).lastRun?.status, 'FAILED');
     assert.ok(!JSON.stringify(body).includes(settings.META_ADS_ACCESS_TOKEN));
     assert.deepEqual((await snapshot()).slice(1), before.slice(1));
+    assert.equal(await db.metaAdCoverage.count({ where: { runId: body.data.results.ads.adFacts.runId, status: 'FAILED' } }), 120);
+  });
+  await t.test('指定日期覆盖 5 个维度，购买别名不重复计数，缺失、零与空日分开保存', async () => {
+    const range = { from: '2020-02-28', to: '2020-03-01' };
+    const where = { accountId: key, metricDate: new Date(range.from), grain: 'AD' };
+    async function sync(issue: string) {
+      fault = issue;
+      const result = await syncAds(range);
+      runs.push(result.runId);
+      assert.ok('adFacts' in result, result.error);
+      jobs.push(result.adFacts.runId);
+      return result;
+    }
+    const before = graph.mock.callCount();
+    const result = await sync('purchases');
+    assert.equal(result.status, 'OK');
+    const insights = graph.mock.calls.slice(before).map(call => new URL(String(call.arguments[0]))).filter(url => url.pathname.endsWith('/insights'));
+    assert.equal(insights.length, 5);
+    for (const { searchParams } of insights) {
+      assert.equal(searchParams.has('date_preset'), false);
+      assert.deepEqual(JSON.parse(searchParams.get('time_range')!), { since: range.from, until: range.to });
+      assert.equal(searchParams.get('action_report_time'), 'impression');
+      assert.equal(searchParams.get('use_unified_attribution_setting'), 'true');
+      const adDay = searchParams.get('level') === 'ad' && !searchParams.has('breakdowns');
+      for (const field of ['action_values', 'purchase_roas']) assert.equal(searchParams.get('fields')?.split(',').includes(field), adDay);
+    }
+    const [ad, unknown, zero] = await db.adDailyMetric.findMany({ where, orderBy: { adId: 'asc' } });
+    assert.equal(ad.leads, 3);
+    assert.equal(ad.metaPurchases?.toString(), '1.25');
+    assert.equal(ad.metaPurchaseValue?.toString(), '103.45');
+    assert.equal(ad.metaPurchaseRoas?.toString(), '1.045');
+    assert.equal(ad.metaAttribution, 'impression:unified_adset');
+    assert.equal(zero.metaPurchases?.toString(), '0');
+    assert.equal(zero.metaPurchaseValue, null);
+    assert.equal(unknown.metaPurchases, null);
+    assert.equal(unknown.metaPurchaseRoas, null);
+    const coverage = await db.metaAdCoverage.findMany({ where: { runId: result.adFacts.runId } });
+    assert.equal(coverage.length, 12);
+    assert.equal(coverage.filter(c => !c.rowCount && c.status === 'OK').length, 8);
+    assert.equal(coverage.find(c => c.grain === 'AD' && c.rowCount)?.rowCount, 3);
+    const duplicate = await sync('duplicate');
+    assert.equal(duplicate.status, 'PARTIAL');
+    assert.match(duplicate.error, /重复统计行/);
+    assert.deepEqual(await db.adDailyMetric.findMany({ where, orderBy: { adId: 'asc' } }), [ad, unknown, zero]);
+    const outside = await sync('outside');
+    assert.equal(outside.status, 'PARTIAL');
+    assert.deepEqual(await db.adDailyMetric.findMany({ where, orderBy: { adId: 'asc' } }), [ad, unknown, zero]);
+    assert.equal(await db.metaAdCoverage.count({ where: { runId: outside.adFacts.runId, status: 'FAILED', grain: 'AD' } }), 3);
+    const fallback = await sync('unsupported');
+    assert.equal(fallback.status, 'PARTIAL');
+    assert.match(fallback.error, /purchase_roas/);
+    const basic = await db.adDailyMetric.findMany({ where, orderBy: { adId: 'asc' } });
+    assert.deepEqual(basic.map(row => row.id), [ad.id, unknown.id, zero.id]);
+    assert.equal(basic[0].metaPurchaseValue?.toString(), '103.45', '购买字段降级时保留上次购买记录');
+    assert.equal(basic[0].spend.toString(), '80');
+    assert.equal(await db.metaAdCoverage.count({ where: { runId: fallback.adFacts.runId, status: 'PARTIAL', grain: 'AD' } }), 3);
+    const byHour = await db.adHourlyMetric.findMany({ where: { accountId: key, metricDate: where.metricDate } });
+    const empty = await sync('empty');
+    assert.equal(empty.status, 'PARTIAL');
+    assert.match(empty.error, /保留历史数据/);
+    const after = await db.metaAdCoverage.findMany({ where: { runId: empty.adFacts.runId } });
+    assert.deepEqual(after.map(item => item.id).sort(), coverage.map(item => item.id).sort());
+    assert.equal(after.filter(item => item.status === 'OK' && item.rowCount === 0).length, 8);
+    assert.equal(after.filter(item => item.status === 'PARTIAL' && item.rowCount === 0 && item.metricDate.getTime() === where.metricDate.getTime()).length, 4);
+    assert.deepEqual(await db.adDailyMetric.findMany({ where, orderBy: { adId: 'asc' } }), basic);
+    assert.deepEqual(await db.adHourlyMetric.findMany({ where: { accountId: key, metricDate: where.metricDate } }), byHour);
   });
   await t.test('未配置广告账户时，定时任务保留表单结果但整体不报成功', async () => {
     const before = await snapshot();

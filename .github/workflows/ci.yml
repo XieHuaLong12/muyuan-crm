@@ -116,12 +116,25 @@ jobs:
           mv prisma/migrations/20261102090000_entry_time_demand_plan /tmp/identity-ci-migrations/
           mv prisma/migrations/20261110090000_idea_wall_daily_sign /tmp/identity-ci-migrations/
           mv prisma/migrations/20261111090000_mobile_notification_seen /tmp/identity-ci-migrations/
+          mv prisma/migrations/20261221090000_meta_purchase_and_coverage /tmp/identity-ci-migrations/
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "13"
           mysql -h127.0.0.1 -uroot -proot muyuan_reuse -e "INSERT INTO User (id,name,email,passwordHash) VALUES ('reuse-sentinel','Existing user','existing@example.com','preserve-me')"
-          mv /tmp/identity-ci-migrations/* prisma/migrations/
+          # 先还原至上一个已发布的结构，验证已有的广告花费与主键在升级后保持不变。
+          for migration in /tmp/identity-ci-migrations/*; do
+            if [[ "${migration##*/}" < 20261221090000_meta_purchase_and_coverage ]]; then mv "$migration" prisma/migrations/; fi
+          done
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "32"
+          mysql -h127.0.0.1 -uroot -proot muyuan_reuse -e "INSERT INTO AdDailyMetric (id,accountId,adId,metricDate,currency,spend) VALUES ('ad-sentinel','account','ad','2026-10-14','USD',12.34)"
+          mv /tmp/identity-ci-migrations/* prisma/migrations/
+          pnpm exec prisma migrate deploy
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "33"
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AdDailyMetric WHERE id='ad-sentinel' AND spend=12.34 AND metaPurchases IS NULL AND metaPurchaseValue IS NULL AND metaPurchaseRoas IS NULL AND metaAttribution IS NULL")" = "1"
+          # Meta 平台购买数据允许为空，覆盖记录按账户、日期和粒度唯一。
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='MetaAdCoverage'")" = "1"
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='MetaAdCoverage' AND index_name='MetaAdCoverage_accountId_metricDate_grain_key' AND non_unique=0")" = "accountId,metricDate,grain"
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='AdDailyMetric' AND is_nullable='YES' AND ((column_name='metaPurchases' AND numeric_precision=18 AND numeric_scale=4) OR (column_name='metaPurchaseValue' AND numeric_precision=20 AND numeric_scale=4) OR (column_name='metaPurchaseRoas' AND numeric_precision=20 AND numeric_scale=6) OR (column_name='metaAttribution' AND character_maximum_length=64))")" = "4"
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='muyuan_reuse' AND table_name='NotificationSeen'")" = "1"
           # 想法墙与每日一签：两张新表（20261110090000_idea_wall_daily_sign）
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='muyuan_reuse' AND table_name IN ('WallNote','DailySign')")" = "2"
