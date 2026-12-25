@@ -1,6 +1,6 @@
 import { canonicalPhone } from '@/lib/contact-identity';
 import { lockIdentity, resolveActiveContact } from './contact-identity-service';
-import { ensureConversation, messageFacts } from './conversation-identity-service';
+import { ensureConversation } from './conversation-identity-service';
 import { retryTransaction } from '@/lib/transaction-retry';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -8,15 +8,16 @@ import { db } from '@/lib/db';
 import { Actor, HttpError } from '@/lib/auth';
 import { accessible } from '@/services/customer-service';
 import { signedMediaUrl,mediaKind } from './whatsapp-media-service';
-import { syncCustomerWorkflow } from './workflow-service';
+import { bindSend } from './crm-reply-service';
 import { normalizeWhatsApp } from '@/lib/whatsapp';
 import { decryptWhatsAppAccessToken } from './whatsapp-connect-service';
 import { gupshupSource } from '@/lib/gupshup';
 import { graphVersion } from '@/lib/meta-graph';
-import { customerServiceWindow, requireOpenWindow } from './whatsapp-window-service';
+import { serviceWindow, customerServiceWindow, requireOpenWindow } from './whatsapp-window-service';
 import { replayWhatsAppReceipts } from './whatsapp-webhook-service';
 
 export const sendMessageSchema = z.object({ customerId: z.string().min(1).max(191),
+  conversationId:z.string().min(1).max(191).optional(),sendKind:z.enum(['manual','draft','quick']).default('manual'),
   content: z.string().trim().max(4096).default(''), mediaAssetId: z.string().min(1).optional(), requestId: z.string().uuid(),
   // The Chinese the salesperson wrote before 译成客户语言 (or a quick reply's Chinese), kept with the message.
   original: z.string().trim().max(4000).default('') }).refine(v=>v.content.length>0||!!v.mediaAssetId,'请输入消息或选择附件');
@@ -25,11 +26,13 @@ export const messageSelect = { id: true, customerId: true, waMessageId: true, so
 
 export const gupshupReady = () => !!(process.env.GUPSHUP_API_KEY?.trim() && gupshupSource() && process.env.GUPSHUP_APP_NAME?.trim());
 
-export async function listWhatsAppMessages(customerId: string, user: Actor, before?: string) {
+export async function listWhatsAppMessages(customerId: string, user: Actor, before?: string,conversationId?:string) {
   const customer = await accessible(customerId, user);
-  const cursor = before ? await db.whatsAppMessage.findFirst({ where: { id: before, customerId } }) : null;
+  const room=conversationId?await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{customerId,status:{in:['MATCHED','MANUAL']}}},include:{contact:true}}):null;
+  if(conversationId&&!room)throw new HttpError(404,'会话不可用');
+  const cursor = before ? await db.whatsAppMessage.findFirst({ where: { id: before, customerId,conversationId } }) : null;
   if (before && !cursor) throw new HttpError(400, '无效的聊天分页位置');
-  const messages = await db.whatsAppMessage.findMany({ where: { customerId }, select: messageSelect,
+  const messages = await db.whatsAppMessage.findMany({ where: { customerId,conversationId }, select: messageSelect,
     orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51, ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}) });
   const integration = await db.whatsAppIntegration.findUnique({ where: { id: 'primary' },
     select: { status: true, phoneNumberId: true, encryptedAccessToken: true } });
@@ -37,19 +40,20 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
   const page = messages.slice(0, 50);
   const metaReady = integration?.status === 'CONNECTED' && !!integration.phoneNumberId && !!integration.encryptedAccessToken;
   const window = await customerServiceWindow(customerId,user,gupshupReady()?undefined:{provider:'cloud_api',accountId:integration?.phoneNumberId||'NOT_CONNECTED'});
-  return { messages: page.reverse(), nextCursor: hasMore ? page[0].id : null, stage: customer.stage,
-    lastInboundAt: customer.lastInboundAt, configured: metaReady || gupshupReady(), ...window };
+  const correct=!room||(room.contact.provider===window.provider&&room.contact.accountId===window.providerAccountId);
+  return { recipient:room?.contact.phoneE164??null,messages: page.reverse(), nextCursor: hasMore ? page[0].id : null, stage: customer.stage,
+    lastInboundAt: customer.lastInboundAt, configured: correct&&(metaReady || gupshupReady()), ...window,...(room?{...serviceWindow(room.lastCustomerMessageAt),provider:room.contact.provider,providerAccountId:room.contact.accountId,conversationId:room.id}:{}) };
 }
 
 export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: string) {
-  const { customerId, content, requestId, mediaAssetId, original } = sendMessageSchema.parse(input);
+  const { customerId, content, requestId, mediaAssetId, original, conversationId, sendKind } = sendMessageSchema.parse(input);
   const customer = await accessible(customerId, user);
   const asset = mediaAssetId ? await db.mediaAsset.findFirst({where:{id:mediaAssetId,customerId}}) : null;
   if(mediaAssetId && !asset)throw new HttpError(404,'附件不存在或不属于此客户');
   const mediaUrl=asset?`/api/whatsapp/media/${asset.id}`:null;
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId } });
   if (existing) {
-    if (existing.customerId !== customerId || existing.content !== content || existing.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
+    if (existing.sentById!==user.id || (conversationId&&existing.conversationId!==conversationId)||existing.sendKind!==sendKind||existing.customerId !== customerId || existing.content !== content || existing.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
     return { message: existing };
   }
 
@@ -86,7 +90,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   }
 
   const provider=transport==='META'?'cloud_api':'gupshup', providerAccountId=transport==='META'?phoneNumberId:gupshupSource()!;
-  const destination = await recipientNumber(customer, provider, providerAccountId);
+  const destination = await recipientNumber(customer, provider, providerAccountId,conversationId);
   await requireOpenWindow(customerId,user,{provider,accountId:providerAccountId});
   if(customer.whatsappOptInStatus==='OPTED_OUT')throw new HttpError(409,'客户已明确退订，请先人工核对后续沟通许可');
   await (await import('./outreach-engine-service')).outreachSendGuard(customerId,'FREE');
@@ -97,13 +101,13 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
 
   let message;
   try {
-    message = await db.whatsAppMessage.create({ data: { customerId, requestId, waId: destination, source: provider,providerAccountId,
+    message = await bindSend(user,{ customerId, requestId, waId: destination, source: provider,providerAccountId,
       sourcePhone:canonicalPhone(source,undefined,true),destinationPhone:canonicalPhone(destination,undefined,true),
-      direction: 'OUTBOUND', sender: source, sentById: user.id, content, mediaUrl, mimeType:asset?.mimeType, fileName:asset?.fileName, messageType: kind.toUpperCase(), status: 'PENDING', sentAt: new Date(), raw: '{}' } });
+      direction: 'OUTBOUND', sender: source, sentById: user.id, content, mediaUrl, mimeType:asset?.mimeType, fileName:asset?.fileName, messageType: kind.toUpperCase(), status: 'PENDING', sentAt: new Date(), raw: '{}' },sendKind,conversationId);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId } });
-      if (duplicate.customerId !== customerId || duplicate.content !== content || duplicate.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
+      if (duplicate.sentById!==user.id || (conversationId&&duplicate.conversationId!==conversationId)||duplicate.sendKind!==sendKind||duplicate.customerId !== customerId || duplicate.content !== content || duplicate.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
       return { message: duplicate };
     }
     throw error;
@@ -177,8 +181,10 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
 }
 
 /** The customer's WhatsApp number, only when it belongs to this customer alone (or was linked by hand). */
-export async function recipientNumber(customer: { id: string; waId: string | null; whatsapp: string; phone: string }, provider: string, providerAccountId: string) {
-  const destination = normalizeWhatsApp(customer.waId || customer.whatsapp || customer.phone);
+export async function recipientNumber(customer: { id: string; waId: string | null; whatsapp: string; phone: string }, provider: string, providerAccountId: string,conversationId?:string) {
+  const selected=conversationId?await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{customerId:customer.id,provider,accountId:providerAccountId}},include:{contact:true}}):null;
+  if(conversationId&&!selected?.contact.phoneE164)throw new HttpError(409,'所选会话不属于当前业务号码');
+  const destination = normalizeWhatsApp(selected?.contact.phoneE164 || customer.waId || customer.whatsapp || customer.phone);
   if (!/^[1-9]\d{6,14}$/.test(destination)) throw new HttpError(400, '客户 WhatsApp 号码需要有效国家码');
   const identity=await resolveActiveContact({phones:[canonicalPhone(destination,undefined,true)!].filter(Boolean)});
   const manual=await db.whatsAppContact.findFirst({where:{provider,accountId:providerAccountId,phoneE164:canonicalPhone(destination,undefined,true),status:'MANUAL',customerId:customer.id}});
@@ -186,11 +192,11 @@ export async function recipientNumber(customer: { id: string; waId: string | nul
   return destination;
 }
 
-/** After the provider accepted a message: link it to the conversation and record the contact facts. */
+/** After the provider accepted a message: link the receipt key only. The verified callback settles business facts. */
 export async function recordAcceptedOutbound(input: { messageId: string; customerId: string; provider: string; providerAccountId: string; destination: string; providerMessageId: string; user: Actor }) {
   const { customerId, provider, providerAccountId, destination, providerMessageId, user } = input;
   const message = { id: input.messageId };
-  const sentAt = new Date();
+  const {sentAt}=await db.whatsAppMessage.findUniqueOrThrow({where:{id:message.id},select:{sentAt:true}});
   // Keep persistence outside the network catch: a DB failure must not label an accepted message FAILED.
   const saved = await retryTransaction(()=>db.$transaction(async tx => {
     await lockIdentity(tx);
@@ -198,16 +204,8 @@ export async function recordAcceptedOutbound(input: { messageId: string; custome
     if(linked.customerId!==customerId)await tx.identityAudit.create({data:{entityType:'OUTBOUND_MESSAGE',entityId:message.id,fromCustomerId:customerId,toCustomerId:linked.customerId,actorId:user.id,reason:'供应商已接受消息，期间身份发生变化；保存发送凭证，需人工核对'}});
     const saved = await tx.whatsAppMessage.update({ where: { id: message.id },
       data: { conversationId:linked.conversation.id, status: 'ENQUEUED', providerMessageId, waMessageId: providerMessageId, sentAt } });
-    await tx.customer.updateMany({ where: { id: customerId, OR: [{ lastContactAt: null }, { lastContactAt: { lt: sentAt } }] }, data: { lastContactAt: sentAt } });
-    await tx.customer.updateMany({ where: { id: customerId, OR: [{ lastWhatsAppAt: null }, { lastWhatsAppAt: { lt: sentAt } }] }, data: { lastWhatsAppAt: sentAt } });
-    await tx.customer.updateMany({ where: { id: customerId, OR: [{ lastOutboundAt: null }, { lastOutboundAt: { lt: sentAt } }] }, data: { lastOutboundAt: sentAt } });
-    await messageFacts(tx,customerId,sentAt,'OUTBOUND');
-    await (await import('./workflow-service')).recordFirstContact(tx,customerId,sentAt,user.id);
     return saved;
   }));
   await replayWhatsAppReceipts(provider,providerAccountId,providerMessageId);
-  await syncCustomerWorkflow(customerId);
-  // The touch record (number, script, sender) exists as soon as the send is accepted; the AI reads it afterwards.
-  await (await import('./outreach-engine-service')).outreachAfterSend(customerId);
   return db.whatsAppMessage.findUniqueOrThrow({where:{id:saved.id}});
 }

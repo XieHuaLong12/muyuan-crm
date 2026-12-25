@@ -83,7 +83,7 @@ export async function customerTool(ctx:QueryContext,tool:ReadName,args:unknown,i
     const intel=await db.customerIntelligence.findUnique({where:{customerId:id}});
     const summary=intel?.aiAnalysis?finalIntelligence(intel.aiAnalysis,intel.humanOverrides).summary:intel?.summary||c.aiSummary;
     if(summary)return {type:'answer',title:c.name+' · 会话摘要',text:summary,source:'已保存分析 · '+dateText(intel?.analyzedAt||c.aiLastAnalyzedAt,tz)};
-    const messages=await db.whatsAppMessage.findMany({where:{customerId:id,customer:scope(user),status:{notIn:['FAILED','PENDING','UNKNOWN']}},select:{sentAt:true,content:true,direction:true},orderBy:{sentAt:'desc'},take:5});
+    const messages=await db.whatsAppMessage.findMany({where:{customerId:id,customer:scope(user),status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']}},select:{sentAt:true,content:true,direction:true},orderBy:{sentAt:'desc'},take:5});
     return list('尚无已保存摘要','最近对话摘录 · 未推进分析游标',messages.map(m=>({label:(m.direction==='INBOUND'?'客户':'我方')+' · '+dateText(m.sentAt,tz),detail:m.content.slice(0,400)})));
   }
   const [quotes,follow,demands,orders]=await Promise.all([

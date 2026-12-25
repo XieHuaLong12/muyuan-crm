@@ -63,7 +63,7 @@ export async function countryCard(user: Actor, query: Record<string, string | un
   const won = effective.filter(c => funnelDepth(c) >= 5).length;
 
   // Messages of these customers: first send per customer, touches, read receipts.
-  const messages = ids.length ? await db.whatsAppMessage.findMany({ where: { customerId: { in: ids }, status: { notIn: ['FAILED', 'PENDING'] } },
+  const messages = ids.length ? await db.whatsAppMessage.findMany({ where: { customerId: { in: ids }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
     select: { customerId: true, direction: true, sentAt: true, readAt: true }, orderBy: [{ sentAt: 'asc' }, { id: 'asc' }] }) : [];
   const byCustomer = new Map<string, Msg[]>();
   for (const m of messages) byCustomer.set(m.customerId, [...byCustomer.get(m.customerId) ?? [], m]);

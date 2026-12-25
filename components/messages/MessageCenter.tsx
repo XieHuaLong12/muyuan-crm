@@ -1,4 +1,5 @@
 'use client';
+import {useSearchParams} from 'next/navigation';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, Flag, Minimize2, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Search, UserRound, X } from 'lucide-react';
 import { api } from '@/lib/client';
@@ -11,7 +12,7 @@ import { dueLabel, formatListTime, initial, toneOf, windowLeft, type Conversatio
 
 const LIST_POLL_MS = 15_000;
 const LIST_COLLAPSED_KEY = 'bos-chat-list-collapsed';
-const FILTERS: { key: Filter; label: string }[] = [{ key: 'all', label: '全部' }, { key: 'todo', label: '待处理' }, { key: 'unread', label: '未读' }, { key: 'awaiting', label: '待我回复' }, { key: 'pending', label: '待首联' }];
+const FILTERS: { key: Filter; label: string }[] = [{ key: 'all', label: '全部' }, {key:'follow',label:'待跟进'},{ key: 'todo', label: '待处理' }, { key: 'unread', label: '未读' }, { key: 'awaiting', label: '待回复' }, { key: 'pending', label: '待首联' }];
 
 /** Later pages and refreshes add what is not shown yet, in the conversation, 待首联 and 待处理 lists. */
 const mergePages = (current: InboxList, next: InboxList): InboxList => ({ ...next,
@@ -115,9 +116,9 @@ function LinkDialog({ number, onClose, onLinked }: { number: UnmatchedNumber; on
       .then(r => { setCandidates(r.candidates); setError(''); }).catch(e => setError((e as Error).message)), q ? 300 : 0);
     return () => clearTimeout(timer);
   }, [number.key, q]);
-  async function link() {
+  async function link(action='link') {
     setBusy(true);
-    try { await api('inbox/link', 'POST', { key: number.key, customerId: chosen }); onLinked(chosen); }
+    try {const result=await api<{customerId:string|null}>('inbox/link','POST',{key:number.key,action,customerId:action==='link'?chosen:undefined});onLinked(result.customerId||'')}
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <div className="bos-chat-dialog" role="dialog" aria-modal="true" aria-labelledby="link-title" onKeyDown={e => { if (e.key === 'Escape') onClose(); }}>
@@ -135,14 +136,15 @@ function LinkDialog({ number, onClose, onLinked }: { number: UnmatchedNumber; on
       {error && <p className="bos-chat-error" role="alert">{error}</p>}
       <div className="bos-chat-actions" style={{ marginTop: 14, justifyContent: 'flex-end' }}>
         <button type="button" onClick={onClose}>取消</button>
-        <button type="button" className="is-primary" disabled={!chosen || busy} onClick={link}>{busy ? '关联中…' : '确认关联'}</button>
+        <button type="button" className="is-primary" disabled={!chosen || busy} onClick={()=>link()}>{busy ? '关联中…' : '确认关联'}</button>
       </div>
+      <div className="bos-chat-actions">{['create','ignore','reject'].map((action,i)=><button key={action} type="button" disabled={busy} onClick={()=>{if(confirm('确认处理本会话的全部待确认消息？'))void link(action)}}>{['新建档案','忽略','拒绝'][i]}</button>)}</div>
       <p className="bos-chat-hint" style={{ display: 'block' }}>关联后，这个号码的历史消息会归入客户档案，以后的消息自动匹配。</p>
     </div>
   </div>;
 }
 
-export function MessageCenter({ initialList, initialCustomerId, timezone, admin }: { initialList: InboxList; initialCustomerId: string | null; timezone: string; admin: boolean }) {
+export function MessageCenter({ actorId,initialList, initialCustomerId, timezone, admin }: { actorId:string;initialList: InboxList; initialCustomerId: string | null; timezone: string; admin: boolean }) {
   const [list, setList] = useState(initialList);
   const [filter, setFilter] = useState<Filter>(initialList.query.filter);
   const [q, setQ] = useState(initialList.query.q);
@@ -153,6 +155,11 @@ export function MessageCenter({ initialList, initialCustomerId, timezone, admin 
   const [page, setPage] = useState(1);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<string | null>(initialCustomerId);
+  const params=useSearchParams();
+  const conversation=params.get('customer')===selected?params.get('conversation')||undefined:undefined;
+  const drafts=useRef(new Map<string,{text:string;kind:'draft'|'quick'|'manual'}>());
+  const draftKey=[actorId,selected,conversation||'auto'].join('/');
+  useEffect(()=>{setSelected(params.get('customer')||null)},[params]);
   const [profileOpen, setProfileOpen] = useState(true);
   const [dialog, setDialog] = useState<{ kind: 'new' } | { kind: 'link'; number: UnmatchedNumber } | null>(null);
   // Full-screen chat: the message center fills the window and the workspace frame steps aside.
@@ -222,12 +229,8 @@ export function MessageCenter({ initialList, initialCustomerId, timezone, admin 
     setSelected(id);
     window.history.replaceState(null, '', id ? `/messages?customer=${encodeURIComponent(id)}` : '/messages');
   }
-  // After a greeting goes out from 待首联 the customer leaves the list (first contact is recorded): open the next one.
-  function sentFromPending(id: string) {
-    const order = list.pending.map(p => p.id), at = order.indexOf(id);
-    const next = at >= 0 ? order[at + 1] ?? order[at - 1] ?? null : null;
-    setNotice(`已发送给 ${list.pending[at]?.name ?? '客户'}，记为首次联系。${next ? '已打开下一位。' : ''}`);
-    open(next);
+  function sentFromPending(id:string){
+    if(list.pending.some(p=>p.id===id))setNotice('已提交模板，收到成功回执后再更新首联。');
   }
   const markRead = useCallback((id: string) => setList(current => ({ ...current, conversations: current.conversations.map(c => c.id === id ? { ...c, unread: 0 } : c) })), []);
   const changed = useCallback(() => { void refresh(); }, [refresh]);
@@ -294,7 +297,7 @@ export function MessageCenter({ initialList, initialCustomerId, timezone, admin 
           {error && <p className="bos-chat-error" role="alert" style={{ padding: '0 16px' }}>{error}</p>}
           {filter === 'unmatched' && !!list.numbers.length && <div style={{ padding: '12px 16px', borderBottom: '1px solid #f1f3ef' }}>
             <div className="bos-chat-actions"><button type="button" className="is-primary" onClick={retryNumbers} disabled={retry.busy}>{retry.busy ? '匹配中…' : '重新匹配'}</button></div>
-            <p className="bos-chat-hint" style={{ display: 'block' }}>{retry.note || '按号码重新查找客户：找不到的新建客户，只对应一位客户的直接归入，对应多位客户的需要点开选择。'}</p>
+            <p className="bos-chat-hint" style={{ display: 'block' }}>{retry.note || '按号码重新查找客户：仅重新匹配已有客户，对应多位客户的需要点开选择。'}</p>
           </div>}
           {filter === 'unmatched' ? list.numbers.map(n => <button key={n.key} type="button" className="bos-chat-conversation" onClick={() => setDialog({ kind: 'link', number: n })}>
             <span className="bos-chat-avatar is-unknown" aria-hidden="true"><UserRound size={18} /></span>
@@ -313,19 +316,19 @@ export function MessageCenter({ initialList, initialCustomerId, timezone, admin 
           {filter === 'todo' && !list.todo.length && <div className="bos-chat-list-empty"><strong>{q || tagId || grades ? '没有找到匹配的客户' : '现在没有要处理的客户'}</strong>{q || tagId || grades ? '换个关键词、标签或等级试试。' : '首联超时、等你回复的 A/B 客户、到期的跟进、没回音的报价和你标记的客户会出现在这里。'}</div>}
           {filter === 'pending' && !list.pending.length && <div className="bos-chat-list-empty"><strong>{q || tagId || grades ? '没有找到匹配的客户' : '待首联的客户都联系过了'}</strong>{q || tagId || grades ? '换个关键词、标签或等级试试。' : admin ? '分配后还没联系的客户会出现在这里。' : '新分配给你的客户会出现在这里。'}</div>}
           {filter !== 'unmatched' && filter !== 'pending' && filter !== 'todo' && !list.conversations.length && <div className="bos-chat-list-empty"><strong>{q || tagId || grades ? '没有找到匹配的会话' : filter === 'unread' ? '没有未读消息' : filter === 'awaiting' ? '没有等待回复的客户' : '还没有 WhatsApp 会话'}</strong>{q || tagId || grades ? '换个关键词、标签或等级试试。' : '客户通过公司业务号发来消息后，会出现在这里。'}</div>}
-          {filter === 'unmatched' && !list.numbers.length && <div className="bos-chat-list-empty"><strong>没有待关联的号码</strong>新号码会自动建档；只有号码对应多位客户或号码无效时才需要人工关联。</div>}
+          {filter === 'unmatched' && !list.numbers.length && <div className="bos-chat-list-empty"><strong>没有待关联的号码</strong>陌生号码未提供有效广告证据或存在冲突时，需管理员确认。</div>}
           {list.hasMore && filter !== 'unmatched' && <button type="button" className="bos-chat-more" onClick={more}>{filter === 'pending' || filter === 'todo' ? '加载更多客户' : '加载更多会话'}</button>}
         </div>
       </section>}
 
-      {selected ? <ChatThread key={selected} customerId={selected} timezone={timezone} admin={admin} profileOpen={profileOpen} onToggleProfile={() => setProfileOpen(v => !v)} onBack={() => open(null)} onChanged={changed} onRead={markRead}
+      {selected ? <ChatThread key={draftKey} conversationId={conversation} drafts={drafts.current} draftKey={draftKey} customerId={selected} timezone={timezone} admin={admin} profileOpen={profileOpen} onToggleProfile={() => setProfileOpen(v => !v)} onBack={() => open(null)} onChanged={changed} onRead={markRead}
         fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen(v => !v)}
         autoTemplate={filter === 'pending'} onTemplateSent={filter === 'pending' && list.pending.some(p => p.id === selected) ? () => sentFromPending(selected) : undefined} />
         : <section className="bos-chat-thread"><div className="bos-chat-empty-thread"><div><MessageCircle size={34} aria-hidden="true" color="#174b3b" /><strong>选择一个会话开始聊天</strong>客户发来的文字、图片、语音、视频和文件都会显示在这里，<br />回复通过公司 WhatsApp 业务号发出并自动记入客户档案。
           {fullscreen && <div className="bos-chat-actions" style={{ justifyContent: 'center', marginTop: 14 }}><button type="button" onClick={() => setFullscreen(false)}><Minimize2 size={14} aria-hidden="true" />退出全屏</button></div>}</div></div></section>}
 
       {dialog?.kind === 'new' && <NewChatDialog onClose={() => setDialog(null)} onPick={id => { setDialog(null); open(id); }} />}
-      {dialog?.kind === 'link' && <LinkDialog number={dialog.number} onClose={() => setDialog(null)} onLinked={id => { setDialog(null); setFilter('all'); open(id); }} />}
+      {dialog?.kind === 'link' && <LinkDialog number={dialog.number} onClose={() => setDialog(null)} onLinked={id => { setDialog(null); setFilter('all'); open(id||null); }} />}
     </div>
   </div>;
 }

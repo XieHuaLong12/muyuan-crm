@@ -46,9 +46,9 @@ export async function notificationFeed(user: Actor) {
       orderBy: { assignedAt: 'desc' }, take: 20,
       include: { customer: { select: { id: true, name: true, country: true, assignedAt: true, firstContactDueAt: true, leadGrade: true, leadGradeReason: true } } },
     }),
-    admin ? db.customer.findMany({ where: { deletedAt: null, pendingAssignment: true, createdAt: { gte: since }, AND: [currentCustomers] }, orderBy: { createdAt: 'desc' }, take: 20,
+    admin ? db.customer.findMany({ where: { deletedAt: null, historyState:null, pendingAssignment: true, createdAt: { gte: since }, AND: [currentCustomers] }, orderBy: { createdAt: 'desc' }, take: 20,
       select: { id: true, name: true, country: true, source: true, productInterest: true, createdAt: true, leadGrade: true, leadGradeReason: true } }) : Promise.resolve([]),
-    admin ? db.customer.findFirst({ where: { deletedAt: null, pendingAssignment: true, AND: [currentCustomers] }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }) : Promise.resolve(null),
+    admin ? db.customer.findFirst({ where: { deletedAt: null, historyState:null, pendingAssignment: true, AND: [currentCustomers] }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }) : Promise.resolve(null),
     admin ? db.metaLeadEvent.findMany({ where: { status: 'FAILED', createdAt: { gte: since }, OR: [{ error: { contains: 'AMBIGUOUS' } }, { error: { contains: '缺少可确认' } }] },
       orderBy: { createdAt: 'desc' }, take: 10, select: { leadgenId: true, error: true, createdAt: true } }) : Promise.resolve([]),
     // Salespeople see one number for today's work: the same count as the first tab of /sales.
@@ -61,6 +61,8 @@ export async function notificationFeed(user: Actor) {
       orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, createdAt: true, customer: { select: { id: true, name: true, country: true, leadGrade: true, leadGradeReason: true, owner: { select: { name: true } } } } } }) : Promise.resolve([]),
   ]);
   const items: NotificationItem[] = [];
+  const created=await db.leadAlert.findMany({where:{kind:'MANUAL_NEW',createdAt:{gte:since},customer:{deletedAt:null,ownerId:user.id,historyState:null}},include:{customer:{select:{name:true}}},orderBy:{createdAt:'desc'},take:30});
+  for(const a of created)items.push({id:'new:'+a.id,kind:'NEW_LEAD',title:'新建客户',body:a.customer.name,href:'/customers/'+a.customerId,urgent:false,ring:'none',at:a.createdAt.toISOString()});
   const gradeTitle = (grade: string) => grade ? `${grade} 级` : '';
   for (const c of poolRows) {
     const ring = ringFor(c.leadGrade);
@@ -104,6 +106,7 @@ export async function notificationFeed(user: Actor) {
     items.push({ id: `message:${m.id}`, kind: 'NEW_MESSAGE', title: `${m.name} 发来新消息`, urgent: false, at: new Date(m.sentAt).toISOString(),
       href: `/messages?customer=${encodeURIComponent(m.customerId)}`, body: text.length > 120 ? `${text.slice(0, 120)}…` : text });
   }
+  items.push(...await (await import('./crm-warning-service')).activeWarnings(user,now,since));
   items.sort((a, b) => b.at.localeCompare(a.at));
   return {
     at: now.toISOString(),

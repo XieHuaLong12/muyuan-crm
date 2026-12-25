@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError, scope } from '@/lib/auth';
 import { lockIdentity, resolveActiveContact } from './contact-identity-service';
-import { ensureConversation, messageFacts } from './conversation-identity-service';
+import { ensureConversation } from './conversation-identity-service';
 import { canonicalPhone } from '@/lib/contact-identity';
 import { retryTransaction } from '@/lib/transaction-retry';
 import { e164, storedE164, exactCustomerPhone, matchPhone, sourceKey, webBatch, type WebMessage } from '@/lib/whatsapp-web-sync';
@@ -34,7 +34,7 @@ export async function authSyncToken(header:string|null) {
   const hash=createHash('sha256').update(token).digest('hex');
   const device=await db.whatsAppSyncToken.findUnique({where:{tokenHash:hash}});
   if(!device||device.revokedAt||device.expiresAt<=new Date())throw new HttpError(401,'同步授权已过期或已撤销');
-  const user=await db.user.findUnique({where:{id:device.userId},select:{id:true,name:true,email:true,role:true}});
+  const user=await db.user.findUnique({where:{id:device.userId,isActive:true},select:{id:true,name:true,email:true,role:true}});
   if(!user)throw new HttpError(401,'同步用户不存在');
   await db.whatsAppSyncToken.update({where:{id:device.id},data:{lastUsedAt:new Date()}});
   return {device,user};
@@ -105,7 +105,7 @@ export async function syncWebMessages(input:unknown,user:Actor,accountPhone:stri
           peerName:m.peerName,direction:m.direction,sentAt:new Date(m.sentAt),content:m.text,
           attachments:metadata(m),reason:crossDuplicate?'CROSS_SOURCE_DUPLICATE':match.status==='matched'?'MATCHED':match.status==='ambiguous'?'AMBIGUOUS':'NO_MATCH',
           status:match.status==='matched'?'IMPORTED':'PENDING',customerId:match.status==='matched'?match.customer.id:null}});
-        if(match.status==='matched'&&!crossDuplicate){await tx.whatsAppMessage.create({data:{...dbMessage(m,key,accountPhone,match.customer.id),conversationId:linked.conversation.id}});await messageFacts(tx,match.customer.id,new Date(m.sentAt),m.direction);}
+        if(match.status==='matched'&&!crossDuplicate){const stored=await tx.whatsAppMessage.create({data:{...dbMessage(m,key,accountPhone,match.customer.id),conversationId:linked.conversation.id}});await (await import('./crm-reply-service')).recordChannelMessage(tx,stored);}
       }));
       if(crossDuplicate)skipped++;else if(match.status==='matched'){success++;outreachIds.add((match as {customer:{id:string}}).customer.id);}else unmatched++;
     }catch(error){

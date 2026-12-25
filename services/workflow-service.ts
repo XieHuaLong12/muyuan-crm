@@ -24,7 +24,7 @@ export async function freshAdLead(tx:Prisma.TransactionClient,customerId:string,
 export async function initializeFirstContact(tx:Prisma.TransactionClient,customerId:string,actorId:string,fromOwnerId:string|null=null,reason?:string){
   const c=await tx.customer.findUniqueOrThrow({where:{id:customerId}});
   const settings=await tx.setting.findUniqueOrThrow({where:{id:'system'}}),at=new Date();
-  const hasContact=!!(c.firstContactAt||c.contactedAt||c.lastOutboundAt||c.lastFollowUpAt);
+  const hasContact=!!(c.manualContactAt||c.historyState||c.firstContactAt||c.contactedAt||c.lastOutboundAt||c.lastFollowUpAt);
   const open=!hasContact&&!isTerminalStage(c.stage);
   // Fresh ad leads are contacted within minutes of assignment; everything else keeps the hour-based policy.
   const adLead=open&&await freshAdLead(tx,c.id,at);
@@ -67,15 +67,16 @@ export async function syncCustomerWorkflow(customerId: string) {
       for (const rule of ['first-contact','reply','quote','follow']) await resolveRule(tx,c.id,`${rule}:${c.id}:`);
       return;
     }
-    const firstKey=c.firstContactDueAt&&!c.pendingAssignment&&!c.firstContactAt&&!c.contactedAt&&!c.lastOutboundAt&&!c.lastFollowUpAt&&!isTerminalStage(c.stage)?`first-contact:${c.id}:${c.assignedAt?.getTime()||c.firstContactDueAt.getTime()}`:undefined;
+    const firstWaiting=await tx.crmInbound.findFirst({where:{customerId,answeredBy:null},orderBy:[{receivedAt:'asc'},{seq:'asc'}]});
+    const tracked=firstWaiting||await tx.crmInbound.findFirst({where:{customerId},select:{seq:true}});
+    const firstKey=!firstWaiting&&!c.manualContactAt&&!c.historyState&&c.firstContactDueAt&&!c.pendingAssignment&&!c.firstContactAt&&!c.contactedAt&&!c.lastOutboundAt&&!c.lastFollowUpAt&&!isTerminalStage(c.stage)?`first-contact:${c.id}:${c.assignedAt?.getTime()||c.firstContactDueAt.getTime()}`:undefined;
     await resolveRule(tx,c.id,`first-contact:${c.id}:`,firstKey);
     if(firstKey)await automatedTask(tx,{customerId:c.id,createdBy:c.ownerId,title:`首次联系 ${c.name}`,description:'新分配客户，请联系并记录跟进。',type:'FOLLOW_UP',priority:'HIGH',dueDate:c.firstContactDueAt!,automationKey:firstKey});
-    // A recorded follow-up after the latest inbound message counts as a reply made outside the system.
-    const needsReply = c.lastInboundAt && (!c.lastOutboundAt || c.lastInboundAt > c.lastOutboundAt) && (!c.lastFollowUpAt || c.lastInboundAt > c.lastFollowUpAt);
-    const replyKey = needsReply ? `reply:${c.id}:${c.lastInboundAt!.getTime()}` : undefined;
+    const needsReply=firstWaiting?.receivedAt||(!tracked&&c.lastInboundAt&&(!c.lastOutboundAt||c.lastInboundAt>c.lastOutboundAt)?c.lastInboundAt:null);
+    const replyKey=needsReply?`reply:${c.id}:${needsReply.getTime()}`:undefined;
     await resolveRule(tx, c.id, `reply:${c.id}:`, replyKey);
     if (replyKey) await automatedTask(tx, { customerId: c.id, createdBy: c.ownerId, title: `回复 ${c.name}`, type: 'FOLLOW_UP', priority: 'HIGH',
-      description: '客户消息等待回复，请在 24 小时内处理。', dueDate: new Date(c.lastInboundAt!.getTime() + 86400000), automationKey: replyKey });
+      description: '客户消息等待回复，请在 24 小时内处理。', dueDate: new Date(needsReply!.getTime() + 86400000), automationKey: replyKey });
     const quote = await tx.quotation.findFirst({ where: { customerId: c.id, status: 'SENT' }, orderBy: { sentAt: 'desc' } });
     const quoteAt = quote?.sentAt || (c.quotedAt && c.lastOutboundAt && c.lastOutboundAt >= c.quotedAt ? c.quotedAt : null);
     const quoteKey = quoteAt && (!c.lastInboundAt || c.lastInboundAt < quoteAt) && c.stage !== 'WON' ? `quote:${c.id}:${quoteAt.getTime()}` : undefined;
@@ -105,6 +106,7 @@ export async function syncWorkflows(user: Actor) {
 async function syncAll(user: Actor) {
   const customers = await db.customer.findMany({ where: { ...scope(user), OR: [{ firstContactDueAt: { not: null } },{ lastInboundAt: { not: null } }, { quotedAt: { not: null } }, { nextFollowUpAt: { not: null } }] }, select: { id: true } });
   for (const customer of customers.sort((a, b) => a.id.localeCompare(b.id))) await syncCustomerWorkflow(customer.id);
+  await (await import('./crm-warning-service')).syncWarnings(user);
 }
 /** Server-side safety net for the scheduled job; marks the admin scope as freshly synced. */
 export async function syncAllWorkflows() {

@@ -14,6 +14,7 @@ import { Targets, Settings, Integrations } from './management';
 import { MetaLeadIntake } from './meta-lead-intake';
 import { Dialog } from './ui/dialog';
 import { Header } from './ui/bos';
+import {WorkSettings} from './crm-settings';
 import { SmartImport } from './smart-import';
 
 type Page = 'customers' | 'targets' | 'settings' | 'integrations' | 'lead-intake';
@@ -79,7 +80,7 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
   const heading = page === 'customers' && customerGroup === 'legacy'
     ? { title: '旧客户', description: '2026 年 10 月 1 日之前询盘的客户，可以照常聊天、报价、下单，但不参与话术测试，也不进今日工作。' }
     : page === 'customers'
-    ? { title: '新客户', description: admin ? '2026 年 10 月 1 日起询盘的客户：搜索、筛选、分配和批量处理。话术测试和今日工作只统计新客户。' : '你负责的、2026 年 10 月 1 日起询盘的客户：资料、报价与成交。话术测试和今日工作只统计新客户。' }
+    ? { title: '客户管理', description: admin ? '2026 年 10 月 1 日起询盘的客户：搜索、筛选、分配和批量处理。话术测试和今日工作只统计新客户。' : '你负责的、2026 年 10 月 1 日起询盘的客户：资料、报价与成交。话术测试和今日工作只统计新客户。' }
     : page === 'targets' ? { title: '目标', description: '设置年度、月度和每周的销售目标，查看完成进度。' }
       : page === 'lead-intake' ? { title: '线索接入', description: 'Meta 广告线索是否实时进入客户中心；读取失败时这里会列出原因和处理办法。' }
       : page === 'integrations' ? { title: '集成与接入', description: '表单询盘、Meta 广告与 WhatsApp 的接入状态和同步。' }
@@ -93,6 +94,7 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
           <Header title={heading.title} description={heading.description} actions={page === 'customers' && (
             <>
               <button className="primary" onClick={() => setEdit(null)}><Plus size={17} />新建客户</button>
+              {admin&&<WorkSettings/>}
               {admin && <button onClick={() => setDialog('import')}>智能导入</button>}
             </>
           )} />

@@ -4,10 +4,11 @@ import { parseGupshup, statusPredecessors, gupshupSource, providerTime } from '@
 import { db } from '@/lib/db';
 import { withPhoneCountry } from '@/lib/phone-country';
 import { normalizeWhatsApp } from '@/lib/whatsapp';
-import { ensureConversation, messageFacts } from './conversation-identity-service';
+import { ensureConversation } from './conversation-identity-service';
 import { identityKey, canonicalPhone } from '@/lib/contact-identity';
 import { retryTransaction } from '@/lib/transaction-retry';
-import { rememberCustomerContacts } from './contact-identity-service';
+import { recordChannelMessage, settleConfirmed } from './crm-reply-service';
+import { lockCustomer, lockIdentity, rememberCustomerContacts } from './contact-identity-service';
 import { recordCtwaAttribution } from './ctwa-attribution-service';
 import { z } from 'zod';
 import { exactCrossSourceMessage } from './whatsapp-dedup-service';
@@ -137,9 +138,9 @@ export async function createInboundCustomer(tx: Prisma.TransactionClient, input:
   const intake=await assignment.resolveIntakeOwner(tx,process.env.WHATSAPP_DEFAULT_OWNER_EMAIL);
   const c=await tx.customer.create({data:{name:input.name.slice(0,191)||validPhone,ownerId:intake.ownerId,
     ...withPhoneCountry({phone:input.phone,whatsapp:input.phone,waId}),phoneE164:validPhone,whatsappNormalized:waId,
-    source:input.referral?'META_CLICK_TO_WHATSAPP':'WHATSAPP',sourceDetail:input.referral?'Gupshup referral':'Gupshup inbound',
+    source:input.referral?'META_CLICK_TO_WHATSAPP':'WHATSAPP',sourceDetail:input.referral?'WhatsApp 广告直达':'WhatsApp 人工确认',
     inquiryAt:input.at,stage:'NEW',stageSource:'SYSTEM'}});
-  await rememberCustomerContacts(tx,c.id,'GUPSHUP_INBOUND');
+  await rememberCustomerContacts(tx,c.id,'WHATSAPP_INBOUND');
   await tx.stageHistory.create({data:{customerId:c.id,toStage:'NEW',changedBy:owner.id,note:input.referral?'WhatsApp 广告入站':'WhatsApp 入站'}});
   await assignment.enterIntake(tx,c.id,owner.id,intake,input.referral?'WhatsApp 广告':'WhatsApp 入站');
   return c.id;
@@ -170,16 +171,17 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
       phone:input.phone,name:input.name,externalId:waId||identityKey(input.phone),sentAt:input.sentAt,direction,sourceMessageId:input.id};
     let linked=await ensureConversation(tx,conversationInput);
     const owner=await (await import('./lead-assignment-service')).intakeAdmin(tx);
-    // A number no customer in the customer center has (deleted customers excluded) becomes a new customer.
-    if(!linked.customerId&&linked.status==='UNMATCHED'&&validPhone&&input.source==='gupshup'&&direction==='INBOUND'){
+    const ad=direction==='INBOUND'&&input.referral?.source_type==='ad'&&typeof input.referral.source_id==='string'
+      &&/^[a-zA-Z0-9_.:-]{1,191}$/.test(input.referral.source_id)&&!!input.accountId&&input.accountId!=='primary';
+    if(!linked.customerId&&linked.status==='UNMATCHED'&&validPhone&&ad){
       await createInboundCustomer(tx,{phone:input.phone,name:input.name,referral:!!input.referral,at:input.providerOccurredAt||input.sentAt});
       linked=await ensureConversation(tx,conversationInput);delta.createdCustomers++;
     }
     if(linked.customerId&&input.source==='gupshup'&&direction==='INBOUND'){
       // Legacy customers can match through raw contacts before canonical fields exist.
-      await rememberCustomerContacts(tx,linked.customerId,'GUPSHUP_INBOUND');
+      await rememberCustomerContacts(tx,linked.customerId,'WHATSAPP_INBOUND');
     }
-    if(input.referral)await recordCtwaAttribution(tx,{provider:input.source||'cloud_api',accountId:input.accountId||'primary',messageId:input.id,
+    if(ad&&input.referral)await recordCtwaAttribution(tx,{provider:input.source||'cloud_api',accountId:input.accountId||'primary',messageId:input.id,
       customerId:linked.customerId,phoneRaw:input.phone,phoneE164:validPhone,at:input.providerOccurredAt||null,referral:input.referral,status:linked.status});
     if(linked.customerId&&input.source==='gupshup'&&await exactCrossSourceMessage(tx,{nativeId:input.id,accountPhone:input.accountId||'',peerPhone:input.phone,direction,source:'gupshup',customerId:linked.customerId})){
       await tx.whatsAppUnmatchedMessage.create({data:{sourceKey:key,provider:'gupshup',providerAccountId:input.accountId,userId:owner.id,
@@ -196,7 +198,7 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
       await tx.whatsAppUnmatchedMessage.create({data:{sourceKey:key,provider:input.source||'cloud_api',userId:owner.id,
         accountPhone:'primary',providerAccountId:input.accountId||'primary',conversationId:waId||identityKey(input.phone),canonicalConversationId:linked.conversation.id,sourceMessageId:input.id,
         peerPhone:linked.contact.phoneE164,peerName:input.name,direction:direction.toLowerCase(),sentAt:input.sentAt,content:input.content,
-        attachments:JSON.stringify({messageType:input.messageType,mediaUrl:input.mediaUrl,mimeType:input.mimeType,fileName:input.fileName,raw:input.raw}),
+        attachments:JSON.stringify({providerOccurredAt:input.providerOccurredAt,messageType:input.messageType,mediaUrl:input.mediaUrl,mimeType:input.mimeType,fileName:input.fileName,raw:input.raw}),
         reason:!validPhone?'INVALID_PHONE':existing?'MESSAGE_ID_CONFLICT':linked.status==='AMBIGUOUS'?'AMBIGUOUS':'NO_MATCH'}});
       if(linked.status==='AMBIGUOUS')delta.ambiguous++;
       return;
@@ -210,10 +212,10 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
       waId, direction, source:input.source||'cloud_api',
       sender: input.sender || (direction === 'INBOUND' ? waId : 'BUSINESS'), content: input.content,
       messageType: input.messageType, mediaUrl: input.mediaUrl?.startsWith('https://') ? input.mediaUrl : null, mimeType: input.mimeType, fileName: input.fileName, status: direction === 'INBOUND' ? 'RECEIVED' : 'SENT',
-      sentAt: input.sentAt, raw: JSON.stringify(input.raw) }, select: { id: true } });
+      sentAt: input.sentAt, raw: JSON.stringify(input.raw) } });
     if (MEDIA_MESSAGE_TYPES.has(input.messageType)) delta.mediaMessageIds.push(stored.id);
     delta.messageCustomerIds.push(customerId);
-    await messageFacts(tx,customerId,input.sentAt,direction);
+    await recordChannelMessage(tx,stored);
     if(direction==='INBOUND'&&input.providerOccurredAt){
       await tx.whatsAppConversation.updateMany({where:{id:linked.conversation.id,OR:[{lastCustomerMessageAt:null},{lastCustomerMessageAt:{lt:input.providerOccurredAt}}]},data:{lastCustomerMessageAt:input.providerOccurredAt}});
     }
@@ -230,12 +232,33 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
 export async function applyWhatsAppStatus(id: string, status: string, gsId?: string,account?:{provider:string;accountId:string}) {
   const predecessors = statusPredecessors(status);
   if (!predecessors.length) return 0;
-  const updated = await db.whatsAppMessage.updateMany({ where: {
-    direction: 'OUTBOUND', status: { in: predecessors },
-    ...(account?{source:account.provider,OR:[{providerAccountId:account.accountId},{providerAccountId:null,conversation:{contact:{provider:account.provider,accountId:account.accountId}}}]}:{}),
-    AND:[{OR: [{ waMessageId: id }, { sourceMessageId: id }, { providerMessageId: gsId || id }]}],
-  }, data: { status, ...(gsId ? { waMessageId: id } : {}) } });
-  return updated.count;
+  const changed=await retryTransaction(()=>db.$transaction(async tx=>{
+    await lockIdentity(tx);
+    const where:Prisma.WhatsAppMessageWhereInput={
+      direction:'OUTBOUND',status:{in:predecessors},
+      ...(account?{source:account.provider,OR:[{providerAccountId:account.accountId},{providerAccountId:null,conversation:{contact:{provider:account.provider,accountId:account.accountId}}}]}:{}),
+      AND:[{OR:[{waMessageId:id},{sourceMessageId:id},{providerMessageId:gsId||id}]}],
+    };
+    const rows=await tx.whatsAppMessage.findMany({where,take:2});
+    if(rows.length!==1)return [];
+    const m=rows[0];
+    await lockCustomer(tx,m.customerId);
+    const failure=status==='FAILED'&&m.confirmedAt;
+    if(failure){
+      // A provider reversal cannot silently erase a later, independent contact.
+      await tx.crmReview.upsert({where:{key:'receipt:'+m.id},create:{key:'receipt:'+m.id,reason:'成功后又收到失败回执，请核对联系凭据',actorId:'SYSTEM',payload:{messageId:m.id,customerId:m.customerId}},update:{}});
+      const later=await tx.whatsAppMessage.findFirst({where:{customerId:m.customerId,conversationId:m.conversationId,confirmedAt:{not:null},id:{not:m.id},countsReply:true,status:{in:['SENT','DELIVERED','READ']}},orderBy:{coversThrough:'desc'}});
+      await tx.crmInbound.updateMany({where:{answeredBy:m.id,seq:{gt:later?.coversThrough??0}},data:{answeredBy:null}});
+    }
+    const updated=await tx.whatsAppMessage.update({where:{id:m.id},data:{status,...(gsId&&id!==gsId?{waMessageId:id}:{})}});
+    const settled=await settleConfirmed(tx,updated);
+    return [{customerId:m.customerId,settled}];
+  }));
+  for(const row of changed)if(row.settled){
+    await (await import('./workflow-service')).syncCustomerWorkflow(row.customerId);
+    await (await import('./outreach-engine-service')).outreachAfterSend(row.customerId);
+  }
+  return changed.length;
 }
 
 /** Persist before matching: callbacks may precede the send API response/database commit. */

@@ -55,7 +55,7 @@ test('outreach: rotation, BOS template touches, replies on time and late, lockin
     db.whatsAppMessage.create({ data: { customerId, direction, content, sentAt: new Date(Date.now() - hoursAgo * HOUR), raw: '{}', source: 'gupshup',
       status: direction === 'INBOUND' ? 'RECEIVED' : 'SENT', ...extra } });
   const bosTemplate = (customerId: string, hoursAgo: number, name: string) => message(customerId, 'OUTBOUND', hoursAgo, `Hi there — ${name}`,
-    { messageType: 'TEMPLATE', requestId: randomUUID(), sentById: sales.id, status: 'ENQUEUED', raw: JSON.stringify({ template: { id: `id-${name}`, name, language: 'en' } }) });
+    { messageType: 'TEMPLATE', requestId: randomUUID(), sentById: sales.id, status: 'SENT', raw: JSON.stringify({ template: { id: `id-${name}`, name, language: 'en' } }) });
 
   const content = 'Hi {客户名}! We make compressed sofas in Foshan. Do you sell in {国家} through stores or online?';
   const s1 = await createScript({ code: `T0-ZT${tag}1`, position: 'T0', grades: ['A', 'B'], language: 'en', content, templateName: `zt_${tag.toLowerCase()}_a` }, boss);
@@ -89,6 +89,9 @@ test('outreach: rotation, BOS template touches, replies on time and late, lockin
       const list = await listTemplates(me, { customerId: ten[0].id, refresh: '1' });
       assert.deepEqual([list.suggestion?.templateId, 'outreach' in list ? list.outreach?.scriptCode : null], ['tpl-a', s1.code], 'the rotation picks the template, not the salesperson');
       const sent = await sendTemplateMessage({ customerId: ten[0].id, templateId: 'tpl-a', params: [marker, 'France'], requestId: randomUUID() }, me);
+      assert.equal(sent.message.status,'ENQUEUED');
+      assert.equal((await db.customer.findUniqueOrThrow({where:{id:sent.message.customerId}})).firstContactAt,null);
+      await (await import('../services/whatsapp-webhook-service')).recordWhatsAppReceipt({provider:'gupshup',accountId:sent.message.providerAccountId!,id:sent.message.providerMessageId!,status:'SENT',occurredAt:new Date()});
       const touch = await db.outreachTouch.findFirstOrThrow({ where: { customerId: ten[0].id } });
       assert.deepEqual([touch.code, touch.kind, touch.scriptId, touch.matchType, touch.channel, touch.senderId, touch.judgeStatus, touch.windowOpen, touch.grade],
         ['T0', 'ICEBREAK', s1.id, 'EXACT', 'BOS_TEMPLATE', sales.id, 'DONE', false, 'A']);

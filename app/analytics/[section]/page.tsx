@@ -1,3 +1,5 @@
+import {AdReport} from '@/components/crm-analytics';
+import {adOptions} from '@/services/crm-report-service';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { IdentityRepairPanel } from '@/components/bos/IdentityRepairPanel';
@@ -37,11 +39,13 @@ export default async function Page({params,searchParams}:{params:Promise<{sectio
   const advanced=['country','product','customerType','ownerId','campaignId','adsetId','adId','creativeId'].some(key=>filters[key]);
   const owners=boot.users.filter(u=>u.role==='SALES');
   const page=pages[section as keyof typeof pages];
-  return <BOSShell boot={boot}><div className="identity-analytics"><Header title={page.title} description={page.description} actions={<PeriodPicker basePath={`/analytics/${section}`} selected={selected} keep={filters}/>}/>
+  const report=section==='ads'?await Promise.all([adsAnalytics(q,user),adOptions(user)]).catch((e:Error)=>e):null;
+  if(report instanceof Error)return <BOSShell boot={boot}><p className="v-advanced" role="alert">{report.message.includes('范围')?report.message:'广告查询失败，请调整筛选后重试'} <Link href="/analytics/ads?preset=7d">近 7 天重试</Link></p></BOSShell>;
+  const legacyReport=<div className="identity-analytics"><Header title={page.title} description={page.description} actions={<PeriodPicker basePath={`/analytics/${section}`} selected={selected} keep={filters}/>}/>
     {!parsed.success&&<p role="alert">筛选条件不合法，已按所选时间段显示。</p>}{rangeError&&<p role="alert">{rangeError}，已按本月显示。</p>}
     {section!=='data-quality'&&<Card><form className="identity-filters">
       {Object.entries(period).map(([key,v])=><input key={key} type="hidden" name={key} value={v}/>)}
-      <label>按什么汇总<select name="group" defaultValue={q.group}><option value="campaign">广告系列</option><option value="adset">广告组</option><option value="ad">广告</option><option value="creative">素材</option></select></label>
+      <input type="hidden" name="accountId" value={q.accountId}/>{legacy&&<><input type="hidden" name="preset" value={q.preset}/><input type="hidden" name="from" value={window.from}/><input type="hidden" name="to" value={window.to}/></>}<label>按什么汇总<select name="group" defaultValue={q.group}><option value="campaign">广告系列</option><option value="adset">广告组</option><option value="ad">广告</option><option value="creative">素材</option></select></label>
       <label>留资算在<select name="model" defaultValue={q.model}><option value="last">时间段内最后一次留资</option><option value="first">时间段内第一次留资</option></select></label>
       <label>平台<select name="platform" defaultValue={q.platform}><option value="ALL">全部</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option></select></label>
       <details className="identity-more" open={advanced}><summary>更多筛选</summary><div className="identity-filters">
@@ -52,12 +56,12 @@ export default async function Page({params,searchParams}:{params:Promise<{sectio
       </div></details>
       <Button type="submit" variant="primary">筛选</Button>{Object.keys(filters).length>0&&<Link className="bos-button" href={`/analytics/${section}?${new URLSearchParams(period)}`}>清除筛选</Link>}
     </form></Card>}
-    {section==='ads'?<Ads input={q} user={user} period={period}/>:section==='conversations'?<Conversations input={q} user={user} period={period}/>:section==='loss-reasons'?<Loss input={q} user={user}/>:<Quality input={q} user={user}/>}
-  </div></BOSShell>;
+    {report?<Ads r={report[0]} input={q} user={user} period={period}/>:section==='conversations'?<Conversations input={q} user={user} period={period}/>:section==='loss-reasons'?<Loss input={q} user={user}/>:<Quality input={q} user={user}/>}
+  </div>;
+  return <BOSShell boot={boot}>{report?<>{(!parsed.success||rangeError)&&<p role="alert">日期或筛选条件无效，已恢复默认查询。{rangeError}</p>}<AdReport data={report[0]} options={report[1]}/><details className="v-advanced" open={raw.view==='metrics'}><summary>高级筛选 · 平台、国家、产品、负责人、素材历史与完整指标</summary>{legacyReport}</details></>:legacyReport}</BOSShell>;
 }
 type Props={input:unknown;user:Awaited<ReturnType<typeof adminWorkspacePage>>['user'];period?:Record<string,string>};
-async function Ads({input,user,period={}}:Props){
-  const r = await adsAnalytics(input, user);
+function Ads({r,period={}}:Props&{r:Awaited<ReturnType<typeof adsAnalytics>>}){
   const sync = r.lastAdsSync?.status;
   const warning = sync === 'PARTIAL' ? '上次广告同步部分失败' : sync === 'FAILED' ? '上次广告同步失败' : sync === 'RUNNING' ? '广告同步中' : '';
   return <>

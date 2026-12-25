@@ -29,8 +29,8 @@ test('Canonical identity handles trunk zero, 00, country-specific local phone an
 test('AI rechecks current stage and ownership after the model request before persisting analysis or follow-up tasks',async()=>{
   const admin=await db.user.findUniqueOrThrow({where:{email:'admin@example.com'}});const sales=await db.user.findUniqueOrThrow({where:{email:'sales@example.com'}});const original=globalThis.fetch;const oldKey=process.env.DEEPSEEK_API_KEY;const ids:string[]=[];
   try{
-    const one=await saveCustomer({name:`AI race ${randomUUID()}`,ownerId:admin.id},admin);ids.push(one.id);
-    const two=await saveCustomer({name:`AI transfer ${randomUUID()}`,ownerId:admin.id},admin);ids.push(two.id);
+    const one=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:`AI race ${randomUUID()}`,ownerId:admin.id},admin);ids.push(one.id);
+    const two=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:`AI transfer ${randomUUID()}`,ownerId:admin.id},admin);ids.push(two.id);
     process.env.DEEPSEEK_API_KEY='isolated-race-key';let phase=0;
     globalThis.fetch=async input=>{
       assert.ok(String(input).includes('/chat/completions'));

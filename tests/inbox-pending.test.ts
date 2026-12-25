@@ -125,6 +125,9 @@ test('待首联: assigned customers nobody has contacted, own only for salespeop
       const params = list.fills['tpl-hi'].map(f => f.value);
       assert.deepEqual(params, [marker, `${marker} Seller`, 'compressed sofas']);
       const sent = await sendTemplateMessage({ customerId: soon.id, templateId: 'tpl-hi', params, requestId: randomUUID() }, me);
+      assert.equal(sent.message.status,'ENQUEUED');
+      assert.equal((await db.customer.findUniqueOrThrow({where:{id:sent.message.customerId}})).firstContactAt,null);
+      await (await import('../services/whatsapp-webhook-service')).recordWhatsAppReceipt({provider:'gupshup',accountId:sent.message.providerAccountId!,id:sent.message.providerMessageId!,status:'SENT',occurredAt:new Date()});
       assert.equal(sent.message.content, `Hi ${marker}, ${marker} Seller here, the factory behind the ad for compressed sofas.`);
       // The greeting is the first contact: the customer leaves 待首联 and gets no greeting suggested again.
       assert.deepEqual(names((await inboxConversations(me, { filter: 'pending', q: marker })).pending), ['Late', 'Later']);

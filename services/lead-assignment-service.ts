@@ -81,6 +81,7 @@ export async function enterIntake(tx: Tx, customerId: string, actorId: string, i
 }
 
 const assignInput = z.object({
+  versions:z.array(z.object({id:z.string(),at:z.string().datetime()})).max(200).optional(),
   ids: z.array(z.string().min(1).max(191)).min(1, '请选择客户').max(200, '单次最多分配 200 位客户'),
   ownerId: z.string().min(1, '请选择负责人').max(191),
   reason: z.string().trim().max(200, '原因最多 200 字').default(''),
@@ -96,14 +97,17 @@ export async function assignCustomers(input: unknown, user: Actor) {
   const ids = [...new Set(v.ids)].sort();
   const owner = await db.user.findFirst({ where: { id: v.ownerId, isActive: true }, select: { id: true, name: true } });
   if (!owner) throw new HttpError(400, '负责人不存在或账号已停用');
-  const moved = await retryTransaction(() => db.$transaction(async tx => {
+  const versions=v.versions&&new Map(v.versions.map(r=>[r.id,Date.parse(r.at)]));
+  const result = await retryTransaction(() => db.$transaction(async tx => {
     const locked = await tx.$queryRaw<{ id: string }[]>(
       Prisma.sql`SELECT id FROM Customer WHERE id IN (${Prisma.join(ids)}) AND deletedAt IS NULL ORDER BY id FOR UPDATE`,
     );
-    if (locked.length !== ids.length) throw new HttpError(409, '部分客户已删除或不存在，请刷新后重新选择');
-    const customers = await tx.customer.findMany({ where: { id: { in: ids } }, select: { id: true, ownerId: true, pendingAssignment: true } });
+    if (!versions&&locked.length !== ids.length) throw new HttpError(409, '部分客户已删除或不存在，请刷新后重新选择');
+    const customers = await tx.customer.findMany({ where: { id: { in: ids },deletedAt:null }, select: { id:true,ownerId:true,updatedAt:true,pendingAssignment:true } });
     const changed: string[] = [];
+    const skipped=ids.filter(id=>!customers.some(c=>c.id===id));
     for (const customer of customers.sort((a, b) => a.id.localeCompare(b.id))) {
+      if(versions&&versions.get(customer.id)!==+customer.updatedAt){skipped.push(customer.id);continue}
       if (customer.ownerId === owner.id && !customer.pendingAssignment) continue;
       await tx.customer.update({ where: { id: customer.id }, data: { ownerId: owner.id } });
       const reason = v.reason || (customer.pendingAssignment ? '管理员从待分配池分配' : '管理员转交客户');
@@ -111,10 +115,11 @@ export async function assignCustomers(input: unknown, user: Actor) {
       if (owner.id !== user.id) await queueLeadAlert(tx, customer.id, 'ASSIGNED', owner.id);
       changed.push(customer.id);
     }
-    return changed;
+    return {moved:changed,skipped};
   }, { maxWait: 10000, timeout: 60000 }));
+  const {moved,skipped}=result;
   for (const id of moved) await syncCustomerWorkflow(id);
-  return { assigned: moved.length, unchanged: ids.length - moved.length, ownerId: owner.id, ownerName: owner.name };
+  return { ...(versions?{skipped,moved}:{}), assigned: moved.length, unchanged: ids.length - moved.length-skipped.length, ownerId: owner.id, ownerName: owner.name };
 }
 
 export async function saveLeadAssignMode(input: unknown, user: Actor) {

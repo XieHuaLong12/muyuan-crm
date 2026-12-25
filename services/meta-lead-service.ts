@@ -1,3 +1,4 @@
+import { enrichLead } from './crm-fields-service';
 import { createHmac } from 'node:crypto';
 import { safeEqual } from '@/lib/secret';
 import { Prisma } from '@prisma/client';
@@ -277,7 +278,8 @@ export async function handleLeadgenEvent(event: LeadgenEvent, payload: unknown, 
     );
     const mapped = mapLeadFields(fields, { leadgenId: event.leadgenId, formId });
     const actor = await defaultActor();
-    const candidatePhones=[canonicalPhone(mapped.whatsapp,undefined,true),canonicalPhone(mapped.phone,undefined,true)].filter((p):p is string=>!!p);
+    const region=/^[a-z]{2}$/i.test(mapped.country)?mapped.country:undefined;
+    const candidatePhones=[canonicalPhone(mapped.whatsapp,region,true),canonicalPhone(mapped.phone,region,true)].filter((p):p is string=>!!p);
     const phoneE164=candidatePhones[0]||null;
     const emailNormalized=canonicalEmail(mapped.email);
     const adSnapshot = await fetchLeadAdSnapshot(adId || undefined);
@@ -297,7 +299,7 @@ export async function handleLeadgenEvent(event: LeadgenEvent, payload: unknown, 
       if(resolved.status==='UNMATCHED'&&(phoneE164||emailNormalized)){
         const settings=await tx.setting.findUniqueOrThrow({where:{id:'system'}});
         intake=await assignment.resolveIntakeOwner(tx);
-        const customer=await tx.customer.create({data:{name:mapped.name,companyName:mapped.companyName,...withPhoneCountry({country:mapped.country,phone:mapped.phone,whatsapp:mapped.whatsapp}),
+        const customer=await tx.customer.create({data:{name:mapped.name,companyName:mapped.companyName,...withPhoneCountry({country:mapped.country,countryCode:region||'',phone:mapped.phone,whatsapp:mapped.whatsapp}),
           whatsappNormalized:phoneE164?.slice(1)||'',email:emailNormalized||'',
           source:['ig','instagram'].includes(lead.lead.platform?.toLowerCase()??'')?'INSTAGRAM':'FACEBOOK',sourceDetail:lead.lead.ad_name||'Facebook Ads',purchaseType:mapped.purchaseType,productInterest:mapped.productInterest,
           quantity:mapped.quantity,purchaseTimeline:mapped.purchaseTimeline,notes:mapped.notes,stage:'NEW',stageSource:'SYSTEM',ownerId:intake.ownerId,currency:settings.currency,inquiryAt:occurredAt}});
@@ -314,7 +316,9 @@ export async function handleLeadgenEvent(event: LeadgenEvent, payload: unknown, 
       if(customerId){
         await rememberCustomerContacts(tx,customerId,'META_WEBHOOK');
         const submission=await tx.leadSubmission.findUnique({where:{eventKey:metaLeadKey(event.leadgenId)}});
-        if(!submission){const previous=await tx.leadSubmission.aggregate({where:{customerId},_max:{ordinal:true}});
+        if(!submission){
+          if(status==='LINKED')await enrichLead(tx,customerId,{...mapped},metaLeadKey(event.leadgenId),occurredAt||new Date());
+          const previous=await tx.leadSubmission.aggregate({where:{customerId},_max:{ordinal:true}});
           await tx.leadSubmission.create({data:{customerId,eventKey:metaLeadKey(event.leadgenId),leadId:event.leadgenId,ordinal:(previous._max.ordinal||0)+1,
             occurredAt:occurredAt||new Date(),values:JSON.stringify(mapped),raw:JSON.stringify(submissionSource),filename:options.prefetched?'Meta 定时补拉':'Meta webhook',fileHash:'',translationPending:'[]'}});
           // A backfilled old submission is recorded but does not ask the owner to call within minutes.

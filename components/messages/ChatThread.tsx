@@ -1,8 +1,9 @@
 'use client';
 import {useAssistantContext,DRAFT_EVENT,type DraftDetail} from '@/components/assistant/context';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, BookOpen, Check, MessageSquareText, CheckCheck, CircleAlert, Clock3, FileText, Languages, LayoutTemplate, Loader2, Maximize2, Minimize2, PanelRight, Paperclip, RefreshCw, Send, Sparkles, Undo2, Wand2, X } from 'lucide-react';
+import {CrmPanel} from '../crm-panel';
 import { api } from '@/lib/client';
 import { TRANSLATE_BATCH, needsTranslation } from '@/lib/message-translation';
 import { REPLY_LANGUAGES } from '@/lib/quick-replies';
@@ -35,7 +36,8 @@ function visibleText(message: ChatMessage) {
 function Status({ status }: { status: string }) {
   const s = status.toUpperCase();
   if (s === 'PENDING') return <Clock3 size={14} className="bos-chat-tick" role="img" aria-label="发送中" />;
-  if (s === 'ENQUEUED' || s === 'SENT') return <Check size={15} className="bos-chat-tick" role="img" aria-label="已发送" />;
+  if (s === 'ENQUEUED') return <span className="bos-chat-tick">排队中 · 等待回执</span>;
+  if (s === 'SENT') return <Check size={15} className="bos-chat-tick" role="img" aria-label="已发送" />;
   if (s === 'DELIVERED') return <CheckCheck size={15} className="bos-chat-tick" role="img" aria-label="已送达" />;
   if (s === 'READ') return <CheckCheck size={15} className="bos-chat-tick is-read" role="img" aria-label="已读" />;
   if (s === 'FAILED') return <span className="is-error">发送失败</span>;
@@ -71,7 +73,8 @@ function mergeMessages(current: ChatMessage[], latest: ChatMessage[]) {
   return [...current.filter(m => !ids.has(m.id) && m.sentAt < oldest), ...latest];
 }
 
-export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleProfile, onBack, onChanged, onRead, fullscreen, onToggleFullscreen, autoTemplate = false, onTemplateSent }: {
+export function ChatThread({ conversationId,draftKey,drafts,customerId, timezone, admin, profileOpen, onToggleProfile, onBack, onChanged, onRead, fullscreen, onToggleFullscreen, autoTemplate = false, onTemplateSent }: {
+  conversationId?:string;draftKey:string;drafts:Map<string,{text:string;kind:'draft'|'quick'|'manual'}>;
   customerId: string; timezone: string; admin: boolean; profileOpen: boolean; onToggleProfile: () => void; onBack: () => void; onChanged: () => void; onRead: (customerId: string) => void;
   fullscreen: boolean; onToggleFullscreen: () => void;
   /** Opened from 待首联: show the suggested greeting as soon as the thread loads, if only a template can go out. */
@@ -81,7 +84,12 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [text, setText] = useState('');
+  const [text, setText] = useState(()=>drafts.get(draftKey)?.text||'');
+  const [kind,setKind]=useState<'draft'|'quick'|'manual'>(()=>drafts.get(draftKey)?.kind||'manual');
+  const [unseen,showLatest]=useState(false);
+  const [generation]=useState(()=>({current:0}));const sending=useRef(false);
+  useEffect(()=>{if(text)drafts.set(draftKey,{text,kind});else drafts.delete(draftKey)},[draftKey,drafts,text,kind]);
+  const suffix=conversationId?'&conversationId='+encodeURIComponent(conversationId):'&focus=1';
   const [attachment, setAttachment] = useState<{ id: string; fileName: string; mimeType: string }>();
   const [busy, setBusy] = useState<'' | 'send' | 'upload' | 'draft' | 'older' | 'template' | 'translate' | 'summary'>('');
   const [sendError, setSendError] = useState('');
@@ -109,29 +117,40 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   const log = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), stickToBottom = useRef(true), lastSeen = useRef(''), autoOpened = useRef(false);
 
   const load = useCallback(async (quiet = false) => {
+    const request=++generation.current;
     try {
-      const data = await api<Thread>(`inbox/thread?customerId=${encodeURIComponent(customerId)}`);
+      const data = await api<Thread>(`inbox/thread?customerId=${encodeURIComponent(customerId)}${suffix}`);
+      if(request!==generation.current)return;
+      if(!conversationId&&data.activeRoom){
+        const next=new URL(window.location.href);
+        if(next.searchParams.get('customer')===customerId){
+          next.searchParams.set('conversation',data.activeRoom);
+          window.history.replaceState(null,'',next.pathname+next.search);
+        }
+        return;
+      }
       const el = log.current;
       stickToBottom.current = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       setThread(data); setMessages(current => mergeMessages(current, data.messages)); setError('');
       if (!quiet) setCursor(data.nextCursor);
       const newest = data.messages.at(-1);
       if (newest && newest.id !== lastSeen.current && !document.hidden) {
+        if(!stickToBottom.current)showLatest(true);
         lastSeen.current = newest.id;
         await api('whatsapp/read', 'POST', { customerId, readAt: new Date().toISOString() }).catch(() => undefined);
         onRead(customerId);
       }
-    } catch (e) { if (!quiet) setError((e as Error).message); }
-  }, [customerId, onRead]);
+    } catch (e) { if (request===generation.current)setError((e as Error).message); }
+  }, [customerId, onRead,suffix,generation,conversationId]);
 
   useEffect(() => {
-    setThread(undefined); setMessages([]); setCursor(null); setText(''); setAttachment(undefined); setDraft(undefined); setSendError(''); setTranslations({});
+    setThread(undefined); setMessages([]); setCursor(null); setAttachment(undefined); setDraft(undefined); setSendError(''); setTranslations({});
     setAutoTranslated({}); setAutoSwitch(null); setAutoDown(false); asked.current = new Set(); setPanel('');
     setTemplates(t => ({ ...t, open: false, chosen: '', params: [], error: '' })); lastSeen.current = ''; stickToBottom.current = true;
     void load();
     const timer = setInterval(() => { if (!document.hidden) void load(true); }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [customerId, load]);
+    const requests=generation;return () => {requests.current++;clearInterval(timer)};
+  }, [customerId, load,generation]);
 
   // Photos, players and late fonts grow the log after rendering; stay on the newest message unless the person scrolled up.
   const keepAtBottom = useCallback(() => { if (stickToBottom.current && log.current) log.current.scrollTop = log.current.scrollHeight; }, []);
@@ -143,28 +162,38 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
     return () => observer.disconnect();
   }, [keepAtBottom]);
 
+  const anchor=useRef<{element:Element;top:number}|null>(null);
+  useLayoutEffect(()=>{
+    const row=anchor.current;
+    if(row && log.current && row.element.isConnected){
+      log.current.scrollTop+=row.element.getBoundingClientRect().top-row.top;
+    }
+    anchor.current=null;
+  },[messages]);
+
   async function older() {
     if (!cursor) return;
     setBusy('older');
     try {
-      const page = await api<Thread>(`inbox/thread?customerId=${encodeURIComponent(customerId)}&before=${encodeURIComponent(cursor)}`);
-      const el = log.current, before = el?.scrollHeight ?? 0;
+      const page = await api<Thread>(`inbox/thread?customerId=${encodeURIComponent(customerId)}${suffix}&before=${encodeURIComponent(cursor)}`);
+      const el=log.current?.querySelector('.bos-chat-bubble');
+      if(el)anchor.current={element:el,top:el.getBoundingClientRect().top};
       stickToBottom.current = false;
       setMessages(current => { const ids = new Set(current.map(m => m.id)); return [...page.messages.filter(m => !ids.has(m.id)), ...current]; });
       setCursor(page.nextCursor);
-      requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - before; });
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
 
   async function send() {
-    if (!thread || busy || (!text.trim() && !attachment)) return;
+    if (!thread||sending.current||!thread.sending.configured||thread.sending.optedOut||thread.window.status!=='OPEN'||busy||(!text.trim()&&!attachment))return;
+    sending.current=true;
     setBusy('send'); setSendError('');
     try {
-      const result = await api<{ error?: string }>('whatsapp/send', 'POST', { customerId, content: text.trim(), requestId: requestId(), ...(attachment ? { mediaAssetId: attachment.id } : {}),
+      const result = await api<{ error?: string }>('whatsapp/send', 'POST', { customerId, conversationId,sendKind:kind,content: text.trim(), requestId: requestId(), ...(attachment ? { mediaAssetId: attachment.id } : {}),
         ...(original ? { original: original.zh ?? original.text } : {}) });
-      if (result.error) setSendError(result.error); else { setText(''); setAttachment(undefined); setDraft(undefined); setOriginal(undefined); composer.setBig(false); }
+      if (result.error) setSendError(result.error); else { setText('');setKind('manual'); setAttachment(undefined); setDraft(undefined); setOriginal(undefined); composer.setBig(false); }
       stickToBottom.current = true; await load(true); onChanged(); void reloadOutreach();
-    } catch (e) { setSendError((e as Error).message); } finally { setBusy(''); }
+    } catch (e) { setSendError((e as Error).message); } finally { sending.current=false; setBusy(''); }
   }
 
   async function upload(chosen: File | undefined) {
@@ -182,7 +211,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   /** previous: the draft on screen, when the salesperson asks for a different version of it. */
   async function aiDraft(previous?: string) {
     setBusy('draft'); setSendError('');
-    try { setDraft(await api<{ model?:string;basedOnMessageId?:string;reply: string; replyZh: string; nextStep: string; warnings: string[]; quoteHref: string | null }>('whatsapp/ai-reply', 'POST', { customerId, previous,operationId:requestId() })); }
+    try { setDraft(await api<{ model?:string;basedOnMessageId?:string;reply: string; replyZh: string; nextStep: string; warnings: string[]; quoteHref: string | null }>('whatsapp/ai-reply', 'POST', { customerId, conversationId, previous,operationId:requestId() })); }
     catch (e) { setSendError((e as Error).message); } finally { setBusy(''); }
   }
 
@@ -244,17 +273,19 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
 
   async function sendTemplate() {
     const template = templates.templates.find(t => t.id === templates.chosen);
-    if (!template) return;
+    if (!template||sending.current) return;
+    sending.current=true;
     setBusy('template'); setTemplates(t => ({ ...t, error: '' }));
     try {
-      const r = await api<{ error?: string }>('whatsapp/templates', 'POST', { customerId, templateId: template.id, params: templates.params.map(p => p.trim()), requestId: requestId() });
+      const r = await api<{ error?: string }>('whatsapp/templates', 'POST', { customerId,conversationId, templateId: template.id, params: templates.params.map(p => p.trim()), requestId: requestId() });
       if (r.error) setTemplates(t => ({ ...t, error: r.error! })); else setTemplates(t => ({ ...t, open: false }));
       stickToBottom.current = true; await load(true); onChanged(); void reloadOutreach();
       if (!r.error) onTemplateSent?.();
-    } catch (e) { setTemplates(t => ({ ...t, error: (e as Error).message })); } finally { setBusy(''); }
+    } catch (e) { setTemplates(t => ({ ...t, error: (e as Error).message })); } finally { sending.current=false; setBusy(''); }
   }
 
   const customer = thread?.customer;
+  const clientTime=customer?.contactTimezone?formatTime(new Date().toISOString(),customer.contactTimezone):null;
   const win = thread?.window, left = win?.status === 'OPEN' ? windowLeft(win.expiresAt) : null;
   // The newest customer message: the demand profile reads the chat again after it.
   const lastInboundAt = messages.reduce<string | null>((latest, m) => m.direction === 'INBOUND' && (!latest || m.sentAt > latest) ? m.sentAt : latest, null);
@@ -284,7 +315,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   // Stage, tags and the 待处理 mark change what the list shows too.
   const profileChanged = () => { void load(true); onChanged(); };
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  const slash = canChat && /^\/[^\n]{0,40}$/.test(text) ? text.slice(1) : null;
+  const slash = /^\/[^\n]{0,40}$/.test(text) ? text.slice(1) : null;
   const repliesOpen = panel === 'replies' || (slash !== null && !slashClosed);
   useEffect(() => { if (!text.startsWith('/')) setSlashClosed(false); }, [text]);
   function closeReplies() { if (panel === 'replies') setPanel(''); if (slash !== null) setSlashClosed(true); }
@@ -300,7 +331,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
           <div><h2>{customer?.name ?? '加载中…'}</h2>{customer && <GradeFollow grade={customer.leadGrade} />}{customer && <span className="bos-chat-tag is-green">{label(stages, customer.stage)}</span>}{customer?.legacy && <LegacyTag />}
             {win && (win.status === 'OPEN' && left ? <span className={`bos-chat-window${left.minutes < 120 ? ' is-warning' : ''}`}><Clock3 size={12} aria-hidden="true" />24h 窗口剩 {left.text}</span>
               : <span className="bos-chat-window is-closed">{win.status === 'CLOSED' ? '24h 窗口已关闭' : '窗口未开启'}</span>)}</div>
-          <p>{customer ? [customer.companyName, [customer.country, customer.city].filter(Boolean).join(' '), customer.whatsapp || customer.phone, `负责人 ${customer.owner.name}`].filter(Boolean).join(' · ') : ''}</p>
+          <p>{customer ? [customer.companyName, [customer.country, customer.city].filter(Boolean).join(' '), thread?.sending.recipient || customer.whatsapp || customer.phone, `负责人 ${customer.owner.name}`].filter(Boolean).join(' · ') : ''}</p>
         </div>
         <div className="bos-chat-thread-actions">
           {thread && <button type="button" role="switch" aria-checked={autoOn} aria-label="自动翻译" className="bos-chat-auto-translate" onClick={toggleAuto}
@@ -312,7 +343,8 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
       </header>
       {thread?.pendingMark && <TodoMarkBanner key={thread.pendingMark.dueAt + thread.pendingMark.note} customerId={customerId} mark={thread.pendingMark} timezone={timezone} onChanged={profileChanged} />}
 
-      <div className="bos-chat-log" ref={log} onScroll={e => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}><div className="bos-chat-log-inner" ref={content}>
+      {thread&&<div className="v-thread-meta">{clientTime?'当地 '+clientTime:'时区待确认'}　·　{thread.customer.source||'来源待核实'}　·　WhatsApp · {thread.sending.provider} / {thread.sending.businessNumber==='NOT_CONNECTED'?'业务号未接通':thread.sending.businessNumber}　{unseen&&<button onClick={()=>{stickToBottom.current=true;keepAtBottom();showLatest(false)}}>有新消息 ↓</button>}</div>}
+      <div className="bos-chat-log"  ref={log} onScroll={e => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}><div className="bos-chat-log-inner" ref={content}>
         {error && <p className="bos-chat-error" role="alert">{error}</p>}
         {!thread && !error && <p className="bos-chat-day">正在加载聊天记录…</p>}
         {cursor && <button type="button" className="bos-chat-older" onClick={older} disabled={busy === 'older'}>{busy === 'older' ? '加载中…' : '查看更早的消息'}</button>}
@@ -350,7 +382,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
         {draft.nextStep && <p className="bos-chat-draft-next"><span>建议下一步</span>{draft.nextStep}</p>}
         {draft.warnings.length > 0 && <p className="bos-chat-draft-next"><span>发送前请修改</span>{draft.warnings.join('；')}</p>}
         <div className="bos-chat-actions">
-          <button type="button" className="is-primary" onClick={() => { setText(draft.reply); setOriginal(undefined); setDraft(undefined); }} disabled={!canChat||!!text||!!(draft.basedOnMessageId&&draft.basedOnMessageId!==messages.at(-1)?.id)} title={text?'请先处理已输入内容':'只填入消息草稿'}>填入输入框</button>
+          <button type="button" className="is-primary" onClick={() => { setText(draft.reply);setKind('draft'); setOriginal(undefined); setDraft(undefined); }} disabled={!canChat||!!text||!!(draft.basedOnMessageId&&draft.basedOnMessageId!==messages.at(-1)?.id)} title={text?'请先处理已输入内容':'只填入消息草稿'}>填入输入框</button>
           {draft.quoteHref && <Link className="bos-chat-quote-link" href={draft.quoteHref}><FileText size={14} aria-hidden="true" />按对话生成报价单</Link>}
           <button type="button" onClick={() => aiDraft(draft.reply)} disabled={busy === 'draft'}>换一种说法</button>
           <button type="button" onClick={() => setDraft(undefined)}>忽略</button>
@@ -404,7 +436,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
 
         {repliesOpen && <QuickRepliesPanel ref={replies} customerId={customerId} query={slash !== null && !slashClosed ? slash : null} canChat={canChat} onClose={closeReplies}
           onPick={reply => {
-            setText(reply.text); setPanel(''); setSlashClosed(false);
+            setText(reply.text);setKind('quick'); setPanel(''); setSlashClosed(false);
             // Kept with the message when it goes out, like a translation from Chinese.
             setOriginal(reply.language === 'zh' ? undefined : { text: reply.zh, language: REPLY_LANGUAGES[reply.language as keyof typeof REPLY_LANGUAGES] ?? reply.language });
             composer.input.current?.focus();
@@ -413,7 +445,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
           onUse={s => {
             // 还原 brings back what was in the box; a line already translated from Chinese keeps that Chinese to restore.
             setOriginal(o => ({ text: o && !o.label ? o.text : text, language: '', zh: s.zh || undefined, label: s.angle }));
-            setText(s.text); setPanel(''); composer.input.current?.focus();
+            setText(s.text);setKind('quick'); setPanel(''); composer.input.current?.focus();
           }} />}
         {panel === 'materials' && <MaterialsPanel customerId={customerId} timezone={timezone} canChat={canChat} onClose={() => setPanel('')}
           onSent={() => { stickToBottom.current = true; void load(true); onChanged(); void reloadOutreach(); }} />}
@@ -433,13 +465,13 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
         <div className="bos-chat-input">
           <label className="bos-chat-sr" htmlFor={`composer-${customerId}`}>输入消息</label>
           <div className="bos-chat-input-box">
-            <textarea ref={composer.input} id={`composer-${customerId}`} rows={2} value={text} disabled={!canChat} onChange={e => setText(e.target.value)}
-              placeholder={canChat ? (attachment?.mimeType.startsWith('audio/') ? '语音文件不能附带文字' : '输入消息…') : '当前只能发送模板消息'}
+            <textarea ref={composer.input} id={`composer-${customerId}`} rows={2} value={text} disabled={!!thread.sending.optedOut} onChange={e => {setText(e.target.value);if(!e.target.value)setKind('manual')}}
+              placeholder={canChat ? (attachment?.mimeType.startsWith('audio/') ? '语音文件不能附带文字' : '输入消息…') : '仅草稿 · 当前无法直接发送'}
               onKeyDown={e => {
                 if (e.nativeEvent.isComposing) return;
                 // While typing "/" the input is the search: ↑↓ and Enter pick a reply and never send.
                 if (slash !== null && !slashClosed && replies.current?.key(e)) { e.preventDefault(); return; }
-                if (e.key !== 'Enter') return;
+                if (!canChat||e.key !== 'Enter') return;
                 // 放大 is for long messages: Enter starts a new line there and ⌘ / Ctrl + Enter sends.
                 if (composer.big ? e.metaKey || e.ctrlKey : !e.shiftKey && !coarse) { e.preventDefault(); void send(); }
               }} />
@@ -451,7 +483,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
         {original && <p className="bos-chat-original"><span>{original.label ? `已用「${original.label}」的写法 · 你写的：${original.text}` : `已译成${original.language} · 原文：${original.text}`}</span><button type="button" onClick={() => { setText(original.text); setOriginal(undefined); }}><Undo2 size={13} aria-hidden="true" />还原</button></p>}
         {sendError && <p className="bos-chat-error" role="alert">{sendError}</p>}
         <p className="bos-chat-hint">{[composer.big ? 'Enter 换行 · ⌘ / Ctrl + Enter 发送 · 再点右上角还原' : coarse ? '' : `Enter 发送 · Shift + Enter 换行 · 拖动上方横杠调高度${composer.adjusted ? '（已记住）' : ''}`,
-          `通过公司业务号${thread.sending.businessNumber ? ` ${thread.sending.businessNumber}` : ''}发出，记录自动存入客户档案`].filter(Boolean).join(' · ')}</p>
+          `通过公司业务号${thread.sending.businessNumber && thread.sending.businessNumber!=='NOT_CONNECTED' ? ` ${thread.sending.businessNumber}` : ''}发出，记录自动存入客户档案`].filter(Boolean).join(' · ')}</p>
       </footer>}
     </section>
 
@@ -460,6 +492,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
       {customer && <>
         <div className="bos-chat-person"><GradeAvatar grade={customer.leadGrade} reason={customer.leadGradeReason} size="large" />
           <div><strong>{customer.name}{used('firstName')}</strong><span>{customer.companyName || '公司待补充'}</span><span>{[customer.country, customer.city].filter(Boolean).join(' · ') || '国家待补充'}{customer.language ? ` · ${customer.language}` : ''}</span></div></div>
+        <CrmPanel key={customerId} id={customerId} tz={timezone} chat admin={admin} conversation={conversationId} onChanged={profileChanged} revision={messages.length}/>
         <TagEditor customerId={customerId} tags={thread.tags} admin={admin} onChanged={profileChanged} />
         <StageControl customerId={customerId} stage={customer.stage} hasDeal={customer.hasDeal} invalidReason={customer.invalidReason} currency={customer.currency}
           last={thread.stageEvents[0] ? { by: thread.stageEvents[0].by, changedAt: thread.stageEvents[0].changedAt, toStage: thread.stageEvents[0].toStage } : null}

@@ -73,12 +73,12 @@ test('lead pool, assignment, duplicates, corrections and deletion rules', async 
       await saveLeadAssignMode({ mode: 'POOL' }, admin);
     });
 
-    await t.test('salespeople cannot force duplicates and see who holds the contact', async () => {
+    await t.test('salespeople cannot force duplicates or discover a different owner', async () => {
       const phone = `+4420794${String(Date.now()).slice(-5)}`;
       const owned = track(await saveCustomer({ name: `Dup owner ${tag}`, ownerId: a.id, whatsapp: phone }, admin));
       await assert.rejects(saveCustomer({ name: `Dup attempt ${tag}`, ownerId: b.id, whatsapp: phone, forceDuplicate: true }, b),
         (e: { status: number; message: string; details: { canForce: boolean; customers: unknown[] } }) =>
-          e.status === 409 && e.message.includes(a.name) && e.details.canForce === false && e.details.customers.length === 0);
+          e.status === 409 && !e.message.includes(a.name) && e.details.canForce === false && e.details.customers.length === 0);
       // A legacy duplicate (created before contact keys) does not block editing unrelated fields.
       const legacy = track(await db.customer.create({ data: { name: `Legacy twin ${tag}`, ownerId: a.id, whatsapp: phone } }));
       assert.ok((await duplicates({ whatsapp: phone }, owned.id)).some(d => d.id === legacy.id));
@@ -93,14 +93,14 @@ test('lead pool, assignment, duplicates, corrections and deletion rules', async 
     });
 
     await t.test('pausing needs a reason and closes open rule tasks; kanban too', async () => {
-      const c = track(await saveCustomer({ name: `Pause ${tag}`, ownerId: a.id }, admin));
+      const c = track(await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Pause ${tag}`, ownerId: a.id }, admin));
       const current = await db.customer.findUniqueOrThrow({ where: { id: c.id } });
       await assert.rejects(saveCustomer({ name: c.name, ownerId: a.id, stage: 'PAUSED', expectedUpdatedAt: current.updatedAt.toISOString() }, a, c.id), { status: 400 });
       await saveCustomer({ name: c.name, ownerId: a.id, stage: 'PAUSED', invalidReason: '明年再采购', expectedUpdatedAt: current.updatedAt.toISOString() }, a, c.id);
       assert.equal(await db.task.count({ where: { customerId: c.id, status: { not: 'DONE' } } }), 0);
       assert.equal((await db.stageHistory.findFirstOrThrow({ where: { customerId: c.id, toStage: 'PAUSED' } })).note, '明年再采购');
       assert.equal((await salesPerformance(admin)).rows.find(r => r.id === a.id)?.closedByOwner, 1);
-      const k = track(await saveCustomer({ name: `Kanban ${tag}`, ownerId: a.id }, admin));
+      const k = track(await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Kanban ${tag}`, ownerId: a.id }, admin));
       await assert.rejects(moveCustomerStage(a, { customerId: k.id, fromStage: 'NEW', toStage: 'LOST' }), { status: 400 });
       await moveCustomerStage(a, { customerId: k.id, fromStage: 'NEW', toStage: 'LOST', reason: '选择了其他供应商' });
       const lost = await db.customer.findUniqueOrThrow({ where: { id: k.id } });
@@ -109,16 +109,16 @@ test('lead pool, assignment, duplicates, corrections and deletion rules', async 
       assert.ok((await crmBoard(a)).customers.some(card => card.id === k.id && card.stage === 'LOST'));
     });
 
-    await t.test('a recorded follow-up answers an inbound message and counts as contact', async () => {
-      const c = track(await saveCustomer({ name: `Reply ${tag}`, ownerId: a.id }, admin));
+    await t.test('a follow-up counts as contact but cannot close the independent reply', async () => {
+      const c = track(await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Reply ${tag}`, ownerId: a.id }, admin));
       const inbound = new Date(Date.now() - 3600000);
       await db.customer.update({ where: { id: c.id }, data: { lastInboundAt: inbound } });
       await syncCustomerWorkflow(c.id);
       assert.ok((await salesQueue(a, { queue: 'waiting' })).customers.some(r => r.id === c.id));
       assert.equal(await db.task.count({ where: { customerId: c.id, automationKey: { startsWith: 'reply:' }, status: 'TODO' } }), 1);
       const follow = await addFollowUp(c.id, { type: 'WHATSAPP', content: '已在手机上回复', followUpAt: new Date().toISOString() }, a);
-      assert.ok(!(await salesQueue(a, { queue: 'waiting' })).customers.some(r => r.id === c.id));
-      assert.equal(await db.task.count({ where: { customerId: c.id, automationKey: { startsWith: 'reply:' }, status: 'TODO' } }), 0);
+      assert.ok((await salesQueue(a, { queue: 'waiting' })).customers.some(r => r.id === c.id));
+      assert.equal(await db.task.count({ where: { customerId: c.id, automationKey: { startsWith: 'reply:' }, status: 'TODO' } }), 1);
       assert.ok((await db.customer.findUniqueOrThrow({ where: { id: c.id } })).lastContactAt);
       await assert.rejects(updateFollowUp(c.id, follow.id, { type: 'PHONE', content: 'x' }, b), { status: 404 });
       await updateFollowUp(c.id, follow.id, { type: 'PHONE', content: '电话回复' }, a);
@@ -129,7 +129,7 @@ test('lead pool, assignment, duplicates, corrections and deletion rules', async 
     });
 
     await t.test('deals can be corrected or voided, and won customers cannot be deleted', async () => {
-      const c = track(await saveCustomer({ name: `Deal fix ${tag}`, ownerId: a.id, stage: 'QUOTED' }, admin));
+      const c = track(await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Deal fix ${tag}`, ownerId: a.id, stage: 'QUOTED' }, admin));
       const deal = await addDeal(c.id, { dealAmount: 1000, productCost: 600, dealDate: new Date().toISOString(), currency: 'CNY' }, a);
       await assert.rejects(deleteCustomer(c.id, admin), { status: 409 });
       await assert.rejects(batchCustomers({ ids: [c.id] }, admin), { status: 409 });
@@ -153,7 +153,7 @@ test('lead pool, assignment, duplicates, corrections and deletion rules', async 
 
     await t.test('purge removes identities and explains what blocks it', async () => {
       const plain = track(await saveCustomer({ name: `Purge ${tag}`, ownerId: a.id, email: `purge-${tag}@example.test` }, admin));
-      const chatted = track(await saveCustomer({ name: `Purge chat ${tag}`, ownerId: a.id }, admin));
+      const chatted = track(await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Purge chat ${tag}`, ownerId: a.id }, admin));
       await db.whatsAppMessage.create({ data: { customerId: chatted.id, content: 'hi', direction: 'INBOUND', status: 'RECEIVED', raw: '{}', sentAt: new Date() } });
       assert.ok(await db.contactIdentity.count({ where: { customerId: plain.id } }));
       await batchCustomers({ ids: [plain.id, chatted.id] }, admin);

@@ -82,11 +82,14 @@ test('the work list puts the customer worth the next minute first, and says why'
 test('finance ignores deals of customers in the recycle bin', async () => {
   const admin = actor(await db.user.findUniqueOrThrow({ where: { email: 'admin@example.com' } }));
   const tag = randomUUID().slice(0, 8);
-  const revenue = async () => Number((await financeOverview(admin)).revenue.find(r => r.currency === 'CNY')?.amount ?? 0);
+  // The reporting period excludes its upper bound. A very fast DB can finish the
+  // insert in the same millisecond, so give the sale and the report distinct instants.
+  const cutoff = new Date('2026-05-20T12:00:00.000Z');
+  const revenue = async () => Number((await financeOverview(admin, {}, cutoff)).revenue.find(r => r.currency === 'CNY')?.amount ?? 0);
   const before = await revenue();
   const customer = await db.customer.create({ data: { name: `Finance ${tag}`, ownerId: admin.id } });
   try {
-    await db.deal.create({ data: { customerId: customer.id, dealAmount: 1234.5, productCost: 1000, grossProfit: 234.5, grossMargin: 19, currency: 'CNY', dealDate: new Date() } });
+    await db.deal.create({ data: { customerId: customer.id, dealAmount: 1234.5, productCost: 1000, grossProfit: 234.5, grossMargin: 19, currency: 'CNY', dealDate: new Date(+cutoff - 1000) } });
     assert.equal(await revenue(), before + 1234.5);
     await db.customer.update({ where: { id: customer.id }, data: { deletedAt: new Date() } });
     assert.equal(await revenue(), before);

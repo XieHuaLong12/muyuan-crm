@@ -23,6 +23,7 @@ const errorText = (error: string, errors: Record<string, { message?: string } | 
 export function CustomerForm({ customer, boot, onClose, onSaved, inline = false }: {
   customer?: Customer; boot: Bootstrap; onClose: () => void; onSaved: (id: string) => void; inline?: boolean;
 }) {
+  const [quick,setQuick]=useState(false);
   const [error, setError] = useState(''), [dup, setDup] = useState<ApiErrorDetails | null>(null);
   const admin = boot.user.role === 'ADMIN';
   // Salespeople keep where and when a lead came from; administrators may correct it.
@@ -63,6 +64,7 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
   return (
     <Dialog inline={inline} open onClose={onClose} title={customer ? '编辑客户' : '新建客户'}>
       <form onSubmit={submit}>
+        {!customer&&<div className="v-tabs"><button type="button" aria-pressed={quick} onClick={()=>setQuick(true)}>快速新增</button><button type="button" aria-pressed={!quick} onClick={()=>setQuick(false)}>完整新增</button></div>}
         <Field label="询盘日期 *">
           <input type="date" required={!lockedOrigin} disabled={lockedOrigin} max={formatInTimeZone(new Date(), tz, 'yyyy-MM-dd')} {...register('inquiryAt')} />
         </Field>
@@ -74,7 +76,8 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
           <Field label="客户来源"><select disabled={lockedOrigin} {...register('source')}><Options items={{ '': '未填写', ...sources }} /></select></Field>
           {text('sourceDetail', '来源详情', 'text', lockedOrigin)}{text('language', '沟通语言')}
         </div>
-        <h3>采购资料</h3>
+        <p className="muted">至少填写一种有效联系方式。本地电话请指定国家代码，例如 AU。国际号码可使用 + 或 00 开头。</p>
+        <div hidden={quick}><h3>采购资料</h3>
         <div className="form-grid">
           {text('productInterest', '意向产品')}{text('productModel', '产品型号')}
           <Field label="采购类型"><select {...register('purchaseType')}><Options items={{ '': '未填写', ...purchases }} /></select></Field>
@@ -106,7 +109,7 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
           </Field>
           {text('quotedAmount', '报价金额', 'number')}{text('nextFollowUpAt', '下次跟进时间', 'datetime-local')}
         </div>
-        <Field label="客户备注"><textarea rows={3} {...register('notes')} /></Field>
+        <Field label="客户备注"><textarea rows={3} {...register('notes')} /></Field></div>
         <p className="error" role={error ? 'alert' : undefined}>{errorText(error, errors)}</p>
         {dup?.customers?.length ? (
           <div className="notice">
@@ -240,7 +243,7 @@ export function ReasonDialog({ title, description, label = '原因', confirmText
 
 /** Assign or transfer one or more customers. Only the owner changes. */
 export function AssignDialog({ boot, customers, onClose, onAssigned }: {
-  boot: Bootstrap; customers: { id: string; name: string; ownerId?: string }[]; onClose: () => void; onAssigned: (message: string) => void;
+  boot: Bootstrap; customers: { id: string; name: string; ownerId?: string;updatedAt?:string }[]; onClose: () => void; onAssigned: (message: string) => void;
 }) {
   const people = boot.users.filter(u => u.isActive !== false);
   const sales = people.filter(u => u.role !== 'ADMIN');
@@ -252,7 +255,8 @@ export function AssignDialog({ boot, customers, onClose, onAssigned }: {
         e.preventDefault();
         setBusy(true); setError('');
         try {
-          const result = await api<{ assigned: number; unchanged: number; ownerName: string }>('customers/assign', 'POST', { ids: customers.map(c => c.id), ownerId, reason });
+          const result = await api<{ assigned: number; unchanged: number; ownerName: string;skipped?:string[] }>('customers/assign', 'POST', { versions:customers.every(c=>c.updatedAt)?customers.map(c=>({id:c.id,at:c.updatedAt})):undefined,ids: customers.map(c => c.id), ownerId, reason });
+          if(result.skipped?.length)alert('已处理 '+result.assigned+' 人，以下客户已变化，未转交：'+result.skipped.map(id=>customers.find(c=>c.id===id)?.name||id).join('、'));
           onAssigned(`已分配给 ${result.ownerName}：${result.assigned} 位${result.unchanged ? `，${result.unchanged} 位原本就由其负责` : ''}`);
         } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
       }}>

@@ -5,6 +5,8 @@ import { workHoursOf } from '@/lib/entry-time';
 import { Bootstrap, Customer } from '@/lib/types';
 import { api } from '@/lib/client';
 import type { CustomerColumnKey } from '@/lib/customer-columns';
+import { HistoryBatch,BatchPlan } from './crm-panel';
+import { ExportList } from './crm-list-tools';
 import { CustomerCards, CustomerTable } from './customer-table';
 import { usePhone } from './ui/use-phone';
 import { Dialog } from './ui/dialog';
@@ -26,8 +28,8 @@ const won = (c: Customer) => c.deals.length > 0 || c.stage === 'WON';
  * On a phone the customers are cards (CustomerCards): the toolbar stays out of the way until something is selected,
  * and a lead waiting in the pool is assigned from its own card.
  */
-export function BatchCustomerTable({ rows, tz, boot, columns, previewId, tools, onFollow, onSort, onChanged, onPreview }: {
-  rows: Customer[]; tz: string; boot: Bootstrap; columns: readonly CustomerColumnKey[]; previewId?: string; tools?: ReactNode;
+export function BatchCustomerTable({ q, rows, tz, boot, columns, previewId, tools, onFollow, onSort, onChanged, onPreview }: {
+  q:string;rows: Customer[]; tz: string; boot: Bootstrap; columns: readonly CustomerColumnKey[]; previewId?: string; tools?: ReactNode;
   onFollow: (c: Customer) => void; onSort: (key: string) => void; onChanged: (message: string) => void; onPreview: (c: Customer, fromKeyboard?: boolean) => void;
 }) {
   const admin = boot.user.role === 'ADMIN';
@@ -44,15 +46,16 @@ export function BatchCustomerTable({ rows, tz, boot, columns, previewId, tools, 
     : prev.filter(c => !rows.some(x => x.id === c.id)));
   const done = (message: string) => { setSelected([]); setDialog(null); onChanged(message); };
   useAssistantContext({ids:selected.map(c=>c.id),...(previewId?{customerId:previewId,name:rows.find(c=>c.id===previewId)?.name}:{})});
-  const selection = admin || boot.assistant?.enabled ? {
+  const selection = {
     header: <SelectionBox label="全选当前页客户" checked={rows.length > 0 && rows.every(c => selectedIds.has(c.id))}
       mixed={rows.some(c => selectedIds.has(c.id)) && !rows.every(c => selectedIds.has(c.id))} disabled={!rows.length} onChange={selectPage} />,
     cell: (c: Customer) => <SelectionBox label={`选择客户 ${c.name}`} checked={selectedIds.has(c.id)} onChange={value => toggle(c, value)} />,
-  } : undefined;
+  };
   return (
     <>
       {admin && (
         <div className={`batch-toolbar${selected.length ? ' has-selection' : ''}`}>
+          <HistoryBatch rows={selected} onChanged={onChanged}/><ExportList q={q} selected={selected} rows={rows}/><BatchPlan rows={selected} onChanged={onChanged}/>
           <span>已选择 <strong>{selected.length}</strong> 位客户（支持跨页）</span>
           <button className="primary" disabled={!selected.length || busy} onClick={() => setDialog('assign')}>分配 / 转交</button>
           <button className="danger" disabled={!selected.length || busy || protectedCount > 0} title={protectedCount ? '已成交客户需先作废成交才能删除' : undefined}
@@ -65,7 +68,7 @@ export function BatchCustomerTable({ rows, tz, boot, columns, previewId, tools, 
           </div>
         </div>
       )}
-      {!admin && tools && <div className="batch-toolbar table-tools">{tools}</div>}
+      {!admin && tools && <div className="batch-toolbar table-tools"><BatchPlan rows={selected} onChanged={onChanged}/>{tools}</div>}
       {phone
         ? <CustomerCards rows={rows} tz={tz} hours={workHoursOf(boot.settings)} previewId={previewId} onPreview={onPreview} onFollow={onFollow} onChanged={onChanged}
           selection={selection} onAssign={admin ? c => { setSelected([c]); setDialog('assign'); } : undefined} />

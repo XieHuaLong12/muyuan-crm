@@ -21,7 +21,7 @@ test('AI/WhatsApp基础模型：客户标准化号码、消息和智能画像可
   try {
     const customer = await saveCustomer(
       {
-        name: 'WhatsApp Foundation Test',
+        name: 'WhatsApp Foundation Test', email:crypto.randomUUID()+'@example.test',
         ownerId: admin.id,
         whatsapp: '+999 88 776 655 441',
         source: 'WHATSAPP',

@@ -109,7 +109,9 @@ test('Meta 补齐只使用同条推送，重试、补拉与历史重放不会重
   assert.deepEqual((await attr(untimed)).occurredAt, submitted);
   assert.deepEqual((await db.customer.findUniqueOrThrow({ where: { id: createdCustomer } })).inquiryAt, submitted);
   assert.deepEqual((await db.leadSubmission.findUniqueOrThrow({ where: { eventKey: 'meta:' + untimed } })).occurredAt, submitted);
-  data.set(linked, { ...detail(untimed), id: linked });
+  const contactPhone='+614'+String(Date.now()).slice(-8);
+  await db.customer.update({where:{id:createdCustomer},data:{phoneE164:contactPhone,phone:contactPhone}});
+  data.set(linked, { ...detail(untimed), id: linked, field_data:[...detail(untimed).field_data,{name:'phone_number',values:[contactPhone]}] });
   await handleWebhookPayload(push(linked));
   assert.equal((await lookup(linked)).status, 'LINKED');
   polled.push({ ...detail(untimed), id: linked, ad_id: 'ad-second', created_time: created + 200 });

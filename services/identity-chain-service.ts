@@ -1,3 +1,5 @@
+import { identityKey } from '@/lib/contact-identity';
+import { recordChannelMessage } from './crm-reply-service';
 import { finalIntelligence } from './customer-intelligence-service';
 import { hideClickId } from './ctwa-attribution-service';
 import { Prisma } from '@prisma/client';
@@ -72,10 +74,15 @@ export async function identityChain(input: unknown, user: Actor) {
 export async function claimIdentityMessage(input: unknown, user: Actor) {return assignIdentityMessage(input,user,true);}
 async function assignIdentityMessage(input: unknown,user:Actor,manual:boolean) {
   const v = z.object({ itemId: id, customerId: id, reason: z.string().trim().min(1).max(1000).default('人工确认联系方式与客户归属') }).strict().parse(input);
-  return retryTransaction(() => db.$transaction(async tx => {
+  return retryTransaction(()=>db.$transaction(async tx=>{
     await lockIdentity(tx);
+    return assignMessageInTx(tx,v,user,manual);
+  }));
+}
+export async function assignMessageInTx(tx:Prisma.TransactionClient,v:{customerId:string;itemId:string;reason:string},user:Actor,manual=true) {
     const customer = await tx.customer.findFirst({ where: { id: v.customerId, ...scope(user) } });
     const item = await tx.whatsAppUnmatchedMessage.findFirst({ where: { id: v.itemId, status: 'PENDING', ...(user.role === 'ADMIN' ? {} : { userId: user.id }) } });
+    if(item&&item.provider!=='whatsapp_web')requireAdmin(user);
     if (!customer || !item) throw new HttpError(404, '客户或待认领消息不存在');
     const linked = await ensureConversation(tx, { provider: item.provider, accountId: item.providerAccountId || item.accountPhone,
       peerId: canonicalPhone(item.peerPhone, undefined, true) || item.conversationId, phone: item.peerPhone, name: item.peerName,
@@ -88,15 +95,21 @@ async function assignIdentityMessage(input: unknown,user:Actor,manual:boolean) {
     const attachments = JSON.parse(item.attachments) as unknown;
     const media = (!Array.isArray(attachments) && typeof attachments === 'object' && attachments ? attachments : {}) as Record<string, unknown>;
     const existingWaId=await tx.whatsAppMessage.findUnique({where:{waMessageId:item.sourceMessageId},select:{id:true}});
-    await tx.whatsAppMessage.create({ data: { customerId: customer.id, conversationId: linked.conversation.id, source: item.provider, sourceKey: item.sourceKey, sourceMessageId: item.sourceMessageId,
+    const stored=await tx.whatsAppMessage.create({ data: { customerId: customer.id, providerAccountId:item.providerAccountId, conversationId: linked.conversation.id, source: item.provider, sourceKey: item.sourceKey, sourceMessageId: item.sourceMessageId,
       ...(item.provider === 'whatsapp_web' || existingWaId ? {} : { waMessageId: item.sourceMessageId }), direction: item.direction.toUpperCase(), sentAt: item.sentAt,
       content: item.content, waId: item.peerPhone?.replace(/^\+/, '') || '', sender: item.direction === 'inbound' ? item.peerPhone || '' : item.accountPhone,
       messageType: typeof media.messageType === 'string' ? media.messageType : Array.isArray(attachments) && attachments[0]?.kind ? String(attachments[0].kind).toUpperCase() : 'TEXT',
       attachmentMetadata: item.attachments, raw: JSON.stringify(media.raw || {}), status: item.direction === 'inbound' ? 'RECEIVED' : 'SENT' } });
     await tx.whatsAppUnmatchedMessage.update({ where: { id: item.id }, data: { status: 'IMPORTED', reason: manual?'MANUAL':'MATCHED', customerId: customer.id, canonicalConversationId: linked.conversation.id } });
-    await messageFacts(tx, customer.id, item.sentAt, item.direction);
+    await recordChannelMessage(tx,stored);
+    const at=typeof media.providerOccurredAt==='string'?new Date(media.providerOccurredAt):null;
+    if(item.direction==='inbound'&&at&&Number.isFinite(+at)&&+at<=Date.now()){
+      await tx.whatsAppConversation.updateMany({where:{id:linked.conversation.id,OR:[{lastCustomerMessageAt:null},{lastCustomerMessageAt:{lt:at}}]},data:{lastCustomerMessageAt:at}});
+    }
+    if(item.direction==='inbound'&&/^(stop|unsubscribe|不要联系|请勿联系|停止联系|退订)[.!。！\s]*$/i.test(item.content.trim()))await tx.customer.update({where:{id:customer.id},data:{whatsappOptInStatus:'OPTED_OUT',whatsappOptOutAt:item.sentAt}});
+    const leadKey='ctwa:'+identityKey(item.provider,item.providerAccountId||item.accountPhone,item.sourceMessageId);
+    await tx.customerLeadAttribution.updateMany({where:{leadKey,customerId:null},data:{customerId:customer.id,status:'MATCHED',matchMethod:'MANUAL'}});
     return { claimed: true, customerId: customer.id, conversationId: linked.conversation.id };
-  }));
 }
 
 export async function claimIdentityLead(input: unknown, user: Actor) {
@@ -171,7 +184,7 @@ export async function reconcileIdentityChain(input: unknown, user: Actor) {
             phone, externalId: phone, sentAt: message.sentAt, direction: message.direction, sourceMessageId: message.sourceMessageId || message.waMessageId || message.id });
           if (linked.customerId !== message.customerId) throw new Error('AMBIGUOUS_OR_DIFFERENT_CUSTOMER');
           await tx.whatsAppMessage.update({ where: { id: message.id }, data: { conversationId: linked.conversation.id } });
-          if (!['FAILED','PENDING','UNKNOWN'].includes(message.status)) await messageFacts(tx, message.customerId, message.sentAt, message.direction);
+          if (message.direction==='INBOUND'||(message.countsContact!==false&&['SENT','DELIVERED','READ'].includes(message.status.toUpperCase()))) await messageFacts(tx, message.customerId, message.sentAt, message.direction);
           return;
         }
         const submission = v.target === 'submissions' ? await tx.leadSubmission.findUniqueOrThrow({ where: { id: row.id } }) : null;

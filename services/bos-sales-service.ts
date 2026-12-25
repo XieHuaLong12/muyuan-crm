@@ -13,7 +13,7 @@ type Queue=z.infer<typeof salesQuery>['queue'];
 
 const ACTIVE:Prisma.CustomerWhereInput={stage:{notIn:[...TERMINAL_STAGES]}};
 // Assigned but nobody has contacted the customer yet.
-const PENDING_FIRST_CONTACT:Prisma.CustomerWhereInput={firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null};
+const PENDING_FIRST_CONTACT:Prisma.CustomerWhereInput={historyState:null,manualContactAt:null,replyItems:{none:{answeredBy:null}},firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null};
 const openTaskDueBefore=(at:Date):Prisma.CustomerWhereInput=>({tasks:{some:{deletedAt:null,status:{not:'DONE'},dueDate:{lt:at}}}});
 // Automated tasks that only restate the first-contact or follow-up date already shown on the row.
 const RESTATED_TASKS=['first-contact:','follow:'];
@@ -27,8 +27,8 @@ export function queueFilters(end:Date):Record<Queue,Prisma.CustomerWhereInput>{
  const current=(where:Prisma.CustomerWhereInput):Prisma.CustomerWhereInput=>({AND:[currentCustomers,where]});
  return {
   new:current({...ACTIVE,...PENDING_FIRST_CONTACT}),
-  today:current({...ACTIVE,OR:[PENDING_FIRST_CONTACT,{nextFollowUpAt:{lt:end}},openTaskDueBefore(end)]}),
-  waiting:current({...ACTIVE,lastInboundAt:{not:null},AND:[{OR:[{lastOutboundAt:null},{lastInboundAt:{gt:db.customer.fields.lastOutboundAt}}]},{OR:[{lastFollowUpAt:null},{lastInboundAt:{gt:db.customer.fields.lastFollowUpAt}}]}]}),
+  today:current({...ACTIVE,OR:[PENDING_FIRST_CONTACT,{replyItems:{some:{answeredBy:null}}},{nextFollowUpAt:{lt:end}},openTaskDueBefore(end)]}),
+  waiting:current({...ACTIVE,OR:[{replyItems:{some:{answeredBy:null}}},{replyItems:{none:{}},lastInboundAt:{not:null},OR:[{lastOutboundAt:null},{lastInboundAt:{gt:db.customer.fields.lastOutboundAt}}]}]}),
   high:current({...ACTIVE,OR:[{aiScore:{gte:80}},{aiIntent:'HIGH'}]}),
   recent:current({}),
  };

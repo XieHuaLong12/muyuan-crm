@@ -1,3 +1,4 @@
+import {workFilters,workKeys,workRows,workSummary,preferences} from './crm-work-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -13,6 +14,8 @@ export const customerListQuery = z.object({
   // 新客户 (current) and 旧客户 (legacy) are separate pages; each lists only its own group (lib/customer-group.ts).
   // `all` is for pickers that search every customer, such as starting a chat.
   group: z.enum(['current', 'legacy', 'all']).default('current'),
+  work:z.enum(workKeys).default('all'),
+  ad:z.string().trim().max(100).default(''),
   q: z.string().trim().max(100).default(''),
   stage: z.string().trim().max(32).default(''),
   country: z.string().trim().max(100).default(''),
@@ -60,13 +63,14 @@ function listWhere(user: Actor, q: CustomerListQuery, timezone: string): Prisma.
   if (q.stage === 'pending') and.push({ nextFollowUpAt: { lt: localDate(`${nextDay(today)}T00:00`, timezone) } });
   else if (q.stage) and.push({ stage: q.stage });
   if (q.country) and.push({ country: q.country });
+  if(q.ad)and.push({leadAttributions:{some:{OR:[{adId:q.ad},{adName:{contains:q.ad}},{campaignName:{contains:q.ad}}]}}});
   if (q.source) and.push({ source: q.source });
   if (q.owner) and.push({ ownerId: q.owner });
   if (q.assign === 'pending') and.push({ pendingAssignment: true });
   if (q.grade) and.push({ leadGrade: q.grade === 'none' ? '' : q.grade });
   if (q.product) and.push({ OR: [{ productInterest: { contains: q.product } }, { productModel: { contains: q.product } }] });
   if (q.q) {
-    and.push({ OR: ['name', 'companyName', 'whatsapp', 'email', 'phone'].map(field => ({ [field]: { contains: q.q } })) });
+    and.push({ OR: ['name','remarkName','notes','productInterest','productModel','companyName','whatsapp','email','phone'].map(field => ({ [field]: { contains: q.q } })) });
   }
   if (q.from || q.to) {
     and.push(inquiryWindow({
@@ -112,28 +116,32 @@ function entryFilter(q:CustomerListQuery,settings:{timezone:string;workStartHour
 export async function customerFilterForSnapshot(user:Actor, input:unknown) {
   const q = customerListQuery.strict().parse(input);
   const settings = await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true,workStartHour:true,workEndHour:true}});
-  return entryFilter(q,settings)(listWhere(user,q,settings.timezone));
+  const base=await entryFilter(q,settings)(listWhere(user,q,settings.timezone));
+  return q.work==='all'?base:{AND:[base,workFilters(settings.timezone,(await preferences(user)).stars)[q.work]]};
 }
 
 export async function customerList(user: Actor, input: unknown) {
   const q = customerListQuery.parse(input);
   const dir = q.dir ?? defaultCustomerSortDirection(q.sort);
-  const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true } });
+  const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true, crmPolicy:true } });
   const timezone = settings.timezone;
   // The hour of day is read in the company's time zone, which the database cannot do portably: narrow by id.
   const byEntry = entryFilter(q,settings);
-  const where = await byEntry(listWhere(user, q, timezone));
+  const base = await byEntry(listWhere(user, q, timezone));
+  const prefs=await preferences(user);
+  const work=workFilters(timezone,prefs.stars)[q.work];
+  const where:Prisma.CustomerWhereInput={AND:[base,work]};
   const skip = (q.page - 1) * q.pageSize;
   const group = groupWhere(q.group);
   // A dashboard link (a stage, an owner, a period) counts both groups; say how many of them sit on the other page.
   const other = q.group === 'all' || !NARROWING.some(key => q[key]) ? null : q.group === 'legacy' ? 'current' : 'legacy';
-  const [total, otherTotal, countries, pool, grades] = await Promise.all([
-    db.customer.count({ where }),
+  const [otherTotal, countries, pool, grades,summary] = await Promise.all([
     other ? byEntry(listWhere(user, { ...q, group: other }, timezone)).then(w => db.customer.count({ where: w })) : Promise.resolve(0),
     db.customer.groupBy({ by: ['country'], where: { AND: [scope(user), group, { country: { not: '' } }] }, orderBy: { country: 'asc' } }),
     user.role === 'ADMIN' ? db.customer.count({ where: { AND: [{ deletedAt: null, pendingAssignment: true }, group] } }) : Promise.resolve(0),
     // A / B / C tabs: how many of the page's customers each automatic form grade holds, whatever the other filters.
     db.customer.groupBy({ by: ['leadGrade'], where: { AND: [scope(user), group, { leadGrade: { in: [...GRADE_TABS] } }] }, _count: { _all: true } }),
+    workSummary(base,timezone,prefs),
   ]);
   let rows;
   if (q.sort === 'priority' || q.sort === 'inquiryAt') {
@@ -151,7 +159,7 @@ export async function customerList(user: Actor, input: unknown) {
       ? bucket(a) - bucket(b) || inquiry(b) - inquiry(a) || a.id.localeCompare(b.id)
       : (inquiry(a) - inquiry(b)) * sign || a.id.localeCompare(b.id));
     const ids = keys.slice(skip, skip + q.pageSize).map(c => c.id);
-    const page = await db.customer.findMany({ where: { id: { in: ids } }, include });
+    const page = await db.customer.findMany({ where: { ...scope(user),id: { in: ids } }, include });
     rows = ids.map(id => page.find(c => c.id === id)!).filter(Boolean);
   } else {
     const orderBy: Prisma.CustomerOrderByWithRelationInput = q.sort === 'owner' ? { owner: { name: dir } }
@@ -159,8 +167,10 @@ export async function customerList(user: Actor, input: unknown) {
         : { [q.sort]: dir };
     rows = await db.customer.findMany({ where, include, orderBy: [orderBy, { id: 'asc' }], skip, take: q.pageSize });
   }
-  return {
-    rows: rows.map(c => ({ ...c, contact: contactNumber(c), entryZone: customerZone(countryCodeOf(c)) })), total, otherTotal, page: q.page, pageSize: q.pageSize, countries: countries.map(c => c.country), pool,
+  const total=summary[q.work];
+  const facts=await workRows(scope(user),rows.map(c=>c.id),new Date(),settings);
+  return {summary,prefs,
+    rows: rows.map(c => ({ ...c,work:facts.get(c.id), contact: contactNumber(c), entryZone: customerZone(countryCodeOf(c)) })), total, otherTotal, page: q.page, pageSize: q.pageSize, countries: countries.map(c => c.country), pool,
     grades: Object.fromEntries(GRADE_TABS.map(grade => [grade, grades.find(g => g.leadGrade === grade)?._count._all ?? 0])) as Record<(typeof GRADE_TABS)[number], number>,
   };
 }
