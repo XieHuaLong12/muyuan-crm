@@ -117,6 +117,8 @@ jobs:
           mv prisma/migrations/20261110090000_idea_wall_daily_sign /tmp/identity-ci-migrations/
           mv prisma/migrations/20261111090000_mobile_notification_seen /tmp/identity-ci-migrations/
           mv prisma/migrations/20261221090000_meta_purchase_and_coverage /tmp/identity-ci-migrations/
+          mv prisma/migrations/20261225022000_ai_model_management /tmp/identity-ci-migrations/
+          mv prisma/migrations/20261225022100_ai_assistant_workspace /tmp/identity-ci-migrations/
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "13"
           mysql -h127.0.0.1 -uroot -proot muyuan_reuse -e "INSERT INTO User (id,name,email,passwordHash) VALUES ('reuse-sentinel','Existing user','existing@example.com','preserve-me')"
@@ -127,9 +129,17 @@ jobs:
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "32"
           mysql -h127.0.0.1 -uroot -proot muyuan_reuse -e "INSERT INTO AdDailyMetric (id,accountId,adId,metricDate,currency,spend) VALUES ('ad-sentinel','account','ad','2026-10-14','USD',12.34)"
-          mv /tmp/identity-ci-migrations/* prisma/migrations/
+          mv /tmp/identity-ci-migrations/20261221090000_meta_purchase_and_coverage prisma/migrations/
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "33"
+          mv /tmp/identity-ci-migrations/20261225022000_ai_model_management prisma/migrations/
+          pnpm exec prisma migrate deploy
+          mysql -h127.0.0.1 -uroot -proot muyuan_reuse -e "INSERT INTO AiConfig (scope,version,managed,paused,routing,updatedBy,updatedAt) VALUES ('system',7,1,1,'{}','ci',NOW())"
+          mv /tmp/identity-ci-migrations/20261225022100_ai_assistant_workspace prisma/migrations/
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma migrate deploy
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "35"
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AiConfig WHERE version=7 AND paused=1")" = "1"
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AdDailyMetric WHERE id='ad-sentinel' AND spend=12.34 AND metaPurchases IS NULL AND metaPurchaseValue IS NULL AND metaPurchaseRoas IS NULL AND metaAttribution IS NULL")" = "1"
           # Meta 平台购买数据允许为空，覆盖记录按账户、日期和粒度唯一。
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='MetaAdCoverage'")" = "1"

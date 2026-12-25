@@ -1,0 +1,21 @@
+.bos .aa-stack{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:12px;min-width:0;max-width:100%;font-size:14px;overflow-wrap:anywhere}
+.bos .aa-stack .aa-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.bos .aa-stack .aa-row .bos-button{min-width:0;max-width:100%;padding-inline:12px}
+.bos .aa-stack a{font-weight:600;color:var(--bos-green);text-decoration:underline;text-underline-offset:3px}
+.bos .aa-stack time,.bos .aa-stack .bos-type-caption,.bos .aa-stack .aa-value span{color:var(--bos-secondary);font-size:13px}
+.bos .aa-stack fieldset{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:12px;margin:0;border:1px solid var(--bos-border);border-radius:var(--bos-radius);padding:16px}
+.bos .aa-stack fieldset:disabled{opacity:.65}
+.bos .aa-stack legend{padding:0 8px;font-size:15px;font-weight:600}
+.bos .aa-stack label:not(.aa-check){display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-size:13px}
+.bos .aa-stack .bos-input{min-width:0;max-width:100%;width:100%;background:var(--bos-card);min-height:40px;padding:10px 12px;color:var(--bos-primary)}
+.bos .aa-stack textarea.bos-input{height:auto;resize:vertical}
+.bos .aa-stack .aa-check,.bos .aa-stack .aa-choices label{display:flex;align-items:center;gap:8px;min-height:40px}
+.bos .aa-stack input[type=checkbox]{accent-color:var(--bos-green);height:18px;width:18px;flex:none}
+.bos .aa-stack .aa-choices{max-height:200px;overflow:auto;overscroll-behavior:contain}
+.bos .aa-stack .aa-details{display:grid;grid-template-columns:minmax(0,1fr);max-height:min(54dvh,540px);overflow:auto;overscroll-behavior:contain}
+.bos .aa-stack .aa-value{display:grid;grid-template-columns:minmax(56px,23%) minmax(0,1fr);align-items:baseline;gap:8px;white-space:pre-wrap}
+.bos .aa-stack .aa-value svg{display:inline-block;vertical-align:middle;margin-inline:3px}
+.bos .aa-stack .aa-item{display:grid;gap:8px;padding:16px 0;border-block-start:1px solid var(--bos-border);grid-template-columns:minmax(0,1fr)}
+.bos .aa-stack strong{font-weight:600}
+.bos .aa-stack .aa-footer{position:sticky;bottom:0;z-index:1;background:var(--bos-card);padding-block:6px}
+@media(max-width:760px){.bos .aa-stack.bos-card{padding:16px}.bos .aa-stack .aa-row .bos-button{padding-inline:10px;font-size:13px}.bos .aa-stack .aa-details{max-height:45dvh}}

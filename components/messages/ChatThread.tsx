@@ -1,4 +1,5 @@
 'use client';
+import {useAssistantContext,DRAFT_EVENT,type DraftDetail} from '@/components/assistant/context';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, BookOpen, Check, MessageSquareText, CheckCheck, CircleAlert, Clock3, FileText, Languages, LayoutTemplate, Loader2, Maximize2, Minimize2, PanelRight, Paperclip, RefreshCw, Send, Sparkles, Undo2, Wand2, X } from 'lucide-react';
@@ -89,7 +90,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   // Typing "/" first in the input searches 常用回复; Esc hides the list until the "/" is gone.
   const [slashClosed, setSlashClosed] = useState(false);
   const replies = useRef<QuickRepliesHandle>(null);
-  const [draft, setDraft] = useState<{ reply: string; replyZh?: string; nextStep?: string; warnings: string[]; quoteHref?: string | null }>();
+  const [draft, setDraft] = useState<{ model?:string;basedOnMessageId?:string;reply: string; replyZh?: string; nextStep?: string; warnings: string[]; quoteHref?: string | null }>();
   // The Chinese the salesperson typed before "译成客户语言", so the translation can be undone.
   // What goes back into the input on 还原, and the Chinese kept with the message: after 译成客户语言 both are what
   // the salesperson typed; after 优化话术 `text` is their own line and `zh` the chosen version's Chinese.
@@ -181,7 +182,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   /** previous: the draft on screen, when the salesperson asks for a different version of it. */
   async function aiDraft(previous?: string) {
     setBusy('draft'); setSendError('');
-    try { setDraft(await api<{ reply: string; replyZh: string; nextStep: string; warnings: string[]; quoteHref: string | null }>('whatsapp/ai-reply', 'POST', { customerId, previous })); }
+    try { setDraft(await api<{ model?:string;basedOnMessageId?:string;reply: string; replyZh: string; nextStep: string; warnings: string[]; quoteHref: string | null }>('whatsapp/ai-reply', 'POST', { customerId, previous,operationId:requestId() })); }
     catch (e) { setSendError((e as Error).message); } finally { setBusy(''); }
   }
 
@@ -189,7 +190,7 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
     if (!text.trim()) return;
     setBusy('translate'); setSendError('');
     try {
-      const r = await api<{ text: string; language: string }>('inbox/translate-out', 'POST', { customerId, text });
+      const r = await api<{ text: string; language: string }>('inbox/translate-out', 'POST', { customerId, text,operationId:requestId() });
       setOriginal({ text, language: r.language }); setText(r.text);
     } catch (e) { setSendError((e as Error).message); } finally { setBusy(''); }
   }
@@ -258,6 +259,17 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
   // The newest customer message: the demand profile reads the chat again after it.
   const lastInboundAt = messages.reduce<string | null>((latest, m) => m.direction === 'INBOUND' && (!latest || m.sentAt > latest) ? m.sentAt : latest, null);
   const canChat = !!thread?.sending.configured && !thread.sending.optedOut && win?.status === 'OPEN';
+  const newestMessageId=messages.at(-1)?.id;
+  useAssistantContext({customerId,messageId:newestMessageId,name:customer?.name});
+  useEffect(()=>{
+    function insert(event:Event){
+      const data=(event as CustomEvent<DraftDetail>).detail;
+      if(!thread||data.customerId!==customerId||!data.messageId||data.messageId!==newestMessageId||text||busy||attachment||!canChat)return;
+      data.accepted=true;setText(data.text);setOriginal(undefined);
+    }
+    window.addEventListener(DRAFT_EVENT,insert);
+    return ()=>window.removeEventListener(DRAFT_EVENT,insert);
+  },[thread,customerId,newestMessageId,text,busy,attachment,canChat]);
   const chosenTemplate = templates.templates.find(t => t.id === templates.chosen);
   const fills = chosenTemplate ? templates.fills[chosenTemplate.id] ?? [] : [];
   // Filled values are marked in the preview; an empty variable shows its {{n}} so it is easy to spot.
@@ -332,13 +344,13 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
       </div></div>
 
       {draft && <div className="bos-chat-draft">
-        <div className="bos-chat-draft-head"><Sparkles size={16} aria-hidden="true" /><strong>建议回复</strong><small>AI 草稿 · 需人工确认后发送</small></div>
+        <div className="bos-chat-draft-head"><Sparkles size={16} aria-hidden="true" /><strong>建议回复</strong><small>AI 草稿 · {draft.model||'历史记录'} · 需人工确认后发送</small></div>
         <p>{draft.reply}</p>
         {draft.replyZh && <p className="bos-chat-draft-zh"><span>中文意思</span>{draft.replyZh}</p>}
         {draft.nextStep && <p className="bos-chat-draft-next"><span>建议下一步</span>{draft.nextStep}</p>}
         {draft.warnings.length > 0 && <p className="bos-chat-draft-next"><span>发送前请修改</span>{draft.warnings.join('；')}</p>}
         <div className="bos-chat-actions">
-          <button type="button" className="is-primary" onClick={() => { setText(draft.reply); setOriginal(undefined); setDraft(undefined); }} disabled={!canChat}>填入输入框</button>
+          <button type="button" className="is-primary" onClick={() => { setText(draft.reply); setOriginal(undefined); setDraft(undefined); }} disabled={!canChat||!!text||!!(draft.basedOnMessageId&&draft.basedOnMessageId!==messages.at(-1)?.id)} title={text?'请先处理已输入内容':'只填入消息草稿'}>填入输入框</button>
           {draft.quoteHref && <Link className="bos-chat-quote-link" href={draft.quoteHref}><FileText size={14} aria-hidden="true" />按对话生成报价单</Link>}
           <button type="button" onClick={() => aiDraft(draft.reply)} disabled={busy === 'draft'}>换一种说法</button>
           <button type="button" onClick={() => setDraft(undefined)}>忽略</button>
@@ -410,12 +422,12 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
           <button type="button" className="bos-chat-chip" onClick={() => file.current?.click()} disabled={!canChat || busy === 'upload'}>{busy === 'upload' ? <Loader2 size={14} /> : <Paperclip size={14} />}图片 / 文件</button>
           <button type="button" className="bos-chat-chip" aria-expanded={panel === 'materials'} onClick={() => setPanel(panel === 'materials' ? '' : 'materials')}><BookOpen size={14} />产品资料</button>
           <button type="button" className="bos-chat-chip" aria-expanded={panel === 'replies'} onClick={() => setPanel(panel === 'replies' ? '' : 'replies')}><MessageSquareText size={14} />常用回复</button>
-          <button type="button" className="bos-chat-chip" onClick={() => aiDraft()} disabled={busy === 'draft' || !messages.length || !thread.ai.configured} title={thread.ai.configured ? '按聊天记录和产品库写一条回复，确认后再发' : '需要在服务器配置 DeepSeek'}>{busy === 'draft' ? <Loader2 size={14} /> : <Sparkles size={14} />}AI 草稿</button>
-          <button type="button" className="bos-chat-chip" onClick={translateOut} disabled={busy === 'translate' || !text.trim() || !thread.ai.configured} title={thread.ai.configured ? '把输入框里的中文译成客户使用的语言' : '需要在服务器配置 DeepSeek'}>{busy === 'translate' ? <Loader2 size={14} /> : <Languages size={14} />}译成客户语言</button>
+          <button type="button" className="bos-chat-chip" onClick={() => aiDraft()} disabled={busy === 'draft' || !messages.length || !thread.ai.scenes.reply_draft} title={thread.ai.scenes.reply_draft ? '按聊天记录和产品库写一条回复，确认后再发' : '当前场景暂不可用，请联系管理员'}>{busy === 'draft' ? <Loader2 size={14} /> : <Sparkles size={14} />}AI 草稿</button>
+          <button type="button" className="bos-chat-chip" onClick={translateOut} disabled={busy === 'translate' || !text.trim() || !thread.ai.scenes.translate_out} title={thread.ai.scenes.translate_out ? '把输入框里的中文译成客户使用的语言' : '当前场景暂不可用，请联系管理员'}>{busy === 'translate' ? <Loader2 size={14} /> : <Languages size={14} />}译成客户语言</button>
           {thread.sending.configured && !thread.sending.optedOut && <button type="button" className="bos-chat-chip" onClick={openTemplates}><LayoutTemplate size={14} />模板消息</button>}
           <Link className="bos-chat-chip" href={`/products/quotes/new?customerId=${encodeURIComponent(customerId)}`}><FileText size={14} />报价单</Link>
           <button type="button" className="bos-chat-chip bos-chat-polish-chip" aria-expanded={panel === 'polish'} onClick={() => setPanel(panel === 'polish' ? '' : 'polish')}
-            disabled={!text.trim() || !canChat || !thread.ai.configured} title={!thread.ai.configured ? '需要在服务器配置 DeepSeek' : text.trim() ? '给输入框里这句话三种更好的写法' : '先在输入框写一句'}><Wand2 size={14} />优化话术</button>
+            disabled={!text.trim() || !canChat || !thread.ai.scenes.reply_polish} title={!thread.ai.scenes.reply_polish ? '当前场景暂不可用，请联系管理员' : text.trim() ? '给输入框里这句话三种更好的写法' : '先在输入框写一句'}><Wand2 size={14} />优化话术</button>
         </div>
         {attachment && <span className="bos-chat-attachment"><Paperclip size={13} aria-hidden="true" /><span>{attachment.fileName}</span><button type="button" className="bos-chat-icon-button" style={{ width: 26, height: 26 }} onClick={() => setAttachment(undefined)} aria-label="移除附件"><X size={14} /></button></span>}
         <div className="bos-chat-input">
@@ -467,15 +479,15 @@ export function ChatThread({ customerId, timezone, admin, profileOpen, onToggleP
             : <p className="bos-chat-hint" style={{ display: 'block' }}>暂无待办，可在客户档案中安排下一次跟进。</p>}
         </div>
         <OutreachProfile view={outreach} customerId={customerId} onChanged={() => { void reloadOutreach(); void load(true); }} />
-        {(customer.aiSummary || customer.leadGrade || thread.ai.configured) && <div className="bos-chat-ai">
+        {(customer.aiSummary || customer.leadGrade || thread.ai.scenes.customer_intelligence) && <div className="bos-chat-ai">
           <div className="bos-chat-section-title"><strong style={{ color: '#1c3226' }}>AI 摘要</strong>
-            {thread.ai.configured && <button type="button" className="bos-chat-link" onClick={refreshSummary} disabled={busy === 'summary'}>{busy === 'summary' ? <Loader2 size={13} /> : <RefreshCw size={13} />}{customer.aiSummary ? '更新' : '生成'}</button>}</div>
+            {thread.ai.scenes.customer_intelligence && <button type="button" className="bos-chat-link" onClick={refreshSummary} disabled={busy === 'summary'}>{busy === 'summary' ? <Loader2 size={13} /> : <RefreshCw size={13} />}{customer.aiSummary ? '更新' : '生成'}</button>}</div>
           {customer.leadGrade && <p className="bos-chat-ai-grade">表单 {customer.leadGrade} 级{customer.leadGradeReason ? `：${customer.leadGradeReason}` : ''}</p>}
           {customer.aiSummary ? <>
             <p>{customer.aiSummary}</p>
             {customer.aiNextAction && <p className="bos-chat-draft-next"><span>建议下一步</span>{customer.aiNextAction}</p>}
             {customer.aiLastAnalyzedAt && <small>更新于 {formatDateTime(customer.aiLastAnalyzedAt, timezone)}</small>}
-          </> : <p className="bos-chat-hint" style={{ display: 'block' }}>{thread.ai.configured ? '点「生成」，AI 读一遍聊天记录，总结客户要什么、卡在哪里。' : '配置 DeepSeek 后可自动总结聊天。'}</p>}
+          </> : <p className="bos-chat-hint" style={{ display: 'block' }}>{thread.ai.scenes.customer_intelligence ? '点「生成」，AI 读一遍聊天记录，总结客户要什么、卡在哪里。' : '当前场景未启用或暂不可用。'}</p>}
         </div>}
         {!!thread.stageEvents.length && <div>
           <div className="bos-chat-section-title" style={{ marginBottom: 10 }}><strong style={{ color: '#1c3226' }}>阶段变化</strong></div>

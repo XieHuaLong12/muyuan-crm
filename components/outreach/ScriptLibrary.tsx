@@ -80,7 +80,7 @@ export function ScriptLibrary({ scripts, config, admin, templateNames }: { scrip
         <textarea className="bos-input" rows={5} value={form.content} readOnly={form.locked} maxLength={4000} placeholder="发出的原文，可用 {{客户名称}} {{目标市场}} {{产品}} {{数量}} {{业务员}}（单括号 {客户名} {国家} 也可以），按话术语言自动填写；模板用 {{1}} {{2}}"
           onChange={e => setForm({ ...form, content: e.target.value })} /></label>
       <label className="bos-outreach-wide"><span>版本说明（和上一版相比改了什么）</span><input className="bos-input" value={form.versionNote} maxLength={300} placeholder="例如 开场改为先问销售市场" onChange={e => setForm({ ...form, versionNote: e.target.value })} /></label>
-      <fieldset className="bos-outreach-wide"><legend>模板快捷按钮 → 回复质量（客户点按钮时直接判定，不调用 DeepSeek）</legend>
+      <fieldset className="bos-outreach-wide"><legend>模板快捷按钮 → 回复质量（客户点按钮时直接判定，不调用 AI）</legend>
         {form.buttons.map((b, i) => <div key={i} className="bos-outreach-button-row">
           <input className="bos-input" value={b.text} placeholder="按钮文字，如 Get a quote" aria-label={`按钮 ${i + 1} 文字`} onChange={e => setForm({ ...form, buttons: form.buttons.map((x, j) => j === i ? { ...x, text: e.target.value } : x) })} />
           <select className="bos-input" value={b.quality} aria-label={`按钮 ${i + 1} 回复质量`} onChange={e => setForm({ ...form, buttons: form.buttons.map((x, j) => j === i ? { ...x, quality: e.target.value } : x) })}>

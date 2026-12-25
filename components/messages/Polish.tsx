@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleAlert, Loader2, RefreshCw, X } from 'lucide-react';
+import { requestId } from './types';
 import { api } from '@/lib/client';
 
 export type Suggestion = { angle: string; text: string; zh: string; why: string; warnings: string[] };
@@ -14,12 +15,14 @@ export function PolishPanel({ customerId, text, onUse, onClose }: { customerId: 
   const [answer, setAnswer] = useState<Answer>();
   const [busy, setBusy] = useState(true), [error, setError] = useState('');
   // The line the suggestions were made for; editing the input afterwards does not reload them.
+  const intent=useRef('');
   const source = useRef(text), latest = useRef(0);
   const load = useCallback(async (avoid: string[] = []) => {
     // Only the newest request's answer is shown (换一批 clicked twice, or a slow first answer).
+    if(!intent.current||avoid.length)intent.current=requestId();
     const request = ++latest.current;
     setBusy(true); setError('');
-    try { const r = await api<Answer>('inbox/polish', 'POST', { customerId, text: source.current, avoid }); if (request === latest.current) setAnswer(r); }
+    try { const r = await api<Answer>('inbox/polish', 'POST', {customerId,operationId:intent.current,text: source.current, avoid }); if (request === latest.current) setAnswer(r); }
     catch (e) { if (request === latest.current) setError((e as Error).message); } finally { if (request === latest.current) setBusy(false); }
   }, [customerId]);
   useEffect(() => { void load(); }, [load]);

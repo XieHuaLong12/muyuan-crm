@@ -17,6 +17,11 @@ export function QuickCapture({ path, role }: { path: string; role: string }) {
   const picked = useRef('');
   const box = useRef<HTMLTextAreaElement>(null);
 
+  useEffect(()=>{
+    const close=()=>setOpen(false);
+    window.addEventListener('bos:assistant-open',close);
+    return ()=>window.removeEventListener('bos:assistant-open',close);
+  },[]);
   const where = () => {
     const active = activeWorkspace(path, role);
     const country = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('country') : null;
@@ -25,7 +30,8 @@ export function QuickCapture({ path, role }: { path: string; role: string }) {
   };
   const start = (selected: string) => {
     const seed = selected.trim().slice(0, 2000);
-    setText(seed); setMode(seed ? 'USEFUL' : 'AUTO'); setDone(''); setError(''); setOpen(true);
+    window.dispatchEvent(new Event('bos:note-open'));
+    setText(old=>old||seed); if(seed)setMode(seed ? 'USEFUL' : 'AUTO'); setDone(''); setError(''); setOpen(true);
     setTimeout(() => box.current?.focus(), 0);
   };
   useEffect(() => {

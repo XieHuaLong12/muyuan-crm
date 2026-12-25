@@ -77,6 +77,11 @@ export function CustomerList({ boot, revision, group = 'current', initialColumns
     return () => { cancelled = true; };
   }, [pathname, query, group, revision, retry]);
 
+  useEffect(()=>{
+    const refresh=()=>setRetry(i=>i+1);
+    window.addEventListener('bos:assistant-changed',refresh);
+    return ()=>window.removeEventListener('bos:assistant-changed',refresh);
+  },[]);
   const page = Number(get('page') || 1), pageSize = Number(get('pageSize') || 10);
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
   const sort = get('sort') || 'priority', dir = get('dir') || 'asc';
@@ -165,7 +170,7 @@ export function CustomerList({ boot, revision, group = 'current', initialColumns
       {!!data?.otherTotal && <div className="filter-hint">{group === 'legacy' ? '新客户' : '旧客户'}里还有 {data.otherTotal} 位符合当前筛选。<Link href={otherHref}>去{group === 'legacy' ? '新客户' : '旧客户'}查看 →</Link></div>}
       {get('period') && <div className="filter-hint">已按 {get('date')} 所在周期的新增客户筛选</div>}
       {get('entry') && <div className="filter-hint">按进线时间筛选：工作时间是 {workHoursText(workHoursOf(boot.settings))}（{boot.settings.timezone === 'Asia/Shanghai' ? '北京时间' : boot.settings.timezone}）。只有日期、没有钟点的客户两边都不算。<Link href="/command-center/plan">改工作时间 →</Link></div>}
-      {activeTab.startsWith('grade:') && <div className="filter-hint">按广告表单自动分级：A 优质、B 良好、C 一般。新表单进来时自动评级（配置了 DeepSeek 用 AI，否则按表单规则），漏评的由后台补上；没有表单的客户不评级。</div>}
+      {activeTab.startsWith('grade:') && <div className="filter-hint">按广告表单自动分级：A 优质、B 良好、C 一般。新表单进来时自动评级（配置了 AI 用 AI，否则按表单规则），漏评的由后台补上；没有表单的客户不评级。</div>}
       {activeTab === 'assign' && <div className="filter-hint">自动进入的线索在这里等待分配，请尽快处理：勾选客户后点击「分配 / 转交」。分配后开始计算首联期限，24 小时内的广告留资须在 {boot.settings.adLeadFirstContactMinutes ?? 5} 分钟内联系。</div>}
       {error && <div role="alert" className="error-banner">{error}<button onClick={() => setRetry(v => v + 1)}>重试</button></div>}
       {loading && !data ? <div className="loading">正在加载客户…</div> : (

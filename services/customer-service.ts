@@ -271,7 +271,15 @@ export async function addFollowUp(id: string, input: unknown, user: Actor) {
   }
   const saved = await retryTransaction(() => db.$transaction(async tx => {
     await lockCustomer(tx, id);
-    if (!await tx.customer.findFirst({ where: { id, ...scope(user) } })) throw new HttpError(404, '客户不存在或无访问权限');
+    return addFollowUpInTx(tx,id,v,user,followUpAt,nextFollowUpAt);
+  }));
+  await (await workflow()).syncCustomerWorkflow(id);
+  return saved;
+}
+
+export async function addFollowUpInTx(tx:Tx,id:string,input:unknown,user:Actor,followUpAt:Date,nextFollowUpAt:Date|null) {
+    const v = followSchema.parse(input);
+    if (!await tx.customer.findFirst({where:{id,...scope(user)},select:{id:true}})) throw new HttpError(404,'客户不存在或无访问权限');
     const f = await tx.followUp.create({ data: { ...v, customerId: id, createdBy: user.id, followUpAt, nextFollowUpAt } });
     await refreshFollowUpFacts(tx, id);
     // A recorded follow-up is a real contact, even when the conversation happened outside the system.
@@ -280,9 +288,20 @@ export async function addFollowUp(id: string, input: unknown, user: Actor) {
     await flow.recordFirstContact(tx, id, followUpAt, user.id);
     await flow.resolveContactRequests(tx, id);
     return f;
-  }));
-  await (await workflow()).syncCustomerWorkflow(id);
-  return saved;
+}
+
+/** 已持有客户行锁。仅更新白名单列，不覆盖来源、联系标识、报价、阶段和未传入字段。 */
+export async function patchCustomerFactsInTx(tx:Tx,id:string,user:Actor,version:Date,input:unknown) {
+  const text=z.string().trim().max(191);
+  const data=z.object({
+    purchaseType:text, quantity:z.number().int().min(0).nullable(), purchaseTimeline:text, productInterest:text, productModel:text,
+    language:text,country:text,city:text,notes:z.string().max(65535),
+  }).partial().strict().parse(input);
+  if (!Object.keys(data).length) throw new HttpError(400,'请选择要修改的字段');
+  if (data.notes !== undefined && Buffer.byteLength(data.notes,'utf8')>65535) throw new HttpError(400,'备注太长，请缩短后重试');
+  const changed=await tx.customer.updateMany({where:{id,...scope(user),updatedAt:version},data});
+  if (changed.count!==1) throw new HttpError(409,'客户已变动，请重新预览');
+  return tx.customer.findUniqueOrThrow({where:{id},select:{updatedAt:true}});
 }
 
 async function followUpFor(customerId: string, followUpId: string, user: Actor) {

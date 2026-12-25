@@ -232,3 +232,28 @@ export async function deliverWeeklyScriptReport(now = new Date()) {
   }
   return { generated: true, weekStart, lines: lines.length };
 }
+
+/** 助手以登录者可见的客户重算，不读取团队看板中的全局建议和简报。 */
+export async function scopedTouchResults(user:Actor, input:unknown, now=new Date()) {
+  const q=dashboardQuery.extend({country:z.string().trim().max(100).optional()}).strict().parse(input);
+  const since=q.range==='all'?null:new Date(+now-Number(q.range)*DAY);
+  const rows=await db.outreachTouch.findMany({
+    where:{AND:[touchWhere(q,since,now),{customer:{...scope(user),...(q.country?{country:q.country}:{})}},
+      ...(q.grade==='ALL'?[]:[{grade:q.grade}])]},
+    select:{...touchSelect, customerId:true,script:{select:{code:true}},customer:{select:{country:true,
+      quotations:{where:{status:'SENT',sentAt:{lte:now}},select:{sentAt:true}},
+      deals:{where:{dealDate:{lte:now}},select:{dealDate:true}}}}},
+    take:10001,orderBy:{id:'asc'},
+  });
+  if(rows.length>10000)throw new HttpError(400,'请缩小话术分析范围');
+  const groups=new Map<string,typeof rows>();
+  for(const row of rows) {
+    const key=(counted(row)?row.script?.code:'非标准或待判定')+' · '+(row.customer.country||'待核实');
+    const items=groups.get(key)??[];items.push(row);groups.set(key,items);
+  }
+  const metrics=(items:typeof rows)=>({...tally(items),
+    quoted:items.filter(r=>r.customer.quotations.some(v=>v.sentAt&&v.sentAt>=r.sentAt)).length,
+    won:items.filter(r=>r.customer.deals.some(v=>v.dealDate>=r.sentAt)).length});
+  return {since,position:q.position,overall:metrics(rows),customerIds:[...new Set(rows.map(t=>t.customerId))],
+    groups:Array.from(groups,([key,items])=>({key,...metrics(items)}))};
+}

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Plus, Sparkles } from 'lucide-react';
 import { Header, Card, Table, Badge, Button, EmptyState, Typography } from '@/components/ui/bos';
+import { requestId } from './types';
 import { api } from '@/lib/client';
 import { QUICK_REPLY_CATEGORIES, REPLY_LANGUAGES, REPLY_VARIABLES, containsPrice, type ReplyBodies, type ReplyLanguage } from '@/lib/quick-replies';
 
@@ -38,7 +39,7 @@ export function ReplyManager({ initial, canShare, startNew }: { initial: ReplyRo
     const empty = LANGUAGES.filter(l => !form.bodies[l].trim());
     setBusy('draft'); setError('');
     try {
-      const r = await api<ReplyBodies>('quick-replies/draft', 'POST', { zh: form.zh, languages: empty.length ? empty : LANGUAGES });
+      const r = await api<ReplyBodies>('quick-replies/draft', 'POST', {operationId:requestId(),zh: form.zh, languages: empty.length ? empty : LANGUAGES });
       setForm(f => ({ ...f, bodies: { ...f.bodies, ...Object.fromEntries(Object.entries(r).filter(([, text]) => text)) } }));
       setMessage('AI 初稿已填好，请逐条看一遍、改好再保存');
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }

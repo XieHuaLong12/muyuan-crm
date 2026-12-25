@@ -52,6 +52,7 @@ customer-data/
 customers-data/
 imports/
 exports/
+!app/api/assistant/exports/
 uploads/
 attachments/
 backups/

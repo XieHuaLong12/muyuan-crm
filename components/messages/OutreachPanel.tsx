@@ -89,7 +89,7 @@ export function OutreachProfile({ view, customerId, onChanged }: { view?: Outrea
       </dd>
     </dl>
     {view.gradeSuggestion && <div className="bos-outreach-suggestion">
-      <p><strong>DeepSeek 建议改为 {view.gradeSuggestion.gradeSuggestion} 类</strong>{view.gradeSuggestion.reason ? `：${view.gradeSuggestion.reason}` : ''}</p>
+      <p><strong>AI 建议改为 {view.gradeSuggestion.gradeSuggestion} 类</strong>{view.gradeSuggestion.reason ? `：${view.gradeSuggestion.reason}` : ''}</p>
       <div className="bos-chat-actions">
         <button type="button" className="is-primary" disabled={busy} onClick={() => decide({ action: 'ACCEPT', replyId: view.gradeSuggestion!.id })}>确认改为 {view.gradeSuggestion.gradeSuggestion} 类</button>
         <button type="button" disabled={busy} onClick={() => decide({ action: 'DISMISS', replyId: view.gradeSuggestion!.id, reason: 'AI_WRONG' })}>不采纳</button>

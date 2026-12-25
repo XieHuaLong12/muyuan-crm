@@ -48,6 +48,7 @@ export function Settings({boot,onSaved}:{boot:Bootstrap;onSaved:()=>void}){
   <Field label="默认时区"><input name="timezone" defaultValue={boot.settings.timezone}/></Field>
   <p className="muted">默认时区用于日期显示、跟进提醒和统计周期。不同币种分别统计。</p><button className="primary">保存设置</button></form><p className="error">{error}</p></section>
   <section className="card"><h3>其他设置在哪里</h3><ul className="settings-links">
+   {boot.aiManagement&&<li><Link href="/settings/ai">AI 模型管理</Link><span className="muted">服务商、场景、用量与预算</span></li>}
    <li><Link href="/team?tab=accounts">销售与管理员账号</Link><span className="muted">团队 → 销售业绩 → 账号管理</span></li>
    <li><Link href="/team">首联期限与新线索分配方式</Link><span className="muted">团队 → 销售业绩</span></li>
    <li><Link href="/targets">年度、月度与周目标</Link><span className="muted">团队 → 目标</span></li>
@@ -64,6 +65,7 @@ export function Integrations({boot}:{boot:Bootstrap}){
   <MetaSyncSection/>
   <WhatsAppConnect/>
   <section className="card"><h3>检查与排查</h3><ul className="settings-links">
+   {boot.aiManagement&&<li><Link href="/settings/ai">AI 模型管理</Link><span className="muted">服务商、场景、用量与预算</span></li>}
    <li><Link href="/growth/intake">Meta 广告线索接入体检</Link><span className="muted">线索是否实时入库、读取失败的原因</span></li>
    <li><Link href="/analytics/data-quality">身份链数据质量</Link><span className="muted">认领没有匹配到客户的留资与消息</span></li>
    <li><Link href="/settings/integrations/whatsapp">Gupshup WhatsApp 接入状态</Link><span className="muted">回调、号码与最近消息</span></li>

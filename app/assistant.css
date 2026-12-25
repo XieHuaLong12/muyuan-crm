@@ -1,0 +1,85 @@
+/* 与随手贴共用右下区域，桌面协作时给原页面预留空间。 */
+.bos .ma-launch{position:fixed;z-index:54;right:86px;bottom:22px;display:grid;place-items:center;width:52px;height:52px;background:var(--bos-green);color:var(--bos-card);border:none;border-radius:50%;box-shadow:0 8px 22px color-mix(in srgb,var(--bos-green) 18%,transparent)}
+.bos .ma-host{position:fixed;display:flex;flex-direction:column;min-width:0;z-index:61;overflow:hidden;outline:none;background:var(--bos-card);color:var(--bos-primary);font-size:14px;line-height:1.55;box-shadow:0 16px 60px color-mix(in srgb,var(--bos-green) 16%,transparent);isolation:isolate}
+.bos .ma-quick{width:370px;height:min(452px,calc(100dvh - 116px));right:22px;bottom:88px;border-radius:22px;border:1px solid var(--bos-border)}
+.bos .ma-side{width:var(--ma-width);right:0;top:0;bottom:0;border-left:1px solid var(--bos-border)}
+.bos .ma-drag{position:absolute;inset:0 auto 0 0;width:7px;cursor:ew-resize;touch-action:none;z-index:4}
+.bos .ma-drag:hover{background:var(--bos-border)}
+.bos .ma-full{inset:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+body:has(.bos .ma-full){overflow:hidden}
+.bos:has(.ma-side) .qc{right:calc(var(--ma-width) + 18px)}
+.bos:has(.ma-side) .bos-main-frame{margin-right:var(--ma-width)}
+.bos:has(.ma-side) .bos-chat{grid-template-columns:minmax(190px,24%) minmax(0,1fr) minmax(180px,26%)}
+.bos .ma-top,.bos .ma-inline,.bos .ma-tools,.bos .ma-tabs,.bos .ma-entry,.bos .ma-measure,.bos .ma-item{display:flex;align-items:center;gap:7px}
+.bos .ma-top{padding:9px 12px;gap:1px;flex:none}
+.bos .ma-title{display:flex;align-items:center;gap:6px;margin-right:auto;border:0;background:transparent;color:var(--bos-green);font-weight:600;min-width:0}
+.bos .ma-title span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bos .ma-top .bos-button{padding:7px;min-height:36px;min-width:36px;border-radius:10px;color:var(--bos-green)}
+.bos .ma-full .ma-top{padding:12px 20px;font-size:16px;border-bottom:1px solid var(--bos-border)}
+.bos .ma-history{position:absolute;top:54px;left:12px;display:grid;gap:8px;padding:14px;width:min(345px,calc(100% - 24px));max-height:calc(100% - 68px);overflow:auto;background:var(--bos-card);border:1px solid var(--bos-border);border-radius:var(--bos-radius);box-shadow:0 12px 48px color-mix(in srgb,var(--bos-green) 16%,transparent);z-index:5;overflow-wrap:anywhere}
+.bos .ma-history .bos-button{justify-content:flex-start;min-width:0;text-align:left}
+.bos .ma-history input{flex:1;min-width:100px}
+.bos .ma-tabs{background:var(--bos-bg);border-radius:12px;margin:0 15px 8px;padding:3px;gap:0}
+.bos .ma-tabs .bos-button{flex:1;min-height:30px;padding:4px 12px;border-radius:9px}
+.bos .ma-tabs [aria-pressed=true]{color:var(--bos-green);font-weight:600;background:var(--bos-card);box-shadow:var(--bos-shadow)}
+.bos .ma-split{flex:1;display:flex;overflow:hidden;min-height:0}
+.bos .ma-chat{display:flex;flex-direction:column;min-width:0;width:100%;overflow:hidden}
+.bos .ma-feed,.bos .ma-pane,.bos .ma-form{padding:12px 16px;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.bos .ma-feed{flex:1;scrollbar-gutter:stable}
+.bos .ma-pane{min-width:0;flex:1;background:var(--bos-bg);border-left:1px solid var(--bos-border);padding:16px}
+.bos .ma-chat:has(.ma-form) .ma-feed,.bos .ma-host:not(.ma-show-chat) .ma-chat{display:none}
+.bos .ma-show-chat.ma-full .ma-chat{max-width:820px;margin:auto;height:100%}
+.bos .ma-intro{margin:auto;text-align:center;color:var(--bos-green);max-width:380px}
+.bos .ma-intro>svg{margin:0 auto;display:block}
+.bos .ma-intro h2{font-size:18px;margin:6px 0 2px}
+.bos .ma-intro small,.bos .ma-meta,.bos .ma-item small,.bos .ma-editor details{display:block;color:color-mix(in srgb,var(--bos-secondary) 73%,var(--bos-primary));font-size:12px}
+.bos .ma-start,.bos .ma-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+.bos .ma-start .bos-button{padding:8px;color:var(--bos-green);background:var(--bos-bg);border-color:transparent}
+.bos .ma-start .bos-button:hover{border-color:var(--bos-green)}
+.bos .ma-ask{width:fit-content;max-width:90%;background:var(--bos-green);color:var(--bos-card);padding:11px 15px;border-radius:16px 16px 4px 16px;white-space:pre-wrap;margin:12px 0 16px auto}
+.bos .ma-card,.bos .ma-alert{border:1px solid var(--bos-border);border-radius:var(--bos-radius);padding:14px;box-shadow:var(--bos-shadow);margin-bottom:12px}
+.bos .ma-card>strong{color:var(--bos-green);font-size:15px}
+.bos .ma-card p{margin:6px 0;white-space:pre-wrap}
+.bos .ma-card a{display:inline-flex;align-items:center;gap:3px;color:var(--bos-green);font-weight:600}
+.bos .ma-alert{margin:0 12px 8px;display:flex;justify-content:space-between;align-items:center;padding:6px 10px}
+.bos .ma-item,.bos .ma-measure{justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--bos-border)}
+.bos .ma-item>div{flex:1;min-width:0}
+.bos .ma-item input{accent-color:var(--bos-green);width:17px;height:17px}
+.bos .ma-item summary{font-size:12px;color:var(--bos-green);cursor:pointer}
+.bos .ma-inline{flex-wrap:wrap;padding-top:10px}
+.bos .ma-inline .bos-button,.bos .ma-item .bos-button,.bos .ma-tools .bos-button{min-height:34px;padding:6px 9px;white-space:nowrap}
+.bos .ma-editor{padding:10px 15px 14px;border-top:1px solid var(--bos-border);background:var(--bos-card)}
+.bos .ma-tools{margin-bottom:7px}
+.bos .ma-tools .bos-button-ghost{font-size:12px}
+.bos .ma-tools select,.bos .ma-form select{color:var(--bos-green);font-size:13px;background:var(--bos-bg);border-radius:10px;padding:8px;min-width:0;flex:1;border:1px solid var(--bos-border)}
+.bos .ma-entry{background:var(--bos-bg);border:1px solid var(--bos-border);padding:8px;border-radius:15px;align-items:flex-end}
+.bos .ma-entry textarea{background:transparent;resize:vertical;max-height:150px;padding:4px;min-width:0;flex:1;border:none;color:inherit;outline:none}
+.bos .ma-entry:focus-within{border-color:var(--bos-green)}
+.bos .ma-entry .bos-button{border-radius:50%;padding:8px;min-height:36px;width:36px}
+.bos .ma-form{flex:1}
+.bos .ma-form label{display:grid;gap:4px;min-width:0;font-size:13px}
+.bos .ma-form .bos-input{min-width:0}
+.bos .ma-fields details{grid-column:1/-1}
+.bos .ma-fields details label{margin-top:9px}
+.bos .ma-form .ma-inline{position:sticky;bottom:-12px;background:var(--bos-card);padding:10px 0}
+@media(min-width:900px){
+  .bos .ma-full .ma-tabs{position:absolute;width:300px;margin:0;top:12px;left:50%;transform:translateX(-50%)}
+  .bos .ma-full .ma-title{max-width:26vw}
+  .bos .ma-full:not(.ma-show-chat) .ma-chat{display:flex;width:clamp(340px,28vw,480px)}
+  .bos .ma-full .ma-intro{margin-top:12vh}
+  .bos .ma-full .ma-pane{padding:22px}
+  .bos .ma-full .ma-intro h2{font-size:24px}
+}
+@media(max-width:760px){
+  body:has(.bos .ma-host){overflow:hidden}
+  .bos .ma-launch{right:70px;width:46px;height:46px;bottom:calc(var(--bos-phone-bar,64px) + env(safe-area-inset-bottom,0px) + 12px)}
+  .bos .ma-host{inset:var(--ma-top,0) 0 auto;width:100%;height:var(--ma-height,100dvh);border-radius:0;border:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  .bos .ma-desktop,.bos .ma-drag{display:none}
+  .bos .ma-host .ma-top{padding:8px 12px;border:0}
+  .bos .ma-tabs .bos-button,.bos .ma-host .ma-top .bos-button{min-height:42px}
+  .bos .ma-pane{padding:9px}
+  .bos .ma-entry textarea,.bos .ma-form .bos-input{font-size:16px}
+  .bos .ma-intro{margin-top:10vh}
+  .bos:has(.ma-side) .bos-main-frame{margin-right:0}
+}
+@media print{.bos .ma-host,.bos .ma-launch{display:none}}

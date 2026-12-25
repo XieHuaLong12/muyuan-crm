@@ -18,6 +18,7 @@ import { queueFilters, workPriority } from './bos-sales-service';
 import { messagePreview } from '@/lib/message-preview';
 import type { CustomerTagView } from '@/lib/customer-tags';
 import { tagsOf } from './customer-tag-service';
+import { sceneStates } from './ai/gateway';
 import { todoCount, todoCustomers, type TodoItem } from './todo-service';
 import { storedTranslations } from './message-translation-service';
 
@@ -353,5 +354,5 @@ export async function inboxThread(user: Actor, input: unknown) {
     window: { status: chat.conversationWindowStatus, expiresAt: chat.conversationWindowExpiresAt, lastCustomerMessageAt: chat.lastCustomerMessageAt },
     sending: { configured: chat.configured, businessNumber: gupshupSource(), templates: templatesConfigured(), optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
     // AI drafts, translation and summaries need DeepSeek; the chat shows why when it is missing.
-    ai: { configured: !!process.env.DEEPSEEK_API_KEY?.trim() } };
+    ai: { configured: !!process.env.DEEPSEEK_API_KEY?.trim(),scenes:await sceneStates() } };
 }

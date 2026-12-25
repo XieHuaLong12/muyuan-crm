@@ -96,11 +96,8 @@ const include = { owner: { select: { name: true } }, deals: { select: { id: true
 export const GRADE_TABS = ['A', 'B', 'C'] as const;
 
 /** Paged customer list. Filtering and sorting happen in the database; only the requested page is loaded. */
-export async function customerList(user: Actor, input: unknown) {
-  const q = customerListQuery.parse(input);
-  const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true } });
+function entryFilter(q:CustomerListQuery,settings:{timezone:string;workStartHour:number;workEndHour:number}) {
   const timezone = settings.timezone;
-  // The hour of day is read in the company's time zone, which the database cannot do portably: narrow by id.
   const byEntry = async (base: Prisma.CustomerWhereInput): Promise<Prisma.CustomerWhereInput> => {
     if (!q.entry) return base;
     const hours = workHoursOf(settings);
@@ -108,6 +105,22 @@ export async function customerList(user: Actor, input: unknown) {
     const ids = keys.filter(c => { const entry = entryOf(c, timezone); return entry.exact && inWorkHours(entry.at, timezone, hours) === (q.entry === 'in'); }).map(c => c.id);
     return { AND: [base, { id: { in: ids } }] };
   };
+  return byEntry;
+}
+
+/** 与客户列表共用完整范围，助手快照不受列表分页影响。 */
+export async function customerFilterForSnapshot(user:Actor, input:unknown) {
+  const q = customerListQuery.strict().parse(input);
+  const settings = await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true,workStartHour:true,workEndHour:true}});
+  return entryFilter(q,settings)(listWhere(user,q,settings.timezone));
+}
+
+export async function customerList(user: Actor, input: unknown) {
+  const q = customerListQuery.parse(input);
+  const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true } });
+  const timezone = settings.timezone;
+  // The hour of day is read in the company's time zone, which the database cannot do portably: narrow by id.
+  const byEntry = entryFilter(q,settings);
   const where = await byEntry(listWhere(user, q, timezone));
   const skip = (q.page - 1) * q.pageSize;
   const group = groupWhere(q.group);

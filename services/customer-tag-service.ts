@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { Actor, HttpError, requireAdmin, scope } from '@/lib/auth';
 import { TAG_COLOR_KEYS, TAG_NAME_MAX, type CustomerTagView } from '@/lib/customer-tags';
 import { accessible } from './customer-service';
+import { retryTransaction } from '@/lib/transaction-retry';
 
 const id = z.string().trim().min(1).max(191);
 const name = z.string().trim().min(1, '请填写标签名').max(TAG_NAME_MAX, `标签名最多 ${TAG_NAME_MAX} 个字`);
@@ -33,10 +34,10 @@ export async function tagLibrary(user: Actor) {
 }
 
 /** Tags of a set of customers, for lists: customer id → its tags in name order. */
-export async function tagsOf(customerIds: string[]) {
+export async function tagsOf(customerIds: string[], client:Prisma.TransactionClient=db) {
   const byCustomer = new Map<string, CustomerTagView[]>();
   if (!customerIds.length) return byCustomer;
-  const links = await db.customerTagLink.findMany({ where: { customerId: { in: customerIds } }, select: { customerId: true, tag: { select: { id: true, name: true, color: true } } },
+  const links = await client.customerTagLink.findMany({ where: { customerId: { in: customerIds } }, select: { customerId: true, tag: { select: { id: true, name: true, color: true } } },
     orderBy: [{ createdAt: 'asc' }, { tagId: 'asc' }] });
   for (const link of links) byCustomer.set(link.customerId, [...byCustomer.get(link.customerId) ?? [], view(link.tag)]);
   return byCustomer;
@@ -46,18 +47,25 @@ export async function tagsOf(customerIds: string[]) {
 export async function tagCustomer(input: unknown, user: Actor) {
   const v = attachInput.parse(input);
   await accessible(v.customerId, user);
+  const {tag}=await retryTransaction(()=>db.$transaction(tx=>tagCustomerInTx(tx,v,user),{isolationLevel:'ReadCommitted'}));
+  return { tag: view(tag), tags: (await tagsOf([v.customerId])).get(v.customerId) ?? [] };
+}
+
+/** 由插入数量区分已有标签和本次新增，绝不把已有标签计入可撤销集合。 */
+export async function tagCustomerInTx(tx:Prisma.TransactionClient,input:unknown,user:Actor) {
+  const v = attachInput.parse(input);
+  if(!await tx.customer.count({where:{id:v.customerId,...scope(user)}})) throw new HttpError(404,'客户不可用');
   let tag: { id: string; name: string; color: string } | null;
   if ('tagId' in v) {
-    tag = await db.customerTag.findUnique({ where: { id: v.tagId }, select: { id: true, name: true, color: true } });
+    tag = await tx.customerTag.findUnique({ where: { id: v.tagId }, select: { id: true, name: true, color: true } });
     if (!tag) throw new HttpError(404, '标签不存在，可能已被删除');
   } else {
     // Two people creating the same name at once end up with one tag.
-    tag = await db.customerTag.findUnique({ where: { name: v.name }, select: { id: true, name: true, color: true } })
-      ?? await db.customerTag.create({ data: { name: v.name, color: v.color, createdBy: user.id }, select: { id: true, name: true, color: true } })
-        .catch(async error => { if (duplicate(error)) return db.customerTag.findUniqueOrThrow({ where: { name: v.name }, select: { id: true, name: true, color: true } }); throw error; });
+    await tx.customerTag.createMany({data:[{name:v.name,color:v.color,createdBy:user.id}],skipDuplicates:true});
+    tag = await tx.customerTag.findUniqueOrThrow({where:{name:v.name},select:{id:true,name:true,color:true}});
   }
-  await db.customerTagLink.createMany({ data: [{ customerId: v.customerId, tagId: tag.id, createdBy: user.id }], skipDuplicates: true });
-  return { tag: view(tag), tags: (await tagsOf([v.customerId])).get(v.customerId) ?? [] };
+  const added = await tx.customerTagLink.createMany({ data: [{ customerId: v.customerId, tagId: tag.id, createdBy: user.id }], skipDuplicates: true });
+  return {tag, inserted:added.count===1};
 }
 
 export async function untagCustomer(input: unknown, user: Actor) {

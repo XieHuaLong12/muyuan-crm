@@ -1,3 +1,4 @@
+import { published, stopped } from './ai/config';
 import { z } from 'zod';
 import { Actor, HttpError } from '@/lib/auth';
 
@@ -79,9 +80,12 @@ function deepSeekConfig() {
 export const deepSeekConfigured = () => !!process.env.DEEPSEEK_API_KEY?.trim();
 
 export async function callDeepSeek<T>(systemPrompt: string, context: unknown, parse: (input: unknown) => T, retry = false, timeoutMs = 45_000, temperature = 0.2): Promise<T> {
+  // 无场景入口只能走原兼容模式。托管或暂停时一律拒绝。
+  const state=await published();
+  if(stopped()||state?.managed||state?.paused)throw new HttpError(503,'请通过已发布场景调用模型');
   const { apiKey, baseUrl, model } = deepSeekConfig();
   const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
+    method: 'POST',redirect:'error',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -113,23 +117,21 @@ export async function callDeepSeek<T>(systemPrompt: string, context: unknown, pa
   if (!response.ok) {
     throw new HttpError(
       502,
-      `DeepSeek API 调用失败：${body.error?.message || `HTTP ${response.status}`}`
+      '模型服务暂时不可用'
     );
   }
 
   const content = body.choices?.[0]?.message?.content?.trim();
   if (!content) {
-    if (!retry) return callDeepSeek(systemPrompt, context, parse, true, timeoutMs, temperature);
     throw new HttpError(502, 'DeepSeek 返回了空内容');
   }
 
   try {
     return parse(JSON.parse(content));
-  } catch (error) {
-    if (!retry) return callDeepSeek(systemPrompt, context, parse, true, timeoutMs, temperature);
+  } catch {
     throw new HttpError(
       502,
-      `DeepSeek 返回的客户分析格式不正确：${error instanceof Error ? error.message : 'unknown error'}`
+      '模型返回格式不正确'
     );
   }
 }

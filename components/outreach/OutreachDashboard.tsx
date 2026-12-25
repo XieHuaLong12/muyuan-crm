@@ -100,7 +100,7 @@ export function OutreachDashboard({ data }: { data: Data }) {
         <p className="bos-wb-muted">超过 {Math.round(data.quality.nonStandardLimit * 100)}% 时提醒：要么话术库不好用，要么没按话术发。</p>
       </Card>
       <Card>
-        <h2>本月 DeepSeek 改判率</h2>
+        <h2>本月 AI 改判率</h2>
         <p className="bos-outreach-big">{data.quality.overrideRate === null ? '—' : `${(data.quality.overrideRate * 100).toFixed(1)}%`}</p>
         <p className="bos-wb-muted">人工改判 {data.quality.overrideCorrected} 条 / AI 判定 {data.quality.overrideTotal} 条，不含语音、图片的人工判定。</p>
         {data.quality.overrideAlert && <p className="bos-outreach-alert"><AlertTriangle size={15} aria-hidden="true" />超过 {Math.round(data.quality.overrideLimit * 100)}%，请从修改记录里挑判错的例子校准提示词。</p>}

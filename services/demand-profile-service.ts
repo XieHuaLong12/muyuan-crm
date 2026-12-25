@@ -1,10 +1,11 @@
+import { runAi, sceneStates } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError, scope } from '@/lib/auth';
 import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { DEMAND_FIELDS, DEMAND_KEYS, QUOTE_NEEDS, isDemandField, lossHint, missingQuestion, ruleDemand, supported, type DemandField, type Found, type Source } from '@/lib/demand-profile';
-import { callDeepSeek, deepSeekConfigured } from './deepseek-customer-service';
+
 
 const MESSAGE_LIMIT = 120;
 const DAY = 86_400_000;
@@ -58,11 +59,13 @@ RULES
 const answerSchema = z.object({ fields: z.array(z.object({ field: z.string(), value: z.string().trim().min(1).max(120), quote: z.string().trim().min(1).max(400) })).max(20) });
 
 /** AI reading of the same words; every value must quote the customer (lib/demand-profile supported) or it is dropped. */
-async function aiDemand(inbound: Source[], form: { answers: string[]; at: Date | null } | null): Promise<Found[]> {
-  if (!deepSeekConfigured() || (!inbound.length && !form)) return [];
+async function aiDemand(user:Actor,customerId:string,operationId:string|undefined,inbound: Source[], form: { answers: string[]; at: Date | null } | null): Promise<Found[]> {
+  if (!(await sceneStates()).demand_extract || (!inbound.length && !form)) return [];
   const recent = inbound.slice(-40);
-  const answer = await callDeepSeek(prompt, { messages: recent.map(m => ({ text: m.text.slice(0, 1200), at: m.at?.toISOString() ?? null })), form: form?.answers ?? [] },
-    value => answerSchema.parse(value), false, 40_000, 0.1);
+  const queuedAt=recent.at(-1)?.at??form?.at??new Date(0);
+  const {data:answer} = await runAi({scene:'demand_extract',actorId:user.id,operationId:'demand:'+customerId+':'+(operationId||queuedAt.toISOString()),
+    shared:!operationId,queuedAt:operationId?undefined:queuedAt,systemPrompt:prompt,context:{ messages: recent.map(m => ({ text: m.text.slice(0, 1200), at: m.at?.toISOString() ?? null })), form: form?.answers ?? [] },
+    parse:value=>answerSchema.parse(value),timeoutMs:40000,temperature:0.1,before:async()=>{await owned(user,customerId);}});
   const texts = [...recent.map(m => m.text), ...(form?.answers ?? [])];
   const out: Found[] = [];
   for (const f of answer.fields) {
@@ -87,7 +90,7 @@ export async function demandProfile(user: Actor, customerId: string) {
   const confirmed = new Set(fields.filter(f => f.status === 'CONFIRMED').map(f => f.field));
   const language = customerScriptLanguage(c.language, countryCodeOf(c));
   return {
-    customerId, fields, aiConfigured: deepSeekConfigured(), scannedAt: c.demandScannedAt, aiError: '',
+    customerId, fields, aiConfigured:(await sceneStates()).demand_extract, scannedAt: c.demandScannedAt, aiError: '',
     // Scan again when the customer wrote after the last scan.
     stale: !c.demandScannedAt || (!!c.lastInboundAt && c.lastInboundAt > c.demandScannedAt),
     confirmed: confirmed.size, total: known.size,
@@ -102,23 +105,25 @@ export type DemandProfile = Awaited<ReturnType<typeof demandProfile>>;
  * Reads the customer's words again (rules, then AI when configured — AI wins where both found something) and saves
  * new values as 待确认. A confirmed or hand-written value is never replaced; a suggestion is replaced by a newer one.
  */
-export async function scanDemand(user: Actor, customerId: string) {
+export async function scanDemand(user: Actor, customerId: string,operationId?:string) {
   await owned(user, customerId);
   const { inbound, form } = await evidenceOf(customerId);
   const found = new Map<DemandField, Found>();
   const byRules = ruleDemand(inbound, form);
   for (const f of byRules) found.set(f.field, f);
   let aiError = '';
-  try { for (const f of await aiDemand(inbound, form)) found.set(f.field, f); } catch (e) { aiError = (e as Error).message.slice(0, 200); }
+  try { for (const f of await aiDemand(user,customerId,operationId,inbound,form)) found.set(f.field, f); } catch (e) { aiError = e instanceof HttpError?e.message:'服务不可用'; }
   const sourceOf = (f: Found) => byRules.some(r => r.field === f.field && r.value === f.value) ? 'RULE' : 'AI';
   const existing = new Map((await db.customerDemandField.findMany({ where: { customerId } })).map(r => [r.field, r]));
   await db.$transaction(async tx => {
+    if(!await tx.customer.findFirst({where:{id:customerId,...scope(user)},select:{id:true}}))throw new HttpError(404,'客户不存在或无权查看');
     for (const f of found.values()) {
       const old = existing.get(f.field);
       if (old && (old.status === 'CONFIRMED' || old.source === 'HUMAN')) continue;
       if (old?.value === f.value && old.evidence === f.evidence) continue;
       const data = { value: f.value, evidence: f.evidence.slice(0, 500), evidenceAt: f.at, source: sourceOf(f), status: 'SUGGESTED' };
-      await tx.customerDemandField.upsert({ where: { customerId_field: { customerId, field: f.field } }, create: { customerId, field: f.field, ...data }, update: data });
+      if(old)await tx.customerDemandField.updateMany({where:{id:old.id,status:{not:'CONFIRMED'},source:{not:'HUMAN'},updatedAt:old.updatedAt},data});
+      else await tx.customerDemandField.create({data:{customerId,field:f.field,...data}});
     }
     await tx.customer.update({ where: { id: customerId }, data: { demandScannedAt: new Date() } });
   });

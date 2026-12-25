@@ -1,3 +1,4 @@
+import { dayKey } from '@/lib/time';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -442,4 +443,17 @@ export async function deliverReviewReminders(now = new Date()) {
       href: '/workbench/review', tag: `review:${today}`, urgent: false }, 3 * 3600)).sent;
   }
   return { reminded, pushed };
+}
+
+/** 助手只能写本人今天草稿的三问。不能通过 saveReview 的既有提交后编辑分支修改正式记录。 */
+export async function reviewDraftInTx(tx:Prisma.TransactionClient,user:Actor,date:string,version:Date|null,input:unknown) {
+  requireAdmin(user,ADMIN_ONLY);
+  const settings = await tx.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
+  if(dayKey(new Date(), settings.timezone)!==DATE.parse(date)) throw new HttpError(409,'仅可保存今天的复盘草稿');
+  const data=reviewInput.pick({wins:true,problems:true,improvement:true}).partial().strict().parse(input);
+  const where={userId:user.id,date};
+  if(!version) return tx.dailyReview.create({data:{...where,items:[],plan:[],...data}});
+  const updated=await tx.dailyReview.updateMany({where:{...where,status:'DRAFT',updatedAt:version},data});
+  if(updated.count!==1) throw new HttpError(409,'复盘已变动，未覆盖原记录');
+  return tx.dailyReview.findUniqueOrThrow({where:{userId_date:where}});
 }

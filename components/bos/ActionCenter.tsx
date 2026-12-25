@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight,Check,Clock,Plus,Sparkles,Wallet,X,Zap } from 'lucide-react';
 import { Card,EmptyState,Header,Table } from '@/components/ui/bos';
@@ -49,7 +49,7 @@ export type Recommendation = {
 };
 
 export type ActionCenterData = {
-  query: { view: string; source: string; q: string };
+  query: { taskId?:string; view: string; source: string; q: string };
   stats: { today: number; high: number; overdue: number; done: number };
   recommendations: Recommendation[];
   tasks: TaskCard[];
@@ -126,6 +126,11 @@ export function ActionCenter({ data, name, people = [] }: { data: ActionCenterDa
       setBusy('');
     }
   }
+
+  // 助手和其他入口可直达任务，详情始终由原有 taskScope 再验权。
+  useEffect(() => {
+    if (data.query.taskId) void openDrawer(data.query.taskId);
+  }, [data.query.taskId]);
 
   async function complete(taskId: string, outcome: string) {
     setBusy(taskId);

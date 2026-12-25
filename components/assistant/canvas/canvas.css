@@ -1,0 +1,103 @@
+.bos .aw-canvas {
+  width:100%; max-width:100%; min-width:0; container:aw / inline-size;
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:start;
+  gap:12px; font-size:14px; overflow-wrap:anywhere;
+}
+.bos .aw-canvas .aw-stack,.bos .aw-canvas .aw-list,.bos .aw-canvas .aw-section {
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:start; gap:12px; min-width:0;
+}
+.bos .aw-canvas .aw-tabs,.bos .aw-canvas .aw-tools {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0;
+}
+.bos .aw-canvas .aw-tabs {
+  border-bottom:1px solid var(--bos-border); padding-bottom:10px;
+  flex-wrap:nowrap; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+}
+.bos .aw-canvas .aw-tabs .bos-button {
+  flex:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px;
+}
+.bos .aw-canvas .aw-tabs .bos-button[aria-current=page] {
+  background:var(--bos-green); color:var(--bos-card);
+}
+.bos .aw-canvas .bos-button {font-size:13px; min-width:40px; padding-inline:12px; max-width:100%; min-height:40px}
+.bos .aw-canvas .bos-input {
+  color:var(--bos-primary); background:var(--bos-card); min-height:40px;
+  height:auto; font-size:14px; padding:8px 10px; border-radius:12px; min-width:0; max-width:100%;
+}
+.bos .aw-canvas .aw-tools>.bos-input:not(.aw-title) {width:auto; max-width:100%}
+.bos .aw-canvas .aw-tools .aw-title {flex:1 1 160px; width:auto; border-color:transparent; font-weight:600; font-size:20px}
+.bos .aw-canvas .aw-title:hover,.bos .aw-canvas .aw-title:focus {border-color:var(--bos-border)}
+.bos .aw-canvas label {display:flex; gap:8px; align-items:center; min-height:40px; font-size:13px; min-width:0}
+.bos .aw-canvas label>input:not([type=checkbox]),.bos .aw-canvas label>select {width:auto;flex:1}
+.bos .aw-canvas input[type=checkbox] {accent-color:var(--bos-green); flex:none; width:16px; height:16px}
+.bos .aw-canvas small {font-size:13px; color:var(--bos-secondary)}
+.bos .aw-canvas textarea {resize:vertical; line-height:1.7}
+.bos .aw-canvas a {color:var(--bos-green); font-weight:600; text-decoration:underline; text-underline-offset:3px}
+.bos .aw-canvas .aw-import {position:relative; overflow:hidden; cursor:pointer}
+.bos .aw-canvas .aw-import input {position:absolute; inset:0; opacity:0; width:100%; cursor:pointer}
+.bos .aw-canvas .aw-import:focus-within {outline:3px solid var(--bos-green);outline-offset:3px}
+.bos .aw-canvas .aw-list {max-height:320px; overflow:auto; overscroll-behavior:contain; padding:4px}
+.bos .aw-canvas .aw-list .bos-button {justify-content:flex-start; text-align:left}
+.bos .aw-canvas .aw-list small {margin-left:auto}
+.bos .aw-canvas .aw-section {padding-block:16px; border-top:1px solid var(--bos-border)}
+.bos .aw-canvas .aw-slide {background:var(--bos-bg); border:1px solid var(--bos-border); padding:24px; border-radius:var(--bos-radius)}
+.bos .aw-canvas .aw-scroll,.bos .aw-canvas .bos-table-scroll {overflow:auto; overscroll-behavior:contain; max-height:540px}
+.bos .aw-canvas .bos-table td {padding:10px; min-width:88px; font-size:13px}
+.bos .aw-canvas .bos-table input {min-width:160px}
+.bos .aw-canvas .aw-graph {display:grid;grid-template-columns:minmax(0,1fr) 256px;gap:16px;align-items:start}
+.bos .aw-canvas .aw-board {
+  width:100%; height:clamp(360px,51dvh,640px); user-select:none; touch-action:none; cursor:grab;
+  background-color:var(--bos-bg); background-image:radial-gradient(var(--bos-border) 1px, transparent 1px);
+  background-size:16px 16px; border:1px solid var(--bos-border); border-radius:var(--bos-radius);
+}
+.bos .aw-canvas .aw-board:active {cursor:grabbing}
+.bos .aw-canvas svg [data-target] {cursor:pointer}
+.bos .aw-canvas .aw-inspector {border-left:1px solid var(--bos-border); padding-left:16px}
+.bos .aw-canvas summary {cursor:pointer; padding-block:8px; min-height:40px; font-size:13px; color:var(--bos-green); font-weight:600}
+.bos .aw-canvas .aw-evidence {display:grid; gap:8px; max-height:240px; overflow:auto; overscroll-behavior:contain; font-size:13px}
+.bos .aw-canvas .aw-evidence>div {display:grid; gap:4px; background:var(--bos-bg); padding:12px; border-radius:12px}
+.bos .aw-canvas .aw-schedule>div {display:grid; grid-template-columns:180px minmax(0,1fr); align-items:center; border-bottom:1px solid var(--bos-border); padding-block:4px}
+.bos .aw-canvas .aw-schedule>div>.bos-button {text-align:left; justify-content:flex-start}
+.bos .aw-canvas .aw-range {display:flex;justify-content:space-around;gap:4px;font-variant-numeric:tabular-nums}
+.bos .aw-canvas .aw-range small {font-size:11px}
+.bos .aw-canvas .aw-track {background:var(--bos-bg);border-radius:12px}
+.bos .aw-canvas .aw-bar {min-width:0;padding:0;display:block;background:var(--bos-secondary);border:0;opacity:.5}
+.bos .aw-canvas .aw-bar.active,.bos .aw-canvas .aw-bar:hover {opacity:1;background:var(--bos-green)}
+.bos .aw-pinned {margin-top:24px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:16px}
+.bos .aw-pinned .bos-card {min-width:0}
+.bos .aw-pinned h2 {grid-column:1/-1}
+.bos .aw-pinned svg {width:100%;min-width:0}
+@container aw (width < 800px) {
+  .bos .aw-canvas .aw-graph {grid-template-columns:minmax(0,1fr)}
+  .bos .aw-canvas .aw-inspector {border-left:0;padding-left:0;border-top:1px solid var(--bos-border);padding-top:12px}
+  .bos .aw-canvas .aw-board {height:340px}
+  .bos .aw-canvas .aw-editor {padding:16px}
+}
+@container aw (width < 550px) {
+  .bos .aw-canvas .aw-board {height:300px}
+  .bos .aw-canvas .aw-tools {gap:6px}
+  .bos .aw-canvas .aw-editor>.aw-tools:first-child {display:grid;grid-template-columns:auto 1fr auto auto}
+  .bos .aw-canvas .aw-editor>.aw-tools:first-child .aw-title {grid-column:span 3}
+  .bos .aw-canvas .aw-editor>.aw-tools:first-child small {grid-column:1/2;white-space:nowrap}
+  .bos .aw-canvas .aw-editor>.aw-tools:first-child button:first-of-type {justify-self:end}
+  .bos .aw-canvas .aw-editor>.aw-tools:nth-child(2),.bos .aw-canvas .aw-tools.aw-graph-tools {
+    flex-wrap:nowrap;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  }
+  .bos .aw-canvas .aw-editor>.aw-tools:nth-child(2)>*,.bos .aw-canvas .aw-graph-tools>* {flex:none;white-space:nowrap}
+  .bos .aw-canvas .aw-editor>.aw-tools:nth-child(2) select,
+  .bos .aw-canvas .aw-editor>.aw-tools:nth-child(2) label,
+  .bos .aw-canvas .aw-editor>.aw-tools:nth-child(2) .bos-button-primary {order:-1}
+  .bos .aw-canvas .bos-button {padding-inline:10px}
+  .bos .aw-canvas .aw-tools .aw-title {flex:1 1 144px;font-size:15px}
+  .bos .aw-canvas .aw-tabs {padding-bottom:6px}
+  .bos .aw-canvas .aw-editor {padding:12px}
+  .bos .aw-canvas .aw-tools>.bos-input {max-width:100%}
+  .bos .aw-canvas .aw-list strong {flex:1}
+}
+@media (max-width:390px) {
+  .bos .aw-canvas .aw-inspector {padding-bottom:env(safe-area-inset-bottom)}
+}
+
+.bos .aw-canvas .aw-plan-pick {display:flex;align-items:center;gap:4px;position:sticky;left:0;background:var(--bos-card);z-index:1}
+.bos .aw-canvas .aw-plan-pick .bos-button {flex:1;text-align:left;justify-content:flex-start;padding-inline:6px}
+.bos .aw-canvas .aw-track .aw-bar {touch-action:none}
