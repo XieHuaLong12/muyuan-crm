@@ -1,3 +1,6 @@
+publicHoistPattern:
+  # 让 Next 追踪到与 npm 相同路径下的当前平台原生渲染器。
+  - '@resvg/resvg-js-*'
 allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true

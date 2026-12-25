@@ -144,7 +144,8 @@ function drawing(a:Artwork) {
   return scene;
 }
 async function png(a:Artwork) {
-  const {renderAsync}=await import('@resvg/resvg-js');
+  // 托管构建可能未应用 Next 的外置配置。保留 Node 原生导入，避免 webpack 解析平台专用的 .node 文件。
+  const {renderAsync}=await import(/* webpackIgnore: true */ '@resvg/resvg-js');
   const scene=drawing(a);
   const scale=Math.min(2,16000/scene.w,16000/scene.h,Math.sqrt(16_000_000/(scene.w*scene.h)));
   const pixels=await renderAsync(svgImage(scene),{font:{fontFiles:[fontPath],loadSystemFonts:false,defaultFontFamily:'Noto Sans SC'},fitTo:{mode:'zoom',value:scale}});
