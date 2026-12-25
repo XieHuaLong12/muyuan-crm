@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, Columns3, Search, SlidersHorizontal, X } fro
 import { api } from '@/lib/client';
 import { sources, stages } from '@/lib/constants';
 import type { Bootstrap, Customer, CustomerPage } from '@/lib/types';
-import { DEFAULT_CUSTOMER_COLUMNS, type CustomerColumnKey } from '@/lib/customer-columns';
+import { DEFAULT_CUSTOMER_COLUMNS, defaultCustomerSortDirection, type CustomerColumnKey } from '@/lib/customer-columns';
 import type { CustomerGroup } from '@/lib/customer-group';
 import { Options } from './forms';
 import { BatchCustomerTable } from './customer-batch';
@@ -84,7 +84,7 @@ export function CustomerList({ boot, revision, group = 'current', initialColumns
   },[]);
   const page = Number(get('page') || 1), pageSize = Number(get('pageSize') || 10);
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
-  const sort = get('sort') || 'inquiryAt', dir = get('dir') || (sort === 'inquiryAt' ? 'desc' : 'asc');
+  const sort = get('sort') || 'inquiryAt', dir = get('dir') || defaultCustomerSortDirection(sort);
   const tabs = useMemo(() => [
     { key: 'all', label: `${admin ? '全部' : '我的全部'}${group === 'legacy' ? '旧客户' : '新客户'}` },
     ...(admin ? [{ key: 'assign', label: `待分配${data?.pool ? ` ${data.pool}` : ''}` }] : []),
