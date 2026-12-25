@@ -1286,10 +1286,27 @@ model AdDailyMetric {
  reach Int?
  clicks Int @default(0)
  leads Int @default(0)
+ // Meta 报告的购买指标。旧记录和未返回的指标保留 NULL，与 CRM 成交分开。
+ metaPurchases Decimal? @db.Decimal(18, 4)
+ metaPurchaseValue Decimal? @db.Decimal(20, 4)
+ metaPurchaseRoas Decimal? @db.Decimal(20, 6)
+ metaAttribution String? @db.VarChar(64)
  syncedAt DateTime @default(now())
  @@unique([accountId, adId, metricDate, grain, platform, country])
  @@index([metricDate, grain])
  @@index([adId, metricDate])
+}
+// 按广告账户、日期、统计粒度记录同步结果，区分未拉取和成功返回零行。
+model MetaAdCoverage {
+ id String @id @default(cuid())
+ accountId String @db.VarChar(191)
+ metricDate DateTime @db.Date
+ grain String @db.VarChar(24)
+ status String @db.VarChar(16)
+ rowCount Int @default(0)
+ runId String @db.VarChar(191)
+ syncedAt DateTime @default(now())
+ @@unique([accountId, metricDate, grain])
 }
 model SyncJob {
  id String @id @default(cuid())

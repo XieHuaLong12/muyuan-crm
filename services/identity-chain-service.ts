@@ -1,4 +1,5 @@
 import { finalIntelligence } from './customer-intelligence-service';
+import { hideClickId } from './ctwa-attribution-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -18,6 +19,7 @@ export async function adIdentityChain(input:unknown,user:Actor){
     db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,purchaseType:true,quotations:{select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},orders:{where:{attribution:{adId:q.adId}},select:{id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},attribution:{select:{lastLeadKey:true}}},take:50,orderBy:{orderDate:'desc'}},whatsappContacts:{select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:true}}}}}}),
     db.customerLeadAttribution.count({where}),
   ]);
+  for (const lead of leads) hideClickId(lead.answers);
   return {query:q,total,leads,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'留资可重复；报价是该客户历史事实，订单仅列固定归属于本广告的记录'};
 }
 export async function identityReview(input:unknown,user:Actor) {
@@ -56,6 +58,9 @@ export async function identityChain(input: unknown, user: Actor) {
     db.followUp.findMany({where:{customerId},select:{id:true,followUpAt:true,type:true,content:true},orderBy:{followUpAt:'desc'},take:50}),
   ]);
   const timeline=[...leads.filter(l=>l.occurredAt).map(l=>({kind:l.source==='CTWA'?'CTWA_REFERRAL':'LEAD_SUBMISSION',id:l.id,at:l.occurredAt!,source:l.source})),...messages.slice(0,50).map(m=>({kind:m.direction==='INBOUND'?'INBOUND_MESSAGE':'OUTBOUND_MESSAGE',id:m.id,at:m.sentAt,source:m.source})),...quotations.filter(q=>q.status==='SENT'&&q.sentAt).map(q=>({kind:'QUOTE_SENT',id:q.id,at:q.sentAt!,source:'HUMAN'})),...orders.map(o=>({kind:'ORDER_REGISTERED',id:o.id,at:o.deal?.dealDate||o.orderDate,source:'SYSTEM'})),...events.map(e=>({kind:e.kind,id:e.id,at:e.happenedAt,source:'HUMAN'})),...followUps.map(f=>({kind:'FOLLOW_UP',id:f.id,at:f.followUpAt,source:'HUMAN'}))].sort((a,b)=>a.at.getTime()-b.at.getTime());
+  for (const lead of leads) hideClickId(lead.answers);
+  for (const item of orders) hideClickId(item.attribution?.snapshot);
+  hideClickId(order?.attribution?.snapshot);
   return {intelligence:intelligence?{...intelligence,final:intelligence.aiAnalysis?finalIntelligence(intelligence.aiAnalysis,intelligence.humanOverrides):null}:null,followUps, customer, timeline,contacts, leads, conversations, messages: messages.slice(0, 50),
     nextCursor:messages.length>50?messages[49].id:null,
     nextBefore: messages.length > 50 ? messages[49].sentAt.toISOString() : null, quotations, orders, events, selectedOrder: order,

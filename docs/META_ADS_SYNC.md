@@ -1,5 +1,7 @@
 # Meta 广告数据 + 表单目录同步说明
 
+广告日购买指标、历史分段补拉、每日覆盖与回传诊断见 [Meta 广告归因对账与回传验收](META_ATTRIBUTION.md)。
+
 把 Meta 广告花费/展示/点击/线索（Marketing API）与 Lead Ads 表单目录（leadgen_forms）
 自动同步进 CRM，与既有的「Lead Ads 线索推送」形成完整闭环：
 
@@ -28,7 +30,7 @@ Lead Ads webhook（已上线） ──→ MetaLeadEvent（含 adId/campaignId �
 |---|---|---|
 | `META_AD_ACCOUNT_ID` | ✅ | 广告账户 ID，`act_` 开头（Business 设置 → 广告账户），裸数字亦可 |
 | `META_ADS_ACCESS_TOKEN` | ✅ | **System User Token**，权限勾选 `ads_read`（见下） |
-| `META_PAGE_ID` | ➖ | 主页 ID；配置后才会同步表单目录 |
+| `META_PAGE_ID` | 按功能 | 表单目录同步和点击 WhatsApp 广告回传使用的主页 ID |
 | `META_PAGE_ACCESS_TOKEN` | ➖ | 已有（Lead Ads 已在用）；表单目录复用它 |
 | `META_SYNC_SECRET` | ✅ | 定时同步入口 `/api/cron/meta-sync` 的密钥，**随机长字符串，不要复用其他密钥** |
 

@@ -1,4 +1,5 @@
 import { freezeOrderAttribution, type DealTimeSource } from './order-attribution-service';
+import { hideClickId } from './ctwa-attribution-service';
 import { quotationAmount } from '@/lib/quotation-amount';
 import { purchaseFeedback } from './advertising-feedback-service';
 import { Prisma } from '@prisma/client';
@@ -215,6 +216,7 @@ export async function orderDetail(user: Actor, id: string) {
     select: { id: true, quoteNumber: true, product: true, quantity: true, unitPrice: true, totalAmount: true, currency: true, status: true, sentAt: true, createdAt: true },
   });
 
+  hideClickId(order.attribution?.snapshot);
   return {
     id: order.id,
     orderNo: order.orderNo,

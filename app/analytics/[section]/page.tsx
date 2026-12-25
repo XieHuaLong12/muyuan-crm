@@ -62,6 +62,10 @@ async function Ads({input,user,period={}}:Props){
   const warning = sync === 'PARTIAL' ? '上次广告同步部分失败' : sync === 'FAILED' ? '上次广告同步失败' : sync === 'RUNNING' ? '广告同步中' : '';
   return <>
   <Card>
+    <div className="bos-section-title">
+      <h2>广告归因</h2>
+      <Link className="bos-button" href="/analytics/ads/reconcile">逐日对账与回传诊断 ↗</Link>
+    </div>
     <Badge tone={!warning && r.current.spendStatus === 'AVAILABLE' ? 'green' : 'warning'}>
       {SPEND_STATUS[r.current.spendStatus] ?? r.current.spendStatus}
     </Badge>
