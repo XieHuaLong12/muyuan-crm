@@ -39,11 +39,11 @@ export async function analyzeIncrementalCustomer(customerId: string, user: Actor
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
   const previous = customer.intelligence;
   const cursor = previous?.lastAnalyzedMessageId ? await db.whatsAppMessage.findFirst({ where: { id: previous.lastAnalyzedMessageId, customerId } }) : null;
-  const messages = await db.whatsAppMessage.findMany({ where: { customerId, status: { notIn: ['FAILED','PENDING','UNKNOWN'] },
+  const messages = await db.whatsAppMessage.findMany({ where: { customerId, status: { notIn: ['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED'] },
     ...(cursor ? { OR: [{ createdAt: { gt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { gt: cursor.id } }] } : {}) },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 61 });
   if(!messages.length&&previous?.aiAnalysis){
-    await retryTransaction(()=>db.$transaction(async tx=>{await lockIdentity(tx);const pending=await tx.whatsAppMessage.count({where:{customerId,status:{notIn:['FAILED','PENDING','UNKNOWN']},...(cursor?{OR:[{createdAt:{gt:cursor.createdAt}},{createdAt:cursor.createdAt,id:{gt:cursor.id}}]}:{})}});if(!pending)await tx.customerIntelligence.updateMany({where:{customerId,updatedAt:previous.updatedAt},data:{analysisPending:false,analysisError:null}});}));
+    await retryTransaction(()=>db.$transaction(async tx=>{await lockIdentity(tx);const pending=await tx.whatsAppMessage.count({where:{customerId,status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']},...(cursor?{OR:[{createdAt:{gt:cursor.createdAt}},{createdAt:cursor.createdAt,id:{gt:cursor.id}}]}:{})}});if(!pending)await tx.customerIntelligence.updateMany({where:{customerId,updatedAt:previous.updatedAt},data:{analysisPending:false,analysisError:null}});}));
     return { customerId, skipped: true, analysis: finalIntelligence(previous.aiAnalysis, previous.humanOverrides), analyzedAt: previous.analyzedAt };
   }
   const batch = messages.slice(0, 60);
@@ -75,7 +75,7 @@ export async function analyzeIncrementalCustomer(customerId: string, user: Actor
     const priority = finalizeDeepSeekAnalysis(effective).priority;
     const anchor = freshCustomer.lastInboundAt && (!freshCustomer.lastOutboundAt || freshCustomer.lastInboundAt > freshCustomer.lastOutboundAt) ? freshCustomer.lastInboundAt : freshCustomer.lastOutboundAt || freshCustomer.lastInboundAt || now;
     const nextFollowUpAt = effective.quality === 'A' ? new Date(anchor.getTime() + 86400000) : effective.quality === 'B' ? new Date(anchor.getTime() + 2 * 86400000) : null;
-    const pendingCount = last ? await tx.whatsAppMessage.count({ where: { customerId, status: { notIn: ['FAILED','PENDING','UNKNOWN'] },
+    const pendingCount = last ? await tx.whatsAppMessage.count({ where: { customerId, status: { notIn: ['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED'] },
       OR: [{ createdAt: { gt: last.createdAt } }, { createdAt: last.createdAt, id: { gt: last.id } }] } }) : 0;
     const data = { score: effective.score, priority, intent: effective.intent, customerType: effective.customerType,
       productsJson: JSON.stringify(effective.products), quantity: effective.quantity, currentNeed: effective.currentNeed,

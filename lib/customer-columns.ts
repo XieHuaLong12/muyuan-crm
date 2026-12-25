@@ -19,6 +19,9 @@ type ColumnDef = { label: string; group: CustomerColumnGroup; sortable: boolean;
 export const CUSTOMER_COLUMNS = {
   // 客户列固定在第一列：点名字进档案，点这一列其他位置打开右侧预览。
   name: { label: '客户 / 公司', group: 'profile', sortable: true, locked: true },
+  latest:{label:'最近来源', group:'source',sortable:false},
+  work:{label:'当前任务',group:'sales',sortable:false},
+  wait:{label:'等待时间',group:'timeline',sortable:false},
   companyName: { label: '公司', group: 'profile', sortable: true },
   country: { label: '国家', group: 'profile', sortable: true },
   city: { label: '城市', group: 'profile', sortable: true },
@@ -65,7 +68,7 @@ export const defaultCustomerSortDirection = (sort: string) => sort === 'inquiryA
 
 /** 没有自定义过的用户看到的列，也是「恢复默认列」的结果（与定制列上线前的列表一致）。 */
 export const DEFAULT_CUSTOMER_COLUMNS: readonly CustomerColumnKey[] = [
-  'name', 'inquiryAt', 'country', 'source', 'whatsapp', 'stage', 'isQualified', 'estimatedOrderValue', 'lastFollowUpAt', 'nextFollowUpAt', 'owner',
+  'name','country','stage','latest','work','wait','inquiryAt','whatsapp','owner',
 ];
 
 export const isCustomerColumn = (key: string): key is CustomerColumnKey => Object.prototype.hasOwnProperty.call(CUSTOMER_COLUMNS, key);

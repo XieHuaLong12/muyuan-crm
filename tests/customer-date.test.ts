@@ -44,7 +44,7 @@ test('历史询盘归因、日期修改、默认值、删除恢复及订单统�
   const janBefore=await at('2025-01-01');
   const nowKey=dayKey(new Date(),tz);
   const nowBefore=await at(nowKey);
-  const input={name:'日期回归专用客户',ownerId:user.id,source:'FACEBOOK',country:'日期测试国家',isQualified:true,inquiryAt:'2024-12-31'};
+  const input={email:crypto.randomUUID()+'@example.test',name:'日期回归专用客户',ownerId:user.id,source:'FACEBOOK',country:'日期测试国家',isQualified:true,inquiryAt:'2024-12-31'};
   try{
     const c=await saveCustomer(input,user);ids.push(c.id);
     assert.equal(dayKey(c.inquiryAt!,settings.timezone),'2024-12-31');
@@ -77,7 +77,7 @@ test('历史询盘归因、日期修改、默认值、删除恢复及订单统�
     assert.equal(jan.revenue,janBefore.revenue);
     assert.equal(jan.won,janBefore.won+1);
     assert.equal((await at(nowKey)).revenue,nowBefore.revenue);
-    const normal=await saveCustomer({name:'默认日期验证',ownerId:user.id},user);ids.push(normal.id);
+    const normal=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:'默认日期验证',ownerId:user.id},user);ids.push(normal.id);
     assert.equal(dayKey(normal.inquiryAt!,tz),nowKey);
     // Existing timestamps retain millisecond precision when the displayed date is unchanged.
     const exact=new Date('2025-01-01T04:05:06.789Z');

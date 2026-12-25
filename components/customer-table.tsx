@@ -45,7 +45,7 @@ function ContactCell({c}:{c:Customer}){
  * Change the stage straight from the list, with the kanban's rules: paused / lost / invalid ask for a reason, and a
  * customer is only won through a deal (so won customers keep a plain badge).
  */
-function StageCell({c,onChanged}:{c:Customer;onChanged?:(message:string)=>void}){
+export function StageCell({c,onChanged}:{c:Customer;onChanged?:(message:string)=>void}){
  const [asking,setAsking]=useState<KanbanStage>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
  // The chosen stage stays visible while the list reloads; a fresh stage from the server replaces it.
  const [chosen,setChosen]=useState<string>();
@@ -137,8 +137,20 @@ export function EntryCell({c,tz,hours}:{c:Customer;tz:string;hours:WorkHours}){
  </span>;
 }
 /** How each column the user can pick in 「定制列」 renders; labels, groups and sorting live in lib/customer-columns.ts. */
+export function WorkTags({work:w}:{work:Customer['work']}){
+ return <span className="v-tags">{w?.contact&&<b>待联系</b>}{!!w?.reply&&<b className="reply">待回复{w.reply>1?' ×'+w.reply:''}</b>}{!!w?.follow&&<b className="plan">待跟进{w.follow>1?' ×'+w.follow:''}</b>}{!w?.contact&&!w?.reply&&!w?.follow&&'—'}</span>
+}
+export function waiting(w:Customer['work']){
+ const t=w?.timing;
+ if(!t)return '—';
+ const n=t.actual;
+ return <span title={'实际 '+n+' 分钟 · 工作时间 '+t.working+' 分钟'} data-alert={t.level}>{n<60?n+' 分钟':n<1440?Math.floor(n/60)+'时'+n%60+'分':Math.floor(n/1440)+'天'+Math.floor(n%1440/60)+'时'}</span>
+}
+export function initials(name:string){return name.trim().split(/\s+/).map(v=>v[0]).join('').slice(0,2).toUpperCase()}
 const CELLS:Record<Exclude<CustomerColumnKey,'name'>,(c:Customer,ctx:CellContext)=>ReactNode>={
  companyName:c=><Clamp value={c.companyName}/>,
+ work:c=><WorkTags work={c.work}/>,wait:c=>waiting(c.work),
+ latest:c=><span className="v-source" title={c.work?.ad}>{c.work?.latest||c.sourceDetail||c.source||'—'}</span>,
  country:c=>text(c.country),
  city:c=>text(c.city),
  language:c=>text(c.language),
@@ -175,8 +187,8 @@ const CELLS:Record<Exclude<CustomerColumnKey,'name'>,(c:Customer,ctx:CellContext
 /** The name opens the customer's profile; anywhere else in this cell (or the preview button) opens the side preview. */
 function CustomerCell({c,onPreview}:{c:Customer;onPreview?:(c:Customer,fromKeyboard?:boolean)=>void}){
  return <div className="customer-link">
-  <span className="avatar" aria-hidden>{c.name.slice(0,1)}</span>
-  <span><strong><Link className="customer-name" href={`/customers/${c.id}`}>{c.name}</Link><GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong><small>{c.companyName||'未填写公司'}</small></span>
+  <span className="avatar" aria-hidden>{initials(c.name)}</span>
+  <span><strong><Link className="customer-name" href={`/customers/${c.id}`}>{c.remarkName||c.name}</Link>{c.work?.fresh&&<em className="v-new">NEW</em>}<GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong><small>{c.companyName||'未填写公司'}</small></span>
   {onPreview&&<button type="button" className="customer-preview-button" title="预览" aria-label={`预览 ${c.name}`} onClick={e=>onPreview(c,e.detail===0)}><PanelRightOpen size={14} aria-hidden/></button>}
  </div>;
 }
@@ -198,7 +210,7 @@ export function CustomerTable({rows,tz,hours=DEFAULT_WORK_HOURS,columns=DEFAULT_
    {selection&&<td className="selection-cell">{selection.cell(c)}</td>}
    {columns.map(key=>key==='name'
     ?<td key={key} className={onPreview?'customer-cell':undefined} onClick={onPreview?previewFromCell(c):undefined}><CustomerCell c={c} onPreview={onPreview}/></td>
-    :<td key={key}>{CELLS[key](c,ctx)}</td>)}
+    :<td key={key} onClick={onPreview?previewFromCell(c):undefined}>{CELLS[key](c,ctx)}</td>)}
    <td><button className="text-button" onClick={()=>onFollow(c)}><MessageSquare size={14}/>跟进</button></td>
   </tr>)}</tbody>
  </table>{!rows.length&&<div className="empty">暂无数据，试试调整筛选或新建客户。</div>}</div>;
@@ -222,13 +234,13 @@ export function CustomerCards({rows,tz,hours=DEFAULT_WORK_HOURS,onFollow,onChang
    const off=entry.exact&&!inWorkHours(entry.at,tz,hours);
    return <li key={c.id} className={`customer-card-row${previewId===c.id?' is-previewing':''}`} onClick={onPreview?previewFromCard(c):undefined}>
     {selection&&<label className="customer-card-select">{selection.cell(c)}</label>}
-    <span className="avatar" aria-hidden>{c.name.slice(0,1)}</span>
+    <span className="avatar" aria-hidden>{initials(c.name)}</span>
     <div className="customer-card-main">
-     <strong><Link className="customer-name" href={`/customers/${c.id}`}>{c.name}</Link><GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong>
+     <strong><Link className="customer-name" href={`/customers/${c.id}`}>{c.remarkName||c.name}</Link>{c.work?.fresh&&<em className="v-new">NEW</em>}<GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong>
      <small>{[c.companyName||'未填写公司',c.country].filter(Boolean).join(' · ')}</small>
      <div className="customer-card-facts"><StageCell c={c} onChanged={onChanged}/><span>{c.pendingAssignment?`待分配 · 已等 ${waited(c.createdAt)}`:c.owner?.name}</span></div>
      <small className="customer-card-times">进线 {entryLabel(entry.at,tz,entry.exact)}{off&&<em className="entry-off">工作时间外</em>} · 下次跟进 <Due date={c.nextFollowUpAt} tz={tz}/></small>
-    </div>
+    <div><WorkTags work={c.work}/> {waiting(c.work)}</div></div>
     <div className="customer-card-actions">
      {c.pendingAssignment&&onAssign
       ?<button type="button" className="primary" onClick={()=>onAssign(c)}>分配</button>

@@ -1,3 +1,5 @@
+import { manualChanges } from './crm-fields-service';
+import { identityKey } from '@/lib/contact-identity';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -28,7 +30,7 @@ const workflow = () => import('./workflow-service');
 
 function contactKeys(input: ContactInput) {
   const email = canonicalEmail(input.email);
-  const phones = [canonicalPhone(input.phone, input.countryCode), canonicalPhone(input.whatsapp, undefined, true)]
+  const phones = [canonicalPhone(input.phone, input.countryCode), canonicalPhone(input.whatsapp, input.countryCode, true)]
     .filter((value): value is string => !!value);
   return { email, phones };
 }
@@ -76,11 +78,7 @@ export async function duplicates(input: ContactInput, exclude?: string, client: 
 function duplicateError(dup: DuplicateCustomer[], user: Actor) {
   if (user.role === 'ADMIN') return new HttpError(409, '发现可能重复客户', { potentialDuplicate: true, canForce: true, customers: dup });
   const own = dup.filter(d => d.ownerId === user.id && !d.pendingAssignment);
-  const holders = [...new Set(dup.filter(d => !own.includes(d)).map(d => d.pendingAssignment ? '待分配池' : `${d.ownerName}`))];
-  const message = holders.length
-    ? `该联系方式已登记在${holders.join('、')}的客户中，不能重复创建。请联系管理员核对归属，需要时由管理员转交给你。`
-    : '该联系方式已在你负责的客户中，请直接打开已有客户继续跟进。';
-  return new HttpError(409, message, { potentialDuplicate: true, canForce: false, customers: own, holders });
+  return new HttpError(409,own.length?'请使用自己负责的已有档案':'联系方式需要管理员确认归属',{potentialDuplicate:true,canForce:false,customers:own});
 }
 
 export async function accessible(id: string, user: Actor) {
@@ -122,7 +120,12 @@ export async function saveCustomer(input: unknown, user: Actor, id?: string, opt
 
   // Duplicate checks only look at contact keys this save introduces, so legacy duplicates never block editing other fields.
   const before = old ? contactKeys(old) : { email: null, phones: [] as string[] };
-  const phoneKey = canonicalPhone(v.phone, v.countryCode), whatsappKey = canonicalPhone(v.whatsapp, undefined, true);
+  const phoneKey = canonicalPhone(v.phone, v.countryCode), whatsappKey = canonicalPhone(v.whatsapp, v.countryCode, true);
+  if(!old&&!phoneKey&&!whatsappKey&&!canonicalEmail(v.email)){
+    const key='invalid:'+identityKey(user.id,v.name,v.phone,v.whatsapp);
+    await db.crmReview.upsert({where:{key},create:{key,actorId:user.id,reason:'无可核对的联系方式',payload:{name:v.name,phone:v.phone,whatsapp:v.whatsapp,companyName:v.companyName}},update:{}});
+    throw new HttpError(400,'联系方式待确认，已加入异常列表。请填写带区号的号码或有效邮箱');
+  }
   const newContacts: ContactInput = {
     email: contactKeys({ email: v.email }).email && contactKeys({ email: v.email }).email !== before.email ? v.email : '',
     phone: phoneKey && !before.phones.includes(phoneKey) ? v.phone : '',
@@ -161,6 +164,7 @@ export async function saveCustomer(input: unknown, user: Actor, id?: string, opt
   void ignoredForce; void ignoredVersion; void ignoredInquiry;
   const data: Prisma.CustomerUncheckedCreateInput = {
     ...fields,
+    ...(!options.intake?{manualFields:manualChanges(old,fields,user.id)}:{}),
     stageSource: 'HUMAN',
     whatsappNormalized: normalizeWhatsApp(v.whatsapp),
     inquiryAt: effectiveInquiry,
@@ -180,6 +184,12 @@ export async function saveCustomer(input: unknown, user: Actor, id?: string, opt
       if (!fresh || fresh.updatedAt.getTime() !== old.updatedAt.getTime()) throw new HttpError(409, '客户已被修改，请刷新后重试');
     }
     if (identityChange) {
+      if(!forced){
+        const keys=contactKeys(newContacts);
+        const match=await (await import('./contact-identity-service')).resolveContact({phones:keys.phones,email:keys.email||undefined},tx);
+        const ids=match.status==='MATCHED'?[match.customerId]:match.customerIds;
+        if(ids.length&&await tx.customer.count({where:{id:{in:ids},deletedAt:{not:null}}}))throw new HttpError(409,'联系方式需要管理员确认归属');
+      }
       const rechecked = await duplicates(newContacts, id, tx);
       if (rechecked.length && !forced) throw duplicateError(rechecked, user);
       if (id) await rememberCustomerContacts(tx, id, 'CUSTOMER_EDIT');
@@ -195,7 +205,10 @@ export async function saveCustomer(input: unknown, user: Actor, id?: string, opt
     if (identityChange) await rememberCustomerContacts(tx, c.id, 'CUSTOMER_EDIT');
     const flow = await workflow();
     if (intake) await (await import('./lead-assignment-service')).enterIntake(tx, c.id, user.id, intake, options.intake!.channel);
-    else if (!old) await flow.initializeFirstContact(tx, c.id, user.id, null);
+    else if (!old) {
+      await flow.initializeFirstContact(tx,c.id,user.id,null);
+      await tx.leadAlert.create({data:{customerId:c.id,kind:'MANUAL_NEW',recipientId:c.ownerId,sentAt:new Date()}});
+    }
     else if (old.ownerId !== c.ownerId) {
       await flow.initializeFirstContact(tx, c.id, user.id, old.ownerId, old.pendingAssignment ? '管理员从待分配池分配' : '管理员转交客户');
     }

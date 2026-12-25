@@ -137,8 +137,10 @@ test('ad leads arrive in real time, are recovered by the poll, and reach a sales
     await t.test('a repeat submission gives the owner a contact task that a follow-up closes', async () => {
       const first = await db.metaLeadEvent.findUniqueOrThrow({ where: { leadgenId: leadIds[1] } });
       const email = (await db.customer.findUniqueOrThrow({ where: { id: first.customerId! } })).email;
+      const repeatPhone='+614'+String(Date.now()).slice(-8);
+      await db.customer.update({where:{id:first.customerId!},data:{phoneE164:repeatPhone,phone:repeatPhone}});
       const again = `rt-${tag}-again`;
-      leads.set(again, { ...leadRow(again, formId, email), field_data: [{ name: 'full_name', values: ['Same buyer'] }, { name: 'email', values: [email] }] });
+      leads.set(again, { ...leadRow(again, formId, email), field_data: [{name:'phone_number',values:[repeatPhone]}, { name: 'full_name', values: ['Same buyer'] }, { name: 'email', values: [email] }] });
       leadIds.push(again);
       await webhook(signed(push(again, formId)));
       assert.equal((await db.metaLeadEvent.findUniqueOrThrow({ where: { leadgenId: again } })).status, 'LINKED');
@@ -154,7 +156,7 @@ test('ad leads arrive in real time, are recovered by the poll, and reach a sales
       assert.equal((await db.task.findUniqueOrThrow({ where: { id: task.id } })).status, 'DONE');
       // A catch-up that finds a submission from days ago records it without asking for a call within minutes.
       const old = `rt-${tag}-old`;
-      leads.set(old, { ...leadRow(old, formId, email, 3 * 24 * 60), field_data: [{ name: 'email', values: [email] }] });
+      leads.set(old, { ...leadRow(old, formId, email, 3 * 24 * 60), field_data: [{name:'phone_number',values:[repeatPhone]},{ name: 'email', values: [email] }] });
       forms.get(formId)!.push(old); leadIds.push(old);
       assert.equal((await pollMetaLeads({ days: 7 })).recovered, 1);
       assert.equal((await db.metaLeadEvent.findUniqueOrThrow({ where: { leadgenId: old } })).status, 'LINKED');
@@ -186,7 +188,7 @@ test('ad leads arrive in real time, are recovered by the poll, and reach a sales
       const current = await db.user.findUniqueOrThrow({ where: { id: sales.id } });
       await updateSalesAccount(sales.id, { action: 'status', isActive: false, sessionVersion: current.sessionVersion }, admin);
       const third = `rt-${tag}-third`;
-      leads.set(third, { ...leadRow(third, formId, email), field_data: [{ name: 'email', values: [email] }] });
+      leads.set(third, { ...leadRow(third, formId, email), field_data: [{name:'phone_number',values:[(await db.customer.findUniqueOrThrow({where:{id:first.customerId!}})).phoneE164!]},{ name: 'email', values: [email] }] });
       leadIds.push(third);
       await webhook(signed(push(third, formId)));
       const customer = await db.customer.findUniqueOrThrow({ where: { id: first.customerId! } });

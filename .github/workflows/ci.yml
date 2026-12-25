@@ -118,6 +118,8 @@ jobs:
           mv prisma/migrations/20261111090000_mobile_notification_seen /tmp/identity-ci-migrations/
           mv prisma/migrations/20261221090000_meta_purchase_and_coverage /tmp/identity-ci-migrations/
           mv prisma/migrations/20261225022000_ai_model_management /tmp/identity-ci-migrations/
+          mv prisma/migrations/20261225091000_crm_contact_and_reply /tmp/identity-ci-migrations/
+          mv prisma/migrations/20261225103000_crm_follow_up_text /tmp/identity-ci-migrations/
           mv prisma/migrations/20261225022100_ai_assistant_workspace /tmp/identity-ci-migrations/
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "13"
@@ -139,6 +141,11 @@ jobs:
           pnpm exec prisma migrate deploy
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "35"
+          mv /tmp/identity-ci-migrations/20261225091000_crm_contact_and_reply prisma/migrations/
+          mv /tmp/identity-ci-migrations/20261225103000_crm_follow_up_text prisma/migrations/
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma migrate deploy
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "37"
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AiConfig WHERE version=7 AND paused=1")" = "1"
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AdDailyMetric WHERE id='ad-sentinel' AND spend=12.34 AND metaPurchases IS NULL AND metaPurchaseValue IS NULL AND metaPurchaseRoas IS NULL AND metaAttribution IS NULL")" = "1"
           # Meta 平台购买数据允许为空，覆盖记录按账户、日期和粒度唯一。

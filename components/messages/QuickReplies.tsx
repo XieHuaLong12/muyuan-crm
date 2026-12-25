@@ -44,13 +44,13 @@ export const QuickRepliesPanel = forwardRef<QuickRepliesHandle, {
   const values = { customer: list?.customer?.firstName ?? '', me: list?.me ?? '' };
 
   function pick(reply: Reply) {
-    if (!canChat) return;
     const chosen = replyFor(reply, language);
     onPick({ text: fillVariables(chosen.text, values), zh: fillVariables(reply.zh, values), language: chosen.language, missing: chosen.missing });
     void api(`quick-replies/${reply.id}/use`, 'POST').catch(() => undefined);
   }
   /** ↑↓ move, Enter fills, Esc closes. Enter never falls through to sending, even before the list has loaded. */
   function key(e: KeyboardEvent<HTMLElement>) {
+    if(e.nativeEvent.isComposing||e.keyCode===229)return false;
     if (e.key === 'Escape') { onClose(); return true; }
     if (e.key === 'Enter' && !e.shiftKey) { if (shown.length) pick(shown[Math.min(active, shown.length - 1)]); return true; }
     if (!shown.length || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return false;
@@ -74,16 +74,16 @@ export const QuickRepliesPanel = forwardRef<QuickRepliesHandle, {
     <div className="bos-chat-reply-cats" role="tablist" aria-label="分类">
       {[['', '全部'], ...Object.entries(QUICK_REPLY_CATEGORIES)].map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={category === key} onClick={() => setCategory(key)}>{label}</button>)}
     </div>
-    {!canChat && <p className="bos-chat-panel-note">客户超过 24 小时没回复时只能发模板消息，常用回复暂时不能用。</p>}
+    {!canChat && <p className="bos-chat-panel-note">当前只能填入草稿，无法直接发送。</p>}
     <div className="bos-chat-panel-body" role="listbox" aria-label="回复">
       {!list && !error && <p className="bos-chat-hint" style={{ display: 'block' }}>正在加载…</p>}
       {shown.map((reply, i) => {
         const chosen = replyFor(reply, language);
-        return <button key={reply.id} type="button" role="option" aria-selected={i === active} className="bos-chat-reply" disabled={!canChat} onClick={() => pick(reply)} onMouseEnter={() => setActive(i)}>
+        return <button key={reply.id} type="button" role="option" aria-selected={i === active} className="bos-chat-reply" onClick={() => pick(reply)} onMouseEnter={() => setActive(i)}>
           <span className="bos-chat-reply-head"><strong>{reply.title}</strong><em>{QUICK_REPLY_CATEGORIES[reply.category as keyof typeof QUICK_REPLY_CATEGORIES] ?? reply.category}</em>
             {reply.top && <em className="is-top"><Star size={10} aria-hidden="true" />最常用</em>}
             {query !== null && <em>{reply.scope === 'SHARED' ? '公司共用' : '我的'}</em>}
-            {i === active && canChat && <small>回车填入 ↵</small>}</span>
+            {i === active && <small>回车填入 ↵</small>}</span>
           <span className="bos-chat-reply-text"><Preview text={chosen.text} values={values} /></span>
           {chosen.language !== 'zh' && <span className="bos-chat-reply-zh">中文：<Preview text={reply.zh} values={values} /></span>}
           {chosen.missing && <span className="bos-chat-reply-missing">还没有{LANGUAGE_LABELS[language] ?? '客户语言'}版，{chosen.language === 'zh' ? '填入的是中文，可以点「译成客户语言」' : `填入的是${LANGUAGE_LABELS[chosen.language]}版`}</span>}

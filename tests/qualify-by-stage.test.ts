@@ -45,9 +45,9 @@ test('from 已回复 to 确认采购 a customer is valid without anyone ticking 
     await assert.rejects(setQualification(quoted.id, { from: true, to: null }, admin), /自动算有效客户/);
 
     // The customer form: a 跟进中 customer saved as 待判断 is saved as 有效.
-    const formSaved = await saveCustomer({ name: `Form ${tag}`, ownerId: admin.id, stage: 'FOLLOW_UP', isQualified: null }, admin);
+    const formSaved = await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Form ${tag}`, ownerId: admin.id, stage: 'FOLLOW_UP', isQualified: null }, admin);
     assert.equal(await qualified(formSaved.id), true);
-    const fresh = await saveCustomer({ name: `Fresh ${tag}`, ownerId: admin.id, stage: 'NEW', isQualified: null }, admin);
+    const fresh = await saveCustomer({email:crypto.randomUUID()+'@example.test', name: `Fresh ${tag}`, ownerId: admin.id, stage: 'NEW', isQualified: null }, admin);
     assert.equal(await qualified(fresh.id), null, 'earlier stages stay 待判断');
 
     // 已发目录 recorded as a business fact.

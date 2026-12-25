@@ -15,7 +15,7 @@ export type LinkCandidate = Jsonify<Awaited<ReturnType<typeof linkCandidates>>>[
 export type TemplateList = { status: 'CONNECTED' | 'NOT_CONNECTED'; templates: ApprovedTemplate[]; suggestion: { templateId: string } | null; fills: Record<string, VariableFill[]>;
   /** The script the rotation assigned for the next touch, when it is a registered template. */
   outreach?: { position: string; scriptCode: string; templateId: string | null } | null };
-export type Filter = 'all' | 'unread' | 'awaiting' | 'unmatched' | 'pending' | 'todo';
+export type Filter = 'follow'|'all' | 'unread' | 'awaiting' | 'unmatched' | 'pending' | 'todo';
 export type TagView = { id: string; name: string; color: string };
 /** A message's Chinese: machine translation, or what the salesperson wrote before translating (ORIGINAL). */
 export type Translation = { kind: string; text: string };

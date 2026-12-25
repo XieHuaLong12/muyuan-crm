@@ -89,27 +89,21 @@ export async function resolveContact(input: { leadId?: string; phones?: string[]
       if (legacy.length < 200) break;
       cursor = legacy[legacy.length - 1].id;
     }
-    if (ids.length) return resolution(ids, kind);
+    if (ids.length) return kind==='EMAIL'?{status:'AMBIGUOUS',method:'EMAIL',customerIds:[...new Set(ids)]}:resolution(ids, kind);
   }
   return { status: 'UNMATCHED', customerIds: [], method: 'NONE' };
 }
 
-/**
- * Like resolveContact, but only among customers still in the customer center: a number whose only owner was
- * deleted (moved to the recycle bin) counts as unknown, and one shared with a deleted record still matches.
- */
+// A recycle-bin match or a shared email is a conflict, never a fresh identity.
 export async function resolveActiveContact(input: { phones?: string[]; email?: string }, tx: Client = db): Promise<ContactResolution> {
-  const resolved = await resolveContact(input, tx);
-  const ids = resolved.status === 'MATCHED' ? [resolved.customerId] : resolved.customerIds;
-  if (!ids.length) return resolved;
-  const active = await tx.customer.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true } });
-  if (!active.length) return { status: 'UNMATCHED', customerIds: [], method: 'NONE' };
-  return resolution(active.map(c => c.id), resolved.method === 'NONE' ? 'PHONE' : resolved.method);
+  const r=await resolveContact(input,tx);
+  if(r.status!=='MATCHED')return r;
+  return await tx.customer.count({where:{id:r.customerId,deletedAt:null}})?r:{status:'AMBIGUOUS',customerIds:[r.customerId],method:r.method};
 }
 
 type LeadInput = Omit<Prisma.CustomerLeadAttributionUncheckedCreateInput, 'id' | 'createdAt' | 'updatedAt'>;
 /** A lead never changes its Customer silently, including after import or retry. */
-export async function recordLeadAttribution(tx: Client, input: LeadInput, additionalPhones: {raw: string; normalized: string}[] = []) {
+export async function recordLeadAttribution(tx: Client, input: LeadInput, additionalPhones: {raw: string; normalized: string}[] = [], historical=false) {
   if(input.customerId){
     if(input.phoneE164)await tx.contactIdentity.upsert({where:{customerId_kind_normalized:{customerId:input.customerId,kind:'PHONE',normalized:input.phoneE164}},create:{customerId:input.customerId,kind:'PHONE',normalized:input.phoneE164,rawValue:input.phoneRaw||input.phoneE164,source:`META_${input.source}`},update:{}});
     // A form may contain different phone and WhatsApp numbers. Keep both as historical aliases.
@@ -123,7 +117,7 @@ export async function recordLeadAttribution(tx: Client, input: LeadInput, additi
   if (existing?.customerId && input.customerId && existing.customerId !== input.customerId) throw new Error('同一 Meta Lead 已关联其他客户，必须人工核对');
   if (!existing) {
     const lead=await tx.customerLeadAttribution.create({data:input});
-    await leadFeedback(tx,lead);
+    if(!historical)await leadFeedback(tx,lead);
     return lead;
   }
   const enrich: Prisma.CustomerLeadAttributionUncheckedUpdateInput = {};
@@ -132,7 +126,7 @@ export async function recordLeadAttribution(tx: Client, input: LeadInput, additi
   }
   if (!existing.customerId && input.customerId) Object.assign(enrich, { customerId: input.customerId, status: input.status, matchMethod: input.matchMethod, confidence: input.confidence });
   const lead=await tx.customerLeadAttribution.update({ where: { id: existing.id }, data: enrich });
-  await leadFeedback(tx,lead);
+  if(!historical)await leadFeedback(tx,lead);
   return lead;
 }
 

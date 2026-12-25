@@ -1,6 +1,7 @@
 'use client';
 import {useAssistantContext} from './assistant/context';
 import { useState } from 'react';
+import {CrmPanel} from './crm-panel';
 import Link from 'next/link';
 import { IdentityTimeline } from '@/components/bos/IdentityTimeline';
 import { QuotationPanel } from './workspace/QuotationPanel';
@@ -33,6 +34,7 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
   return (
     <>
       <Link className="back" href={backHref}>← 返回客户列表</Link>
+      <details className="v-detail"><summary>客户档案 · 渠道、询盘、企业、待办与变更记录</summary><CrmPanel key={c.id} id={c.id} full admin={boot.user.role==='ADMIN'} tz={boot.settings.timezone} onChanged={onChanged}/></details>
       <div className="detail-heading">
         <div className="customer-link">
           <span className="avatar large">{c.name[0]}</span>

@@ -68,7 +68,7 @@ export async function messageAnalytics(user: Actor, query: Query = {}, now = new
 
   const [rows, effective, people, countryRows] = await Promise.all([
     db.whatsAppMessage.findMany({
-      where: { customer: customerWhere, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING'] }, sentAt: { gte: loadStart, lt: loadEnd } },
+      where: { customer: customerWhere, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] }, sentAt: { gte: loadStart, lt: loadEnd } },
       select: { id: true, customerId: true, direction: true, sentAt: true, messageType: true, requestId: true, sentById: true },
       orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
     }),

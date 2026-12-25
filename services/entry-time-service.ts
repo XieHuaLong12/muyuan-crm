@@ -7,7 +7,7 @@ import { ENTRY_CHANNELS, ENTRY_TIME_SOURCE, customerZone, entryChannel, entryLab
 import { stages } from '@/lib/constants';
 
 const MINUTE = 60_000, DAY = 86_400_000;
-const SENT = { notIn: ['FAILED', 'PENDING'] };
+const SENT = { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] };
 
 export async function workHoursSettings() {
   const s = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true } });

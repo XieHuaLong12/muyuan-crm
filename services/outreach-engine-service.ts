@@ -56,7 +56,7 @@ const loadScripts = (client: Tx | typeof db) => client.outreachScript.findMany({
   content: true, status: true, templateName: true, buttonQualities: true, firstSentAt: true }, orderBy: { code: 'asc' } });
 
 async function loadMessages(client: Tx | typeof db, customerId: string) {
-  const rows = await client.whatsAppMessage.findMany({ where: { customerId, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING'] } },
+  const rows = await client.whatsAppMessage.findMany({ where: { customerId, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
     select: { id: true, direction: true, sentAt: true, content: true, messageType: true, requestId: true, sentById: true, source: true, providerAccountId: true },
     orderBy: [{ sentAt: 'asc' }, { id: 'asc' }] });
   const templates = rows.filter(r => r.messageType.toUpperCase() === 'TEMPLATE').map(r => r.id);

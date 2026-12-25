@@ -70,7 +70,7 @@ export async function customerAnalytics(user: Actor, query: Query = {}, now = ne
     // The ad a customer first came from: a lead form or a click-to-WhatsApp chat.
     db.customerLeadAttribution.findMany({ where: { customerId: { in: [...all, ...before].map(c => c.id) } }, orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
       select: { customerId: true, campaignId: true, campaignName: true, adsetId: true, adsetName: true, adId: true, adName: true } }),
-    db.whatsAppMessage.findMany({ where: { customerId: { in: effective.slice(0, PEOPLE_LIMIT * 2).map(c => c.id) }, status: { notIn: ['FAILED', 'PENDING'] } },
+    db.whatsAppMessage.findMany({ where: { customerId: { in: effective.slice(0, PEOPLE_LIMIT * 2).map(c => c.id) }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
       orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], distinct: ['customerId'], select: { customerId: true, sentAt: true, direction: true } }),
   ]);
   const nameOf = new Map(people.map(person => [person.id, person.name]));

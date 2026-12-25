@@ -1,3 +1,4 @@
+import { bindSend } from './crm-reply-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -181,7 +182,7 @@ export async function listTemplates(user: Actor, input: unknown) {
     outreach: assigned ? { position: customer.outreachNext, scriptCode: assigned.script.code, templateId: rotated?.id ?? null } : null };
 }
 
-export const templateSendSchema = z.object({ customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
+export const templateSendSchema = z.object({ conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
   params: z.array(z.string().trim().min(1, '请填写模板中的每个变量').max(1000)).max(20).default([]), requestId: z.string().uuid() });
 
 export async function sendTemplateMessage(input: unknown, user: Actor) {
@@ -194,24 +195,24 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   const content = renderTemplate(template.body, v.params);
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId: v.requestId } });
   if (existing) {
-    if (existing.customerId !== v.customerId || existing.content !== content) throw new HttpError(409, '发送请求编号已使用');
+    if (existing.sentById!==user.id||(v.conversationId&&existing.conversationId!==v.conversationId)||existing.sendTemplateId!==v.templateId || existing.customerId !== v.customerId || existing.content !== content) throw new HttpError(409, '发送请求编号已使用');
     return { message: existing };
   }
   const provider = 'gupshup', providerAccountId = gupshupSource()!, source = normalizeWhatsApp(providerAccountId);
-  const destination = await recipientNumber(customer, provider, providerAccountId);
+  const destination = await recipientNumber(customer, provider, providerAccountId,v.conversationId);
   if (customer.whatsappOptInStatus === 'OPTED_OUT') throw new HttpError(409, '客户已明确退订，请先人工核对后续沟通许可');
   // Outside the window a template is a touch: 24 hours apart, at most two before the customer answers, none after a stop.
   await (await import('./outreach-engine-service')).outreachSendGuard(v.customerId, 'TEMPLATE');
 
   let message;
   try {
-    message = await db.whatsAppMessage.create({ data: { customerId: v.customerId, requestId: v.requestId, waId: destination, source: provider, providerAccountId,
+    message = await bindSend(user,{ customerId: v.customerId, requestId: v.requestId, waId: destination, source: provider, providerAccountId,
       sourcePhone: canonicalPhone(source, undefined, true), destinationPhone: canonicalPhone(destination, undefined, true), direction: 'OUTBOUND', sender: source, sentById: user.id, content,
-      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) } });
+      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId: v.requestId } });
-      if (duplicate.customerId !== v.customerId || duplicate.content !== content) throw new HttpError(409, '发送请求编号已使用');
+      if (duplicate.sentById!==user.id||(v.conversationId&&duplicate.conversationId!==v.conversationId)||duplicate.sendTemplateId!==v.templateId || duplicate.customerId !== v.customerId || duplicate.content !== content) throw new HttpError(409, '发送请求编号已使用');
       return { message: duplicate };
     }
     throw error;

@@ -21,6 +21,26 @@ model User {
  viewPreferences UserViewPreference[]
 }
 model Customer {
+ remarkName String?
+ gender String? @db.VarChar(32)
+ avatarUrl String? @db.VarChar(512)
+ province String?
+ address String? @db.Text
+ preferredLanguage String?
+ preferredChannel String? @db.VarChar(40)
+ contactTimezone String? @db.VarChar(80)
+ jobTitle String?
+ companyId String?
+ company CrmCompany? @relation(fields: [companyId],references:[id],onDelete:SetNull)
+ companyPrimary Boolean @default(false)
+ manualFields Json?
+ historyState String? @db.VarChar(24)
+ manualContactAt DateTime?
+ crmChannels CrmChannel[]
+ crmConflicts CrmConflict[]
+ replyItems CrmInbound[]
+ @@index([companyId])
+ @@index([historyState,createdAt])
  id String @id @default(cuid())
  name String
  companyName String @default("")
@@ -170,7 +190,7 @@ model FollowUp {
  customerId String
  customer Customer @relation(fields: [customerId], references: [id])
  type String
- content String
+ content String @db.Text
  followUpAt DateTime
  nextFollowUpAt DateTime?
  createdBy String
@@ -257,6 +277,7 @@ model SalesTarget {
  updatedAt DateTime @updatedAt
 }
 model Setting {
+ crmPolicy Json?
  id String @id @default("system")
  companyName String @default("木远家具贸易")
  currency String @default("CNY")
@@ -301,6 +322,14 @@ model LeadSubmission {
 }
 
 model WhatsAppMessage {
+ inboundItem CrmInbound?
+ sendKind String? @db.VarChar(32)
+ sendTemplateId String?
+ countsContact Boolean?
+ countsReply Boolean?
+ coversThrough Int?
+ confirmedAt DateTime?
+ @@index([conversationId,customerId,sentAt])
  id String @id @default(cuid())
  providerAccountId String? @db.VarChar(191)
  sourcePhone String? @db.VarChar(16)
@@ -2192,4 +2221,80 @@ model AssistantExport {
   expiresAt DateTime
   @@index([ownerId, createdAt])
   @@index([expiresAt, status])
+}
+
+
+// 序号是入库顺序，独立于供应商业务时间。每次发送只覆盖提交时可见的同会话入站。
+model CrmInbound {
+ seq Int @id @default(autoincrement())
+ messageId String @unique
+ message WhatsAppMessage @relation(fields:[messageId],references:[id],onDelete:Cascade)
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Cascade)
+ conversationId String
+ receivedAt DateTime
+ answeredBy String?
+ @@index([customerId,answeredBy,receivedAt])
+ @@index([conversationId,answeredBy,seq])
+}
+
+model CrmCompany {
+ id String @id @default(cuid())
+ name String
+ website String?
+ domain String?
+ country String?
+ address String? @db.Text
+ contacts Customer[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([domain])
+ @@index([name])
+}
+
+model CrmChannel {
+ id String @id @default(cuid())
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Cascade)
+ kind String @db.VarChar(32)
+ value String
+ normalized String
+ note String? @db.Text
+ source String
+ primaryContact Boolean @default(false)
+ valid Boolean @default(true)
+ available Boolean?
+ blocked Boolean @default(false)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([customerId,kind,normalized])
+ @@index([normalized,blocked])
+}
+
+model CrmConflict {
+ id String @id @default(cuid())
+ customerId String
+ customer Customer @relation(fields:[customerId],references:[id],onDelete:Cascade)
+ field String @db.VarChar(40)
+ before String @db.Text
+ incoming String @db.Text
+ eventKey String
+ occurredAt DateTime
+ resolution String?
+ decidedBy String?
+ updatedAt DateTime @updatedAt
+ @@unique([customerId,eventKey,field])
+ @@index([customerId,resolution])
+}
+
+model CrmReview {
+ id String @id @default(cuid())
+ key String @unique
+ reason String
+ payload Json
+ actorId String
+ status String @default("PENDING")
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([status,createdAt])
 }

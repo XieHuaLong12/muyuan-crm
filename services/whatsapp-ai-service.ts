@@ -94,11 +94,11 @@ function verifyTerms(reply:string,catalog:Awaited<ReturnType<typeof catalogFacts
     throw new HttpError(409,'草稿涉及未核实的价格、折扣或交期，请查看产品资料后手工回复');
 }
 
-export async function getConversation(customerId: string, user?: Actor) {
+export async function getConversation(customerId: string, user?: Actor, conversationId?:string) {
   const customer = await db.customer.findFirst({ where: { id: customerId, ...(user ? scope(user) : { deletedAt: null }) },
     include: { owner: { select: { name: true } },
       submissions: { orderBy: { ordinal: 'desc' }, take: 1, select: { raw: true } },
-      whatsappMessages: { where: { status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN'] } },
+      whatsappMessages: { where: { conversationId, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
         orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 20 } } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
   if (!customer.whatsappMessages.length) throw new HttpError(400, '暂无聊天记录，请先接收客户消息');
@@ -117,8 +117,8 @@ async function styleExamples(language: ScriptLanguage) {
  * check; whatever is still wrong after that is shown with the draft rather than hidden. `previous` asks for a
  * different version of a draft the salesperson did not take.
  */
-export async function generateWhatsAppReply(customerId: string, user: Actor, previous?: string, operationId:string=randomUUID(), managedOnly=false) {
-  const customer = await getConversation(customerId, user);
+export async function generateWhatsAppReply(customerId: string, user: Actor, previous?: string, operationId:string=randomUUID(), managedOnly=false, conversationId?:string) {
+  const customer = await getConversation(customerId, user, conversationId);
   const messages = [...customer.whatsappMessages].reverse();
   const context = {
     seller: { name: sellerName(customer.owner.name) },
@@ -136,7 +136,7 @@ export async function generateWhatsAppReply(customerId: string, user: Actor, pre
   const temperature = previous ? 0.9 : undefined;
   const draft = (context: object,step:string) => runAi({scene:'reply_draft',actorId:user.id,operationId:'reply:'+customerId+':'+operationId,step,
     systemPrompt:prompt,context,parse:value=>draftSchema.parse(value),temperature,managedOnly,
-    before:async()=>{await getConversation(customerId,user);}});
+    before:async()=>{await getConversation(customerId,user,conversationId);}});
   const customerWritesChinese = messages.some(m => m.direction === 'INBOUND' && CJK.test(m.content));
   let {data:result,meta} = await draft(context,'draft');
   let problems = draftProblems(result.reply, customerWritesChinese);
@@ -148,13 +148,13 @@ export async function generateWhatsAppReply(customerId: string, user: Actor, pre
   const models = await knownModels();
   const quoteItems = result.quoteItems.flatMap(item => { const model = models.get(item.model.trim().toLowerCase()); return model ? [{ model, quantity: item.quantity }] : []; });
   if(meta.configVersion>0)verifyTerms(result.reply,context.catalog);
-  await getConversation(customerId,user);
+  await getConversation(customerId,user,conversationId);
   return { meta,model:meta.model,language:customer.language,reply: result.reply, replyZh: result.replyZh, nextStep: result.nextStep, warnings: problems.map(p => p.zh),
     quoteItems, quoteHref: quoteItems.length ? `/products/quotes/new?customerId=${encodeURIComponent(customerId)}&items=${encodeURIComponent(quoteItems.map(i => `${i.model}:${i.quantity}`).join(','))}` : null,
     basedOnMessageId: customer.whatsappMessages[0].id };
 }
 
 export async function replyFromRequest(input:unknown,user:Actor){
-  const v=z.object({customerId:z.string().trim().min(1).max(191),previous:z.string().trim().max(4096).optional(),operationId:z.string().trim().min(1).max(128).optional()}).strict().parse(input);
-  return generateWhatsAppReply(v.customerId,user,v.previous||undefined,v.operationId);
+  const v=z.object({customerId:z.string().trim().min(1).max(191),conversationId:z.string().trim().min(1).max(191).optional(),previous:z.string().trim().max(4096).optional(),operationId:z.string().trim().min(1).max(128).optional()}).strict().parse(input);
+  return generateWhatsAppReply(v.customerId,user,v.previous||undefined,v.operationId,false,v.conversationId);
 }

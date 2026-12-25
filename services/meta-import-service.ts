@@ -105,7 +105,7 @@ async function classify(rows:MetaRow[],decisions:Record<string,MetaDecision>,cli
   seen.add(row.key);
   const v=row.values;
   if(row.warnings.some(w=>w.startsWith('阻止：'))){row.status='INVALID';row.reason='请补充或修正必填字段后重新预览';continue;}
-  const p=phones(v),e=email(v.email);
+  const p=phones({...v,countryCode:/^[a-z]{2}$/i.test(v.country)?v.country:undefined}),e=email(v.email);
   const phoneMatches=candidates.filter(c=>p.some(n=>c.phones.includes(n)));
   const exact=phoneMatches.length?phoneMatches:candidates.filter(c=>e&&c.emails.includes(e));
   const weak=exact.length?[]:candidates.filter(c=>p.some(n=>c.phones.some(m=>Math.min(n.length,m.length)>=8&&n.slice(-8)===m.slice(-8)))||v.name&&normHeader(c.name)===normHeader(v.name));
@@ -116,12 +116,12 @@ async function classify(rows:MetaRow[],decisions:Record<string,MetaDecision>,cli
   if(decision?.action==='link'){
    target=matches.find(c=>c.id===decision.customerId&&!c.deleted);
    if(!target){row.status='SUSPECT';row.reason='选中的客户不再匹配或已删除，请重新核对';continue;}
-  }else if(decision?.action!=='create'&&exact.length===1&&!exact[0].deleted)target=exact[0];
+  }else if(decision?.action!=='create'&&phoneMatches.length===1&&exact.length===1&&!exact[0].deleted)target=exact[0];
   if(target){
    row.status='REPEAT';row.reason='联系方式匹配，追加留资历史，保留客户原资料';row.targetId=target.id;row.ordinal=++target.ordinal;
    target.phones=[...new Set([...target.phones,...p])];if(e&&!target.emails.includes(e))target.emails.push(e);
-  }else if(decision?.action!=='create'&&(matches.length||!p.length&&!e)){
-   row.status='SUSPECT';row.reason=matches.some(c=>c.deleted)?'匹配到回收站客户，请先恢复或明确作为不同客户处理':exact.length>1?'联系方式对应多个客户，请选择正确客户':matches.length?'仅姓名或电话号码尾号相似，请人工核对':'缺少可查重的联系方式，请补充或明确作为新客户';
+  }else if((decision?.action!=='create'&&matches.length)||(!p.length&&!e)){
+   row.status='SUSPECT';row.reason=matches.some(c=>c.deleted)?'匹配到回收站客户，请先恢复或明确作为不同客户处理':exact.length>1?'联系方式对应多个客户，请选择正确客户':exact.length?'仅邮箱命中，请人工核对':matches.length?'仅姓名或电话号码尾号相似，请人工核对':'缺少可查重的联系方式，请补充或明确作为新客户';
   }else{
    row.status='NEW';row.ordinal=1;row.reason=decision?.action==='create'?'已人工确认作为不同的新客户':'未发现匹配客户';
    candidates.push({id:`row:${row.row}`,name:v.name,companyName:v.companyName,phones:p,emails:e?[e]:[],deleted:false,ordinal:1});
@@ -193,7 +193,7 @@ export function commitMeta(input:unknown,user:Actor){
  commitQueue=next.catch(()=>undefined);return next;
 }
 async function executeCommitMeta(input:unknown,user:Actor){
- admin(user);const v=z.object({token:z.string().uuid(),rows:z.array(z.number().int()).min(1).max(500),confirmed:z.literal(true),allowPendingTranslation:z.boolean().default(false),ownerId:z.string().max(191).default('')}).parse(input);
+ admin(user);const v=z.object({token:z.string().uuid(),rows:z.array(z.number().int()).min(1).max(500),confirmed:z.literal(true),historical:z.boolean().default(false),allowPendingTranslation:z.boolean().default(false),ownerId:z.string().max(191).default('')}).parse(input);
  const existing=await db.metaImportRun.findUnique({where:{id:v.token}});if(existing){if(existing.userId!==user.id)throw new HttpError(403,'无权使用此预览');return existing.resultPayload??JSON.parse(existing.result);}
  const draft=drafts.get(v.token);if(!draft||draft.expires<Date.now())throw new HttpError(409,'预览已过期或服务已重启，请重新上传预览');if(draft.userId!==user.id)throw new HttpError(403,'无权使用此预览');
  const selected=new Set(v.rows),rows=draft.preview.rows.filter(r=>selected.has(r.row));
@@ -216,11 +216,14 @@ async function executeCommitMeta(input:unknown,user:Actor){
    if(customerId?.startsWith('row:'))customerId=newIds.get(customerId);
    if(row.status==='REPEAT'&&!customerId)throw new HttpError(400,'同文件中的首次留资未选中，请同时选择首次留资行');
    if(row.status==='NEW'){const importedStage=stageCodes[f.stage]??'NEW';const importedPurchaseType=purchaseCodes[f.customerType]??'OTHER';const intake=v.ownerId?{ownerId:v.ownerId,pending:false,explicit:true}:await assignment.resolveIntakeOwner(tx);
-    const c=await tx.customer.create({data:{name:f.name,companyName:f.companyName,...withPhoneCountry({phone:f.phone,whatsapp:f.whatsapp,country:f.country}),whatsappNormalized:normalizePhone(f.whatsapp),email:f.email,city:f.city,source:f.source,sourceDetail:[f.adName,f.campaignName,f.formName].filter(Boolean).join(' · '),productInterest:f.productInterest,productModel:f.productModel,purchaseType:importedPurchaseType,quantity:(q=>q?.exact?q.min:null)(quantityOf(f.quantity)),inquiryAt:sourceInstant(Object.entries(row.original).find(([header])=>draft.preview.mapping[header]==='inquiryAt')?.[1])||parseInquiryDate(f.inquiryAt,settings.timezone),ownerId:intake.ownerId,currency:settings.currency,stage:importedStage,stageSource:f.stage?'HUMAN':'SYSTEM',isQualified:importedStage==='INVALID'?false:stageQualifies(importedStage)?true:null,notes:[f.salesMarket&&`销售市场：${f.salesMarket}`,f.concerns&&`关注点：${f.concerns}`,f.notes].filter(Boolean).join('\n')}});
+    const c=await tx.customer.create({data:{name:f.name,companyName:f.companyName,historyState:v.historical?(f.stage?'IMPORTED':'REVIEW'):null,countryCode:/^[a-z]{2}$/i.test(f.country)?f.country.toUpperCase():'',...withPhoneCountry({phone:f.phone,whatsapp:f.whatsapp,country:f.country}),whatsappNormalized:normalizePhone(f.whatsapp),email:f.email,city:f.city,source:f.source,sourceDetail:[f.adName,f.campaignName,f.formName].filter(Boolean).join(' · '),productInterest:f.productInterest,productModel:f.productModel,purchaseType:importedPurchaseType,quantity:(q=>q?.exact?q.min:null)(quantityOf(f.quantity)),inquiryAt:sourceInstant(Object.entries(row.original).find(([header])=>draft.preview.mapping[header]==='inquiryAt')?.[1])||parseInquiryDate(f.inquiryAt,settings.timezone),ownerId:intake.ownerId,currency:settings.currency,stage:importedStage,stageSource:f.stage?'HUMAN':'SYSTEM',isQualified:importedStage==='INVALID'?false:stageQualifies(importedStage)?true:null,notes:[f.salesMarket&&`销售市场：${f.salesMarket}`,f.concerns&&`关注点：${f.concerns}`,f.notes].filter(Boolean).join('\n')}});
     customerId=c.id;newIds.set(`row:${row.row}`,c.id);result.created++;
     await tx.stageHistory.create({data:{customerId,changedBy:user.id,toStage:importedStage,note:'CSV 智能导入'}});
-    await assignment.enterIntake(tx,customerId,user.id,intake,'CSV 智能导入');
-   }else{const old=await tx.customer.findUniqueOrThrow({where:{id:customerId!}});const importedStage=f.stage?stageCodes[f.stage]:undefined;const importedPurchaseType=f.customerType?purchaseCodes[f.customerType]:undefined;const stageChanged=!!importedStage&&old.stage!==importedStage;const purchaseTypeChanged=!!importedPurchaseType&&old.purchaseType!==importedPurchaseType;if(stageChanged||purchaseTypeChanged||importedStage&&old.stageSource!=='HUMAN')await tx.customer.update({where:{id:customerId!},data:{...(importedStage?{stageSource:'HUMAN'}:{}),...(stageChanged?{stage:importedStage,isQualified:importedStage==='INVALID'?false:stageQualifies(importedStage!)?true:old.stage==='INVALID'?null:old.isQualified}:{}),...(purchaseTypeChanged?{purchaseType:importedPurchaseType}:{})}});if(stageChanged)await tx.stageHistory.create({data:{customerId:customerId!,fromStage:old.stage,toStage:importedStage!,changedBy:user.id,note:'CSV 智能导入同步阶段'}});result.repeated++;}
+    if(!v.historical)await assignment.enterIntake(tx,customerId,user.id,intake,'CSV 智能导入');
+   }else{
+    await (await import('./crm-fields-service')).enrichLead(tx,customerId!,{...f},row.key,parseInquiryDate(f.inquiryAt,settings.timezone));
+    const old=await tx.customer.findUniqueOrThrow({where:{id:customerId!}});
+    const importedStage=!v.historical&&old.stageSource!=='HUMAN'&&old.stage!=='WON'&&f.stage?stageCodes[f.stage]:undefined;const importedPurchaseType=!v.historical&&old.stageSource!=='HUMAN'&&f.customerType?purchaseCodes[f.customerType]:undefined;const stageChanged=!!importedStage&&old.stage!==importedStage;const purchaseTypeChanged=!!importedPurchaseType&&old.purchaseType!==importedPurchaseType;if(stageChanged||purchaseTypeChanged||importedStage&&old.stageSource!=='HUMAN')await tx.customer.update({where:{id:customerId!},data:{...(importedStage?{stageSource:'HUMAN'}:{}),...(stageChanged?{stage:importedStage,isQualified:importedStage==='INVALID'?false:stageQualifies(importedStage!)?true:old.stage==='INVALID'?null:old.isQualified}:{}),...(purchaseTypeChanged?{purchaseType:importedPurchaseType}:{})}});if(stageChanged)await tx.stageHistory.create({data:{customerId:customerId!,fromStage:old.stage,toStage:importedStage!,changedBy:user.id,note:'CSV 智能导入同步阶段'}});result.repeated++;}
    const previous=await tx.leadSubmission.aggregate({where:{customerId:customerId!},_max:{ordinal:true}});
    const ordinal=row.status==='NEW'?1:Math.max(1,previous._max.ordinal??1)+1;
    if(ordinal!==row.ordinal)throw new HttpError(400,'同一客户的多次留资请按顺序选中，包含更早的留资行，以保持编号与预览一致');
@@ -231,7 +234,7 @@ async function executeCommitMeta(input:unknown,user:Actor){
      occurredAt:sourceInstant(Object.entries(row.original).find(([header])=>draft.preview.mapping[header]==='inquiryAt')?.[1])||parseInquiryDate(f.inquiryAt,settings.timezone),
      phoneRaw:f.whatsapp||f.phone,phoneE164:canonicalPhone(f.whatsapp||f.phone,undefined,true),emailNormalized:canonicalEmail(f.email),platform:f.source||null,
      accountId:original('account_id'),campaignId:original('campaign_id'),campaignName:f.campaignName||null,adsetId:original('adset_id'),adsetName:original('adset_name'),adId:original('ad_id'),adName:f.adName||null,creativeId:original('creative_id'),creativeName:original('creative_name'),formId:f.formId?.replace(/^f:/i,'')||null,formName:f.formName||null,source:'CSV',answers:row.original},
-     [f.phone,f.whatsapp].flatMap(raw=>{const normalized=canonicalPhone(raw,undefined,true);return normalized?[{raw,normalized}]:[];}));
+     [f.phone,f.whatsapp].flatMap(raw=>{const normalized=canonicalPhone(raw,/^[a-z]{2}$/i.test(f.country)?f.country:undefined,true);return normalized?[{raw,normalized}]:[];}),v.historical);
    result.customerIds.push(customerId!);
   }
   await tx.metaImportRun.create({data:{id:v.token,userId:user.id,result:JSON.stringify(result).length<=191?JSON.stringify(result):JSON.stringify({...result,customerIds:[]}),resultPayload:result}});

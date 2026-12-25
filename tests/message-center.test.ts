@@ -49,6 +49,8 @@ test('received photos, voice notes, videos and documents are copied into storage
   const storage = await mkdtemp(path.join(tmpdir(), 'inbox-media-'));
   const marker = randomUUID().slice(0, 8), phone = `+3361${String(Date.now()).slice(-7)}`;
   await withEnv({ GUPSHUP_SOURCE_NUMBER: business, GUPSHUP_APP_NAME: 'INBOX_TEST', GUPSHUP_API_KEY: 'inbox-key', MEDIA_STORAGE_DIR: storage }, async () => {
+    // CRM-008: ordinary inbound traffic requires a known identity.
+    await db.customer.create({data:{ownerId:(await db.user.findFirstOrThrow({where:{role:'ADMIN'}})).id,name:'Confirmed test buyer',phoneE164:phone,whatsapp:phone,whatsappNormalized:phone.slice(1)}});
     const requests: string[] = [];
     t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
       const url = String(input); requests.push(url);
@@ -226,6 +228,8 @@ test('templates: approved list read from Gupshup, variables required, sent by a 
   const marker = randomUUID().slice(0, 8), phone = `+3368${String(Date.now()).slice(-7)}`;
   const admin = await db.user.findUniqueOrThrow({ where: { email: 'admin@example.com' } }), actor = actorOf(admin);
   await withEnv({ GUPSHUP_SOURCE_NUMBER: business, GUPSHUP_APP_NAME: 'INBOX_TEST', GUPSHUP_API_KEY: 'inbox-key', GUPSHUP_APP_ID: '' }, async () => {
+    // CRM-008: ordinary inbound traffic requires a known identity.
+    await db.customer.create({data:{ownerId:(await db.user.findFirstOrThrow({where:{role:'ADMIN'}})).id,name:'Confirmed test buyer',phoneE164:phone,whatsapp:phone,whatsappNormalized:phone.slice(1)}});
     await ingestWhatsAppWebhook(v2(`tpl-${marker}`, phone, 'text', { text: 'Hello' }, Date.now() - 3 * 86400000));
     const customer = await db.customer.findFirstOrThrow({ where: { whatsappNormalized: phone.slice(1) } });
     try {
@@ -264,7 +268,7 @@ test('templates: approved list read from Gupshup, variables required, sent by a 
   });
 });
 
-test('inbound numbers: "+" optional, deleted customers ignored, waiting messages re-matched into new customers', async () => {
+test('inbound numbers: "+" optional, recycle-bin hits and pending messages require explicit review (CRM-008/027)', async () => {
   const digits = () => `86158${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
   const typed = digits(), retired = digits(), waiting = digits();
   const admin = await db.user.findUniqueOrThrow({ where: { email: 'admin@example.com' } }), actor = actorOf(admin);
@@ -279,17 +283,16 @@ test('inbound numbers: "+" optional, deleted customers ignored, waiting messages
       assert.equal(first.createdCustomers, 0); assert.equal(first.matchedCustomers, 1);
       assert.equal((await db.whatsAppMessage.findUniqueOrThrow({ where: { waMessageId: `typed-${typed}` } })).customerId, existing.id);
 
-      // A number whose only customer is in the recycle bin is a new customer, not a conflict.
+      // CRM-027 supersedes the legacy new-customer expectation even on a single deleted match.
       const gone = await db.customer.create({ data: { name: 'Deleted earlier', ownerId: admin.id, whatsapp: `+${retired}`, whatsappNormalized: retired, phoneE164: `+${retired}`, contactKeysAt: new Date(), deletedAt: new Date() } });
       ids.push(gone.id);
       const second = await ingestWhatsAppWebhook(v2(`retired-${retired}`, retired, 'text', { text: 'Hi again' }));
-      assert.equal(second.createdCustomers, 1);
-      const fresh = await db.whatsAppMessage.findUniqueOrThrow({ where: { waMessageId: `retired-${retired}` } });
-      assert.notEqual(fresh.customerId, gone.id);
-      assert.equal((await db.customer.findUniqueOrThrow({ where: { id: fresh.customerId } })).deletedAt, null);
-      assert.equal(await recipientNumber(await db.customer.findUniqueOrThrow({ where: { id: fresh.customerId } }), 'gupshup', business), retired, 'replies are not blocked by the deleted record');
+      assert.equal(second.createdCustomers,0);
+      assert.equal(await db.whatsAppMessage.count({where:{waMessageId:`retired-${retired}`}}),0);
+      assert.equal(await db.whatsAppUnmatchedMessage.count({where:{peerPhone:'+'+retired,status:'PENDING'}}),1);
+      assert.ok((await db.customer.findUniqueOrThrow({where:{id:gone.id}})).deletedAt);
+      await assert.rejects(recipientNumber(gone,'gupshup',business),/身份不明确/);
 
-      // Messages that waited under the old rule are re-matched on request and open the 24-hour window.
       const old = await db.customer.create({ data: { name: 'Deleted too', ownerId: admin.id, whatsapp: `+${waiting}`, whatsappNormalized: waiting, phoneE164: `+${waiting}`, contactKeysAt: new Date(), deletedAt: new Date() } });
       ids.push(old.id);
       const sentAt = new Date(Date.now() - 60_000);
@@ -297,11 +300,15 @@ test('inbound numbers: "+" optional, deleted customers ignored, waiting messages
         conversationId: waiting, sourceMessageId: `waiting-${waiting}`, peerPhone: `+${waiting}`, peerName: 'Waiting buyer', direction: 'inbound', sentAt, content: 'Price please',
         attachments: JSON.stringify({ messageType: 'TEXT', raw: { id: `waiting-${waiting}`, type: 'text', payload: { text: 'Price please' } } }), reason: 'AMBIGUOUS' } });
       const retry = await retryUnmatchedNumbers(actor, {});
-      assert.ok(retry.createdCustomers >= 1); assert.ok(retry.imported >= 1);
-      const moved = await db.whatsAppMessage.findFirstOrThrow({ where: { sourceMessageId: `waiting-${waiting}` }, include: { customer: true, conversation: true } });
-      assert.equal(moved.customer.name, 'Waiting buyer'); assert.equal(moved.customer.deletedAt, null);
-      assert.equal(moved.conversation?.lastCustomerMessageAt?.getTime(), sentAt.getTime());
-      assert.equal(await db.whatsAppUnmatchedMessage.count({ where: { peerPhone: `+${waiting}`, status: 'PENDING' } }), 0);
+      assert.equal(retry.createdCustomers,0);
+      assert.equal(await db.whatsAppUnmatchedMessage.count({where:{peerPhone:'+'+waiting,status:'PENDING'}}),1);
+      await assert.rejects(linkUnmatchedNumber(actor,{key:'+'+waiting,action:'create'}),/回收站/);
+      const linked=await linkUnmatchedNumber(actor,{key:'+'+waiting,customerId:existing.id});
+      assert.equal(linked.linked,1);
+      const moved=await db.whatsAppMessage.findFirstOrThrow({where:{sourceMessageId:'waiting-'+waiting},include:{conversation:true}});
+      assert.equal(+moved.sentAt,+sentAt);
+      assert.equal(moved.conversation?.lastCustomerMessageAt,null,'no original provider timestamp cannot open a send window');
+      assert.equal(await db.whatsAppUnmatchedMessage.count({where:{peerPhone:'+'+waiting,status:'PENDING'}}),0);
       await assert.rejects(retryUnmatchedNumbers({ ...actor, role: 'SALES' }, {}), (e: { status?: number }) => e.status === 403);
     });
   } finally {

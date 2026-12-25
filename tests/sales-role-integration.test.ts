@@ -25,8 +25,8 @@ test('two sales, transferred customers, first contact, performance targets and r
     await assert.rejects(createUserAccount({name:'Blocked',email:'blocked@example.test',password:'role-test-password'},actorA),{status:403});
     await assert.rejects(salesAccounts(actorA),{status:403});
     await saveFirstContactPolicy({hours:4},admin);
-    const c=await saveCustomer({name:`Scope needle ${tag}`,ownerId:a.id},admin);customers.push(c.id);
-    const outside=await saveCustomer({name:`Scope needle other ${tag}`,ownerId:b.id},admin);customers.push(outside.id);
+    const c=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:`Scope needle ${tag}`,ownerId:a.id},admin);customers.push(c.id);
+    const outside=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:`Scope needle other ${tag}`,ownerId:b.id},admin);customers.push(outside.id);
     const deadline=await db.customer.findUniqueOrThrow({where:{id:c.id}});
     assert.ok(deadline.assignedAt&&deadline.firstContactDueAt);assert.equal(deadline.firstContactDueAt.getTime()-deadline.assignedAt.getTime(),4*3600000);
     assert.equal(await db.task.count({where:{customerId:c.id,automationKey:{startsWith:'first-contact:'},status:'TODO'}}),1);
@@ -55,7 +55,7 @@ test('two sales, transferred customers, first contact, performance targets and r
     await updateTask(first.id,{status:'DONE'},actorB);
     assert.ok((await db.customer.findUniqueOrThrow({where:{id:c.id}})).firstContactAt);
     assert.ok(!(await salesQueue(actorB,{queue:'new'})).customers.some(row=>row.id===c.id));
-    const fact=await saveCustomer({name:'Recorded followup',ownerId:a.id},admin);customers.push(fact.id);
+    const fact=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:'Recorded followup',ownerId:a.id},admin);customers.push(fact.id);
     await addFollowUp(fact.id,{type:'PHONE',content:'Recorded first phone call',followUpAt:new Date().toISOString()},actorA);
     assert.equal(await db.task.count({where:{customerId:fact.id,status:{not:'DONE'},automationKey:{startsWith:'first-contact:'}}}),0);
     const month=dayKey(new Date(),originalPolicy.timezone).slice(0,7);
@@ -68,7 +68,7 @@ test('two sales, transferred customers, first contact, performance targets and r
     assert.equal(metrics.rows.length,1);assert.equal(metrics.rows[0].id,a.id);assert.equal(metrics.rows[0].revenue,'100.00');assert.equal(metrics.rows[0].completion,50);
     assert.equal((await salesPerformance(actorA,{month,currency:'EUR'})).rows[0].revenue,'0.00');
     assert.equal((await salesPerformance(actorB,{month,currency:'USD'})).rows[0].revenue,'0.00');
-    const expired=await saveCustomer({name:'Overdue first contact',ownerId:a.id},admin);customers.push(expired.id);
+    const expired=await saveCustomer({email:crypto.randomUUID()+'@example.test',name:'Overdue first contact',ownerId:a.id},admin);customers.push(expired.id);
     await db.customer.update({where:{id:expired.id},data:{firstContactDueAt:new Date(Date.now()-1000)}});
     const focus=await firstContactFocus(actorA);assert.equal(focus.overdue,1);
     const generated=await db.task.findFirstOrThrow({where:{customerId:expired.id,automationKey:{startsWith:'first-contact:'}}});
@@ -78,7 +78,7 @@ test('two sales, transferred customers, first contact, performance targets and r
     const oldToken=token(a.id,0);assert.ok(await sessionUser(oldToken));
     await updateSalesAccount(a.id,{action:'status',isActive:false,sessionVersion:0},admin);
     assert.equal(await sessionUser(oldToken),null);
-    await assert.rejects(saveCustomer({name:'Disabled owner',ownerId:a.id},admin),{status:400});
+    await assert.rejects(saveCustomer({email:crypto.randomUUID()+'@example.test',name:'Disabled owner',ownerId:a.id},admin),{status:400});
     await assert.rejects(updateSalesAccount(a.id,{action:'status',isActive:true,sessionVersion:0},admin),{status:409});
     await updateSalesAccount(a.id,{action:'status',isActive:true,sessionVersion:1},admin);
     assert.equal(await sessionUser(oldToken),null);const renewed=token(a.id,2);assert.ok(await sessionUser(renewed));
