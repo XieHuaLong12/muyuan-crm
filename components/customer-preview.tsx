@@ -1,11 +1,13 @@
 'use client';
+import { LeadNotes } from './lead-notes';
+import { choiceText, purchaseLabel } from '@/lib/lead-presentation';
 import { useEffect, useRef, useState } from 'react';
 import { Journey } from './insights/Journey';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { ArrowRight, Mail, MessageCircle, MessageSquare, Phone, UserRound, X } from 'lucide-react';
 import { api, dateText, money } from '@/lib/client';
-import { followTypes, purchases, sources } from '@/lib/constants';
+import { followTypes, sources } from '@/lib/constants';
 import { inquiryDate } from '@/lib/customer-date';
 import type { Customer, CustomerPreview as PreviewData } from '@/lib/types';
 import { Badge, Due, GradeChip } from './customer-table';
@@ -75,8 +77,8 @@ export function CustomerPreview({ customer: row, tz, revision, autoFocus, onClos
     ['WhatsApp', or(number?.display ?? c.whatsapp)],
     ['电话', or(c.phone)],
     ['邮箱', or(c.email)],
-    ['意向产品', or([c.productInterest, c.productModel].filter(Boolean).join(' · '))],
-    ['采购类型', or(purchases[c.purchaseType as keyof typeof purchases] ?? c.purchaseType)],
+    ['意向产品', or([choiceText(c.productInterest), c.productModel].filter(Boolean).join(' · '))],
+    ['采购类型', purchaseLabel(c)],
     ['采购数量', or(c.quantity || null)],
     ['预计金额', money(c.estimatedOrderValue, c.currency)],
     ['询盘日期', new Date(inquiryDate(c)).toLocaleDateString('zh-CN', { timeZone: tz })],
@@ -154,7 +156,7 @@ export function CustomerPreview({ customer: row, tz, revision, autoFocus, onClos
         </details>
         <details className="customer-preview-section" open>
           <summary>备注</summary>
-          <p className="customer-preview-notes">{c.notes || <span className="muted">暂无备注</span>}</p>
+          <LeadNotes notes={c.notes} source={c.source}/>
         </details>
         {c.aiSummary && (
           <section className="bos-drawer-ai">

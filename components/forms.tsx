@@ -1,4 +1,5 @@
 'use client';
+import { effectivePurchase, leadNotes, choiceText } from '@/lib/lead-presentation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -28,11 +29,15 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
   const admin = boot.user.role === 'ADMIN';
   // Salespeople keep where and when a lead came from; administrators may correct it.
   const lockedOrigin = !!customer && !admin;
+  const noteParts = leadNotes(customer?.notes,customer?.source);
+  const displayType = customer ? effectivePurchase(customer) : '';
   const tz = boot.settings.timezone;
   const { register, handleSubmit, setValue, watch, formState: { errors, isSubmitting } } = useForm<z.input<typeof customerSchema>>({
     resolver: zodResolver(customerSchema),
     defaultValues: customer ? {
       ...customer,
+      notes:noteParts.manual, purchaseType:displayType,
+      productInterest:choiceText(customer.productInterest),purchaseTimeline:choiceText(customer.purchaseTimeline),
       inquiryAt: formatInTimeZone(inquiryDate(customer), tz, 'yyyy-MM-dd'),
       currency: customer.currency as 'CNY' | 'USD' | 'EUR',
       estimatedOrderValue: Number(customer.estimatedOrderValue),
@@ -48,6 +53,13 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
   const submit = handleSubmit(async values => {
     setError('');
     try {
+      if(customer) {
+        if(values.notes===noteParts.manual) values.notes=customer.notes;
+        else if(noteParts.archive) values.notes=[noteParts.archive,values.notes].filter(Boolean).join('\n');
+        if(values.purchaseType===displayType) values.purchaseType=customer.purchaseType;
+        if(values.productInterest===choiceText(customer.productInterest)) values.productInterest=customer.productInterest;
+        if(values.purchaseTimeline===choiceText(customer.purchaseTimeline)) values.purchaseTimeline=customer.purchaseTimeline;
+      }
       const c = await api<Customer>(`customers${customer ? `/${customer.id}` : ''}`, customer ? 'PUT' : 'POST', values);
       onSaved(c.id);
     } catch (e) {

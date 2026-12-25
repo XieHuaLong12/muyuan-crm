@@ -7,7 +7,8 @@ import { gradeUngradedLeads } from './lead-grade-service';
 import { Actor,HttpError,requireAdmin } from '@/lib/auth';
 import { dayKey } from '@/lib/time';
 import { parseInquiryDate } from '@/lib/customer-date';
-import { buyerTypeOf, quantityOf } from '@/lib/lead-answers';
+import { manualPurchase } from '@/lib/lead-presentation';
+import { buyerTypeOf, personalBuyerAnswer, quantityOf } from '@/lib/lead-answers';
 import { purchases, stageQualifies } from '@/lib/constants';
 import { metaFields,identifyHeader,parseMetaCsv,normHeader,MetaField,MetaValues,MetaRow,MetaPreview,MetaDecision } from '@/lib/meta-import';
 import { normalizePhone } from './customer-service';
@@ -29,10 +30,10 @@ const scientific=(s:string)=>/^\d[\d.]*e[+-]?\d+$/i.test(s.replace(/^[pl]:/i,'')
 
 const importedStageLabels:Record<string,string>={'new':'新客户','new_customer':'新客户','contacted':'已联系','replied':'已回复','catalogue_sent':'已回复','catalog_sent':'已回复','style_confirmed':'已确认需求','needs_confirmed':'已确认需求','quoted':'已报价','follow_up':'跟进中','won':'已成交','not_needed_now':'暂不需要','paused':'暂不需要','invalid_lead':'无效客户','新客户':'新客户','已联系':'已联系','已回复':'已回复','已发目录':'已回复','已发送目录':'已回复','已确认款式':'已确认需求','已确认需求':'已确认需求','已报价':'已报价','跟进中':'跟进中','已成交':'已成交','暂不需要':'暂不需要','无效客户':'无效客户'};
 const stageCodes:Record<string,string>={'新客户':'NEW','已联系':'CONTACTED','已回复':'REPLIED','已确认需求':'NEEDS_CONFIRMED','已报价':'QUOTED','跟进中':'FOLLOW_UP','已成交':'WON','暂不需要':'PAUSED','无效客户':'INVALID'};
-const importedCustomerTypes:Record<string,string>={'wholesaler':'批发商','grossiste':'批发商','importer':'进口商','importateur':'进口商','distributor':'经销商','distributeur':'经销商','furniture_retailer':'家具零售','détaillant_de_meubles':'家具零售','detaillant_de_meubles':'家具零售','online_seller_/_e-commerce':'电商客户','online_seller_/_ecommerce':'电商客户','brand':'品牌客户','interior_designer_/_project_business':'其他','i_am_buying_for_personal_use':'其他','other_business':'其他','批发商':'批发商','进口商':'进口商','经销商':'经销商','家具零售':'家具零售','品牌客户':'品牌客户','电商客户':'电商客户','其他':'其他'};
+const importedCustomerTypes:Record<string,string>={'wholesaler':'批发商','grossiste':'批发商','importer':'进口商','importateur':'进口商','distributor':'经销商','distributeur':'经销商','furniture_retailer':'家具零售','détaillant_de_meubles':'家具零售','detaillant_de_meubles':'家具零售','online_seller_/_e-commerce':'电商客户','online_seller_/_ecommerce':'电商客户','brand':'品牌客户','interior_designer_/_project_business':'其他','other_business':'其他','批发商':'批发商','进口商':'进口商','经销商':'经销商','家具零售':'家具零售','品牌客户':'品牌客户','电商客户':'电商客户','其他':'其他'};
 function normalizeImportedStage(value:string){if(!value.trim())return '';const raw=value.trim();const key=raw.toLowerCase().replace(/[\s-]+/g,'_');return importedStageLabels[key]??importedStageLabels[raw]??'';}
 // Known answer keys first; any other wording ("furniture_/_mattress_wholesaler_or_distributor", "Mayorista") by meaning.
-export function normalizeCustomerType(value:string){if(!value.trim())return '';const raw=value.trim();const key=raw.toLowerCase().replace(/\s+/g,'_');const known=importedCustomerTypes[key]??importedCustomerTypes[raw];if(known)return known;const type=buyerTypeOf(raw);return type==='PROJECT'?'其他':purchases[type as keyof typeof purchases]??'';}
+export function normalizeCustomerType(value:string){if(!value.trim())return '';const raw=value.trim();const key=raw.toLowerCase().replace(/\s+/g,'_');if(personalBuyerAnswer(raw))return '个人买家';const known=importedCustomerTypes[key]??importedCustomerTypes[raw];if(known)return known;const type=buyerTypeOf(raw);return type==='PROJECT'?'其他':purchases[type as keyof typeof purchases]??'';}
 
 export function metaDate(value:string,tz:string){
  let v=value.trim().replace(/^(\d{4}-\d{2}-\d{2}) /,'$1T').replace(/([+-]\d{2})(\d{2})$/,'$1:$2');
@@ -186,7 +187,7 @@ export async function previewMeta(input:unknown,user:Actor):Promise<MetaPreview>
  return preview;
 }
 
-const purchaseCodes:Record<string,string>={'批发商':'WHOLESALE','进口商':'IMPORTER','经销商':'DISTRIBUTOR','家具零售':'RETAILER','品牌客户':'BRAND','电商客户':'ECOMMERCE','其他':'OTHER'};
+const purchaseCodes:Record<string,string>={'个人买家':'PERSONAL','批发商':'WHOLESALE','进口商':'IMPORTER','经销商':'DISTRIBUTOR','家具零售':'RETAILER','品牌客户':'BRAND','电商客户':'ECOMMERCE','其他':'OTHER'};
 let commitQueue:Promise<unknown>=Promise.resolve();
 export function commitMeta(input:unknown,user:Actor){
  const next=commitQueue.then(()=>executeCommitMeta(input,user),()=>executeCommitMeta(input,user));
@@ -223,7 +224,7 @@ async function executeCommitMeta(input:unknown,user:Actor){
    }else{
     await (await import('./crm-fields-service')).enrichLead(tx,customerId!,{...f},row.key,parseInquiryDate(f.inquiryAt,settings.timezone));
     const old=await tx.customer.findUniqueOrThrow({where:{id:customerId!}});
-    const importedStage=!v.historical&&old.stageSource!=='HUMAN'&&old.stage!=='WON'&&f.stage?stageCodes[f.stage]:undefined;const importedPurchaseType=!v.historical&&old.stageSource!=='HUMAN'&&f.customerType?purchaseCodes[f.customerType]:undefined;const stageChanged=!!importedStage&&old.stage!==importedStage;const purchaseTypeChanged=!!importedPurchaseType&&old.purchaseType!==importedPurchaseType;if(stageChanged||purchaseTypeChanged||importedStage&&old.stageSource!=='HUMAN')await tx.customer.update({where:{id:customerId!},data:{...(importedStage?{stageSource:'HUMAN'}:{}),...(stageChanged?{stage:importedStage,isQualified:importedStage==='INVALID'?false:stageQualifies(importedStage!)?true:old.stage==='INVALID'?null:old.isQualified}:{}),...(purchaseTypeChanged?{purchaseType:importedPurchaseType}:{})}});if(stageChanged)await tx.stageHistory.create({data:{customerId:customerId!,fromStage:old.stage,toStage:importedStage!,changedBy:user.id,note:'CSV 智能导入同步阶段'}});result.repeated++;}
+    const importedStage=!v.historical&&old.stageSource!=='HUMAN'&&old.stage!=='WON'&&f.stage?stageCodes[f.stage]:undefined;const importedPurchaseType=!v.historical&&old.stageSource!=='HUMAN'&&!manualPurchase(old.manualFields)&&f.customerType?purchaseCodes[f.customerType]:undefined;const stageChanged=!!importedStage&&old.stage!==importedStage;const purchaseTypeChanged=!!importedPurchaseType&&old.purchaseType!==importedPurchaseType;if(stageChanged||purchaseTypeChanged||importedStage&&old.stageSource!=='HUMAN')await tx.customer.update({where:{id:customerId!},data:{...(importedStage?{stageSource:'HUMAN'}:{}),...(stageChanged?{stage:importedStage,isQualified:importedStage==='INVALID'?false:stageQualifies(importedStage!)?true:old.stage==='INVALID'?null:old.isQualified}:{}),...(purchaseTypeChanged?{purchaseType:importedPurchaseType}:{})}});if(stageChanged)await tx.stageHistory.create({data:{customerId:customerId!,fromStage:old.stage,toStage:importedStage!,changedBy:user.id,note:'CSV 智能导入同步阶段'}});result.repeated++;}
    const previous=await tx.leadSubmission.aggregate({where:{customerId:customerId!},_max:{ordinal:true}});
    const ordinal=row.status==='NEW'?1:Math.max(1,previous._max.ordinal??1)+1;
    if(ordinal!==row.ordinal)throw new HttpError(400,'同一客户的多次留资请按顺序选中，包含更早的留资行，以保持编号与预览一致');

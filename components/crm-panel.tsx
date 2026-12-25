@@ -1,11 +1,13 @@
 'use client';
+import { LeadNotes } from './lead-notes';
+import { choiceText, purchaseLabel } from '@/lib/lead-presentation';
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, CalendarClock, Check, ChevronUp, ChevronDown, Star, X } from 'lucide-react';
 import type { CrmChange, readProfile, workCommand } from '@/services/crm-work-service';
 import { api, dateTimeText } from '@/lib/client';
 import { crmChannels } from '@/lib/crm-policy';
-import { stages } from '@/lib/constants';
+import { stages, sources } from '@/lib/constants';
 import { initials, WorkTags, waiting } from './customer-table';
 import { Dialog } from './ui/dialog';
 import type { Customer } from '@/lib/types';
@@ -238,9 +240,10 @@ export function CrmPanel({
       {row('销售阶段', stages[c.stage as keyof typeof stages] || c.stage)}
       {row('当前任务', <WorkTags work={work} />)}
       {row('等待时间', waiting(work))}
-      {row('采购需求', [c.productInterest, c.quantity].filter(Boolean).join(' · '))}
+      {row('采购类型', purchaseLabel(c))}
+      {row('采购需求', [choiceText(c.productInterest), c.quantity].filter(Boolean).join(' · '))}
       {row('首次广告', first?.adName || first?.adId)}
-      {row('最近来源', last?.platform || last?.source || c.source)}
+      {row('最近来源', ({ig:'Instagram',fb:'Facebook',instagram:'Instagram',facebook:'Facebook'} as Record<string,string>)[last?.platform?.toLowerCase()||''] || sources[c.source as keyof typeof sources] || '待确认')}
       {row('负责人', c.owner.name)}
     </>
   );
@@ -307,7 +310,7 @@ export function CrmPanel({
             <ArrowUpRight size={15} />
             打开独立会话
           </Link>
-          {row('最近询盘', last?.need || last?.adName || c.productInterest)}
+          {row('最近询盘', last?.need || last?.adName || choiceText(c.productInterest))}
           <h4>WhatsApp · 最近消息</h4>
           {!visibleMessages.length && <p>该会话暂无近期消息</p>}
           {visibleMessages
@@ -342,16 +345,16 @@ export function CrmPanel({
         <>
           {row('档案编号', c.id)}
           {row('原始姓名', c.name)}
-          {row('常用语言', c.language)}
+          {row('常用语言', choiceText(c.language))}
           {row('国家与城市', [c.country, c.city].filter(Boolean).join(' · '))}
           {row('首次获客', fmt(c.inquiryAt))}
           {row('建立 / 更新', fmt(c.createdAt) + ' / ' + fmt(c.updatedAt))}
-          {row('备注', c.notes)}
+          <section className="v-profile-notes"><h4>备注</h4><LeadNotes notes={c.notes} source={c.source} /></section>
           {Object.entries(labels).map(([k, v]) => (
             <div key={k}>{row(v, c[k as keyof typeof labels])}</div>
           ))}
           <button onClick={() => setForm('编辑资料')}>编辑资料</button>
-          {row('商业属性', c.purchaseType)}
+          {row('商业属性', purchaseLabel(c))}
           {row('价值评估', c.leadGrade)}
           {row('报价 / 成交 / 订单', [c._count.quotations, c._count.deals, c._count.orders].join(' / '))}
           {row('附件', String(c._count.mediaAssets))}

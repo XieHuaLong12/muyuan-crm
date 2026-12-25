@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { adsAnalytics } from '@/services/identity-analytics-service';
 import type { profileStats, adOptions } from '@/services/crm-report-service';
+import { dateTimeText } from '@/lib/client';
 import { stages } from '@/lib/constants';
 import { Dialog } from './ui/dialog';
 import { initials, WorkTags, waiting } from './customer-table';
@@ -489,7 +490,7 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
       ? (b.roas ?? -1) - (a.roas ?? -1)
       : sort === 'qualified'
         ? b.qualified - a.qualified
-        : Number(b.spend) - Number(a.spend),
+        : Number(b.verifiedSpend ?? -1) - Number(a.verifiedSpend ?? -1),
   );
   const page = Math.min(q.page, Math.max(1, Math.ceil(rows.length / 20)));
   const people = (ids: string[]) => {
@@ -507,6 +508,17 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
     missing =
       r.incomplete || !summary || data.lastAdsSync?.status === 'PARTIAL' || data.lastAdsSync?.status === 'FAILED';
   const usable = spend != null && !missing;
+  const subtotal = summary?.verifiedSpend;
+  const partial = !usable && subtotal != null;
+  const coverage = '已核对 ' + r.confirmed + ' / ' + r.expected + ' 个账户日';
+  const syncLabel: Record<string,string>={OK:'成功',PARTIAL:'部分完成',FAILED:'失败',RUNNING:'进行中',COMPLETE:'完成'};
+  const reason = r.spendStatus==='UNAVAILABLE_FOR_FILTER' || r.spendStatus==='UNAVAILABLE_FOR_CREATIVE_HISTORY'
+    ? '所选维度无法分摊广告费用'
+    : r.spendStatus!=='AVAILABLE' ? '所选范围没有可用的花费记录'
+    : r.incomplete ? '有 ' + (r.expected-r.confirmed) + ' 个账户日待核对'
+    : summary?.currencyMismatch ? '成交与花费的币种不同'
+    : data.lastAdsSync?.status==='FAILED'||data.lastAdsSync?.status==='PARTIAL' ? '最近一次广告同步未完整成功'
+    : '部分广告缺少可比花费';
   const cost = (n: number) => (usable && n ? value(Number(spend) / n) : '—');
   const points = Array.from({ length: w.days }, (_, i) => {
     const date = new Date(Date.parse(w.from) + i * 86400000).toISOString().slice(0, 10);
@@ -580,20 +592,17 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
       </header>
       {(missing || !usable || summary?.currencyMismatch) && (
         <p role="status" className="v-warning">
-          {r.spendStatus !== 'AVAILABLE'
-            ? '未同步或该维度无法分摊广告花费'
-            : summary?.currencyMismatch
-              ? '成交与花费币种不同'
-              : '覆盖不完整或有广告缺少花费'}
-          ，相关成本与回报不可算。
+          {reason}。{partial && '仅显示已核实花费小计，未核实日期不按零计算。'}
+          {summary?.currencyMismatch && usable ? '不计算跨币种回报。' : '暂不计算相关成本与回报。'}{' '}
+          <Link href="/analytics/ads/reconcile?tab=history">核对同步日期 ↗</Link>
         </p>
       )}
       <div className="v-kpi">
         <Tile
-          label={'广告花费 · ' + (cur || '未同步')}
+          label={(partial?'已核实花费小计':'广告花费') + (cur ? ' · '+cur : '')}
           icon={Wallet}
-          figure={value(spend)}
-          caption={'已核对 ' + r.confirmed + ' / ' + r.expected + ' 个账户日'}
+          figure={value(usable ? spend : subtotal)}
+          caption={r.expected ? coverage : '当前范围无可核对花费'}
           onClick={() => set('花费')}
         />
         <Tile
@@ -626,7 +635,7 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
       </div>
       <div className="v-charts v-ads">
         <Block title="投放趋势" extra={<Switch items={['花费', '获客']} selected={mode} set={set} />}>
-          <p>●　{mode === '花费' ? '广告账户日 · ' + (cur || '—') : 'CRM 独立客户 · ' + w.timezone}</p>
+          <p>●　{mode === '花费' ? '已核实账户日 · ' + (cur || '—') : 'CRM 独立客户 · ' + w.timezone}</p>
           <Trend
             points={points}
             click={(date) => {
@@ -671,11 +680,11 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
           </div>
         }
       >
-        <div className="v-grid">
+        <div className="v-grid v-ad-grid">
           <table>
             <thead>
               <tr>
-                {[title, '花费', '独立客户', '有效数 / 率', '有效获客成本', '成交金额', 'ROAS', ''].map((v) => (
+                {[title, partial ? '花费小计' : '花费', '独立客户', '有效客户（占比）', '有效获客成本', '成交金额', 'ROAS', ''].map((v) => (
                   <th key={v}>{v}</th>
                 ))}
               </tr>
@@ -696,21 +705,24 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
                       </div>
                     </div>
                   </td>
-                  <td>{value(v.spend)}</td>
-                  <td>
+                  <td data-label={partial?'花费小计':'花费'} title={partial?'已核实账户日小计，未核实日期不计入':undefined}>{value(usable?v.spend:v.verifiedSpend)}</td>
+                  <td data-label="独立客户">
                     <button onClick={() => show({ title: v.name + ' · 客户', people: people(v.customerIds) })}>
                       {v.customers}
                     </button>
                   </td>
-                  <td>
+                  <td data-label="有效客户（占比）">
                     <button
-                      onClick={() => show({ title: v.name + ' · 广告有效', people: people(v.qualifiedIds) })}
+                      className="v-qualified"
+                      title={v.customers?'有效客户 '+v.qualified+' 人 ÷ 独立客户 '+v.customers+' 人':'没有独立客户'}
+                      onClick={() => show({ title: v.name + ' · 广告有效', people: people(v.qualifiedIds),
+                        text: v.customers ? v.customers+' 位独立客户中有 '+v.qualified+' 位有效，占比 '+rate(v.qualified,v.customers)+'。已标记有效或进入已报价、跟进中、确认采购、已成交阶段，排除无效客户。' : '没有独立客户，无法计算占比。' })}
                     >
-                      {v.qualified}　{rate(v.qualified, v.customers)}
+                      {v.qualified}人（{rate(v.qualified, v.customers)}）
                     </button>
                   </td>
-                  <td>{value(missing ? null : v.cpql)}</td>
-                  <td>
+                  <td data-label="有效获客成本">{value(missing ? null : v.cpql)}</td>
+                  <td data-label="成交金额">
                     <button
                       onClick={() =>
                         show({
@@ -723,7 +735,7 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
                       {value(v.revenue)}
                     </button>
                   </td>
-                  <td className="v-return">{roas(missing ? null : v.roas)}</td>
+                  <td data-label="ROAS" className="v-return">{roas(missing ? null : v.roas)}</td>
                   <td>
                     <button
                       aria-label={'查看 ' + v.name}
@@ -746,7 +758,9 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
           .filter((a) => !q.accountId || a.externalId === q.accountId)
           .map((a) => a.timezone || '待核对')
           .join(' / ') || '待核对'}
-        　·　最近同步 {data.lastAdsSync?.status || '暂无记录'}　
+        　·　最近一次任务 {syncLabel[data.lastAdsSync?.status||''] || '暂无记录'}
+        {data.lastAdsSync?.finishedAt && '（公司时间 '+dateTimeText(data.lastAdsSync.finishedAt,w.timezone)+'）'}
+        {r.lastConfirmedDate && '　·　最近核实日期 '+r.lastConfirmedDate}　
         <Link href="/analytics/ads/reconcile">逐日对账与回传诊断 ↗</Link>
       </p>
       {detail}

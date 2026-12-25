@@ -1,3 +1,4 @@
+import { choiceText, displayNotes } from '@/lib/lead-presentation';
 import {
   MetaSubmission,
   metaFields,
@@ -8,8 +9,9 @@ import {
 // profile (an older intake may have derived them wrongly), so they are not repeated here.
 const HIDDEN = ['inquiryAt', 'source', 'adName', 'purchaseType', 'purchaseTimeline', 'extras'];
 function shown(key: string, value: unknown) {
-  // The JSON copy of the answers stays under 原始 CSV 回答 below.
-  if (key === 'notes' && typeof value === 'string') return value.split('\nFACEBOOK_LEAD_JSON:')[0].trim();
+  // The JSON copy of the answers stays under 原始表单回答 below.
+  if (key === 'notes' && typeof value === 'string') return displayNotes(value);
+  if (typeof value === 'string' && ['productInterest','concerns','quantity','customerType','salesMarket'].includes(key)) return choiceText(value);
   return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
 }
 
