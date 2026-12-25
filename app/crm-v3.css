@@ -1633,3 +1633,88 @@
     bottom: auto;
   }
 }
+
+/* Structured ad-form answers share one presentation across the drawer and full profile. */
+.v-profile-notes {
+  margin: 10px 0;
+  text-align: left;
+}
+.v-profile-notes h4 {
+  font-size: 12px;
+  font-weight: 500;
+  margin: 0 0 8px;
+  color: #666d80;
+}
+.v-lead-notes {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #e2e4f4;
+  background: #f9f9fe;
+  font-size: 13px;
+  text-align: left;
+  line-height: 1.55;
+}
+.v-lead-notes strong {
+  color: #5144c7;
+  font-size: 13px;
+}
+.v-lead-notes dl { margin: 5px 0 0; display: block; }
+.v-lead-notes dl > div {
+  padding: 6px 0;
+  display: grid;
+  grid-template-columns: minmax(76px, 34%) minmax(0, 1fr);
+  gap: 10px;
+}
+.v-lead-notes dt { color: #626c83; }
+.v-lead-notes dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.v-note-text { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
+.v-ad-grid .v-qualified { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.v-ad-grid table { min-width: 840px; }
+.v-ad-grid :is(th,td):not(:first-child) { white-space: nowrap; }
+.v-ad-grid :is(td,th):nth-child(3) { padding-right: 8px; width: 108px; }
+.v-ad-grid :is(td,th):nth-child(4) { padding-left: 8px; width: 152px; }
+.v-lead-notes dl + strong { display: block; margin-top: 6px; padding-top: 9px; border-top: 1px solid #e2e4f4; }
+
+/* Keep count and percentage in view without sliding under the sticky ad name. */
+@media (max-width: 700px) {
+  .v-ad-grid { margin: 0 -12px -12px; }
+  .v-ad-grid table, .v-ad-grid tbody { display: block; min-width: 0; width: 100%; }
+  .v-ad-grid thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .v-ad-grid tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .9fr) minmax(0, 1.35fr);
+    gap: 5px 8px;
+    position: relative;
+    padding: 10px 14px;
+    border-top: 1px solid #e8e9ee;
+    font-variant-numeric: tabular-nums;
+  }
+  .v-ad-grid tbody tr > td:nth-child(n) {
+    display: block;
+    position: static;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    padding: 0;
+    white-space: normal;
+    font-size: 13px;
+  }
+  .v-ad-grid tbody tr > td:first-child { grid-column: 1 / -1; margin-right: 32px; }
+  .v-ad-grid tbody tr > td:last-child { position: absolute; top: 7px; right: 5px; }
+  .v-ad-grid tbody td[data-label]::before {
+    display: block;
+    content: attr(data-label);
+    font-weight: 400;
+    color: #727a90;
+    font-size: 11px;
+    margin-bottom: 1px;
+  }
+  .v-ad-grid td > button { min-height: 30px; min-width: 34px; text-align: left; }
+  .v-ad-grid td:last-child button { text-align: center; }
+  .v-ad-grid tbody td[data-label]:not(:has(button)) { line-height: 30px; }
+  .v-ad-grid tbody td[data-label]::before { line-height: 16px; }
+  .v-ad-grid .v-person > div { white-space: normal; overflow-wrap: anywhere; }
+}

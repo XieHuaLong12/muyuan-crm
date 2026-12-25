@@ -1,5 +1,5 @@
 import { purchases } from '@/lib/constants';
-import { BUYER_QUESTION, QUANTITY_QUESTION, TIMELINE_QUESTION, buyerTypeOf, plainText, quantityOf } from '@/lib/lead-answers';
+import { BUYER_QUESTION, QUANTITY_QUESTION, TIMELINE_QUESTION, buyerTypeOf, personalBuyerAnswer, plainText, quantityOf } from '@/lib/lead-answers';
 
 /**
  * Facebook 表单问题 → CRM 字段映射。
@@ -50,6 +50,7 @@ export type MappedLead = {
 
 /** 客户类型答案 → CRM 采购类型；设计师 / 工程客户和认不出的都记为 OTHER，不猜测（原答案保留在备注里）。 */
 function toPurchaseType(value: string): string {
+  if (personalBuyerAnswer(value)) return 'PERSONAL';
   const type = buyerTypeOf(value);
   return type && type !== 'PROJECT' ? type : 'OTHER';
 }

@@ -1,3 +1,5 @@
+import { manualPurchase } from '@/lib/lead-presentation';
+import { personalBuyerAnswer, BUYER_QUESTION, plainText } from '@/lib/lead-answers';
 import { runAi, sceneStates, activeSince } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -27,7 +29,7 @@ const aiGrade = z.object({ grade: z.enum(['A', 'B', 'C', 'D']), reasons: z.array
  */
 async function gradeInput(customerId: string): Promise<GradeInput | null> {
   const c = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: {
-    phone: true, whatsapp: true, waId: true, countryCode: true, email: true, purchaseType: true, quantity: true, purchaseTimeline: true, productInterest: true, country: true, updatedAt: true,
+    phone: true, whatsapp: true, waId: true, countryCode: true, email: true, purchaseType: true, manualFields:true, quantity: true, purchaseTimeline: true, productInterest: true, country: true, updatedAt: true,
     submissions: { orderBy: { ordinal: 'desc' }, take: 1, select: { raw: true } },
   } });
   // Only ad-form leads are graded; customers who wrote on WhatsApp are judged from the conversation instead.
@@ -35,8 +37,10 @@ async function gradeInput(customerId: string): Promise<GradeInput | null> {
   const raw = c.submissions[0].raw;
   const answers = formAnswers(raw);
   const said = readAnswers(answers);
+  const personal = answers.some(a => BUYER_QUESTION.test(plainText(a.question)) && personalBuyerAnswer(a.answer));
+  const inferred = personal && !said.buyer ? 'PERSONAL' : said.buyer;
   const fill = {
-    ...(c.purchaseType === 'OTHER' && said.buyer && said.buyer !== 'PROJECT' ? { purchaseType: said.buyer } : {}),
+    ...(c.purchaseType === 'OTHER' && !manualPurchase(c.manualFields) && inferred && inferred !== 'PROJECT' ? { purchaseType: inferred } : {}),
     ...(!c.quantity && said.quantity?.exact && said.quantity.min ? { quantity: said.quantity.min } : {}),
     ...(!c.purchaseTimeline && said.timeline ? { purchaseTimeline: said.timeline } : {}),
   };

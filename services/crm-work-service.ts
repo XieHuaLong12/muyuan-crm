@@ -1,3 +1,4 @@
+import { choiceText } from '@/lib/lead-presentation';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -487,7 +488,7 @@ export async function readProfile(user: Actor, input: unknown) {
     let need = '';
     try {
       const f = JSON.parse(values.get(l.leadKey) || '{}');
-      need = [f.productInterest, f.quantity, f.purchaseTimeline].filter(Boolean).join(' · ');
+      need = [typeof f.productInterest==='string' && choiceText(f.productInterest), typeof f.quantity==='string' ? choiceText(f.quantity) : f.quantity, typeof f.purchaseTimeline==='string' && choiceText(f.purchaseTimeline)].filter(Boolean).join(' · ');
     } catch {
       /* Old payload is preserved. */
     }

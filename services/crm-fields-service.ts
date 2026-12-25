@@ -9,7 +9,7 @@ type Managed = Record<string, { by: string; at: string; source: string }>;
 const managed = (c: Customer) => ({ ...((c.manualFields ?? {}) as Managed) });
 export function manualChanges(c: Customer | null, input: Record<string, unknown>, actorId: string) {
   const fields = c ? managed(c) : {};
-  for (const key of contactFields)
+  for (const key of [...contactFields, 'purchaseType'] as const)
     if (key in input && (c ? input[key] !== c[key] : !!input[key]))
       fields[key] = { by: actorId, at: new Date().toISOString(), source: 'manual' };
   return fields;

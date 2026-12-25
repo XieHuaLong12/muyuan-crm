@@ -1,3 +1,4 @@
+import { choiceText, effectivePurchase } from '@/lib/lead-presentation';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -189,9 +190,14 @@ async function pendingCustomers(user: Actor, query: z.infer<typeof inboxQuery>, 
     aiIntent: c.aiIntent, aiScore: c.aiScore, lastInboundAt: c.lastInboundAt, lastOutboundAt: null, lastFollowUpAt: null, lastContactAt: c.lastContactAt, staleQuoteSentAt: null }, now).score }))
     .sort((a, b) => b.score - a.score || (a.c.firstContactDueAt?.getTime() ?? Infinity) - (b.c.firstContactDueAt?.getTime() ?? Infinity) || a.c.id.localeCompare(b.c.id));
   const skip = (query.page - 1) * PAGE_SIZE, shown = ranked.slice(skip, skip + PAGE_SIZE);
-  const tags = await tagsOf(shown.map(({ c }) => c.id));
+  const ids=shown.filter(({c})=>c.purchaseType==='OTHER'||!c.purchaseType).map(({c})=>c.id);
+  const [tags,legacy]=await Promise.all([
+    tagsOf(shown.map(({ c }) => c.id)),
+    ids.length ? db.customer.findMany({where:{...scope(user),id:{in:ids}},select:{id:true,manualFields:true,purchaseType:true,notes:true}}) : [],
+  ]);
+  const displayTypes=new Map(legacy.map(c=>[c.id,effectivePurchase(c)]));
   const pending = shown.map(({ c }): PendingCustomer => ({ id: c.id, name: c.name, companyName: c.companyName, country: c.country,
-    countryCode: c.countryCode, source: c.source, leadGrade: c.leadGrade, purchaseType: c.purchaseType, productInterest: c.productInterest, quantity: c.quantity,
+    countryCode: c.countryCode, source: c.source, leadGrade: c.leadGrade, purchaseType: displayTypes.get(c.id)??c.purchaseType, productInterest: choiceText(c.productInterest), quantity: c.quantity,
     owner: c.owner, assignedAt: c.assignedAt, firstContactDueAt: c.firstContactDueAt, tags: tags.get(c.id) ?? [], gradeReason: c.leadGradeReason }));
   return { pending, hasMore: ranked.length > skip + PAGE_SIZE };
 }
@@ -339,7 +345,7 @@ export async function inboxThread(user: Actor, input: unknown) {
   const [chat, customer, task, events, tags, mark, deals, suggestion] = await Promise.all([
     listWhatsAppMessages(customerId, user, before,conversationId),
     db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { id: true, name: true, companyName: true, country: true, countryCode: true, city: true,
-      whatsapp: true, phone: true, phoneE164: true, language: true, contactTimezone:true, remarkName:true,stage: true, source: true, purchaseType: true, productInterest: true, productModel: true,
+      whatsapp: true, phone: true, phoneE164: true, language: true, contactTimezone:true, remarkName:true,stage: true, source: true, notes:true, manualFields:true, purchaseType: true, productInterest: true, productModel: true,
       quantity: true, inquiryAt: true, createdAt: true, whatsappOptInStatus: true, owner: { select: { id: true, name: true } },
       aiSummary: true, aiNextAction: true, aiLastAnalyzedAt: true, leadGrade: true, leadGradeReason: true, leadGradeSource: true, leadGradedAt: true,
       invalidReason: true, currency: true, autoTranslate: true } }),
@@ -359,7 +365,8 @@ export async function inboxThread(user: Actor, input: unknown) {
   const messages = chat.messages.map(message => ({ id: message.id, direction: message.direction, messageType: message.messageType, content: message.content,
     status: message.status, source: message.source, sentAt: message.sentAt, fileName: message.fileName, mimeType: message.mimeType,
     attachmentMetadata: message.attachmentMetadata, mediaHref: messageMediaHref(message), translation: translated.get(message.id) ?? null }));
-  return { activeRoom:conversationId,customer: { ...customer, legacy: isLegacyCustomer(customer), hasDeal: deals > 0 }, nextTask: task, stageEvents, tags: tags.get(customerId) ?? [], pendingMark: mark,
+  const {notes,manualFields,...visibleCustomer}=customer;
+  return { activeRoom:conversationId,customer: { ...visibleCustomer, purchaseType:effectivePurchase({notes,manualFields,purchaseType:customer.purchaseType}), productInterest:choiceText(customer.productInterest), legacy: isLegacyCustomer(customer), hasDeal: deals > 0 }, nextTask: task, stageEvents, tags: tags.get(customerId) ?? [], pendingMark: mark,
     gradeSuggestion: suggestion && suggestion.gradeSuggestion && suggestion.gradeSuggestion !== customer.leadGrade ? suggestion : null,
     messages, nextCursor: chat.nextCursor,
     window: { status: chat.conversationWindowStatus, expiresAt: chat.conversationWindowExpiresAt, lastCustomerMessageAt: chat.lastCustomerMessageAt },

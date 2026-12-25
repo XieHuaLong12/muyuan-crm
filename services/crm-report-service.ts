@@ -1,3 +1,5 @@
+import { choiceText } from '@/lib/lead-presentation';
+import { adAccountKey } from '@/lib/ad-account';
 import { db } from '@/lib/db';
 import { requireAdmin, scope, type Actor } from '@/lib/auth';
 import { inquiryIn } from '@/lib/metrics';
@@ -7,14 +9,17 @@ import type { customerAnalytics } from './customer-analytics-service';
 export async function adOptions(user: Actor) {
   requireAdmin(user);
   const [accounts, series] = await Promise.all([
-    db.metaAdAccount.findMany({ select: { externalId: true, name: true, timezone: true } }),
+    db.metaAdAccount.findMany({ orderBy:{syncedAt:'asc'}, select: { externalId: true, name: true, timezone: true } }),
     db.adDimension.findMany({
       select: { accountId: true, campaignId: true, campaignName: true },
       distinct: ['accountId', 'campaignId'],
       orderBy: { campaignName: 'asc' },
     }),
   ]);
-  return { accounts, series };
+  return {
+    accounts: [...new Map(accounts.map(a=>[adAccountKey(a.externalId),{...a,externalId:adAccountKey(a.externalId)}])).values()],
+    series: [...new Map(series.map(s=>[JSON.stringify([adAccountKey(s.accountId),s.campaignId]),{...s,accountId:adAccountKey(s.accountId)}])).values()],
+  };
 }
 export async function profileStats(
   user: Actor,
@@ -95,9 +100,9 @@ export async function profileStats(
         id: c.id,
         name: c.name,
         country: c.country || '未知',
-        product: c.productInterest || '未填写',
+        product: choiceText(c.productInterest) || '未填写',
         stage: c.stage,
-        need: [c.productInterest, c.quantity].filter(Boolean).join(' · '),
+        need: [choiceText(c.productInterest), c.quantity].filter(Boolean).join(' · '),
         source: first?.adName || first?.platform || first?.source || c.source,
         contacted: !!(c.manualContactAt || c.firstContactAt || c.contactedAt),
         won: !!c.deals.length,

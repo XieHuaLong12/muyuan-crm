@@ -1,9 +1,10 @@
 'use client';
+import { choiceText, displayNotes, purchaseLabel } from '@/lib/lead-presentation';
 import { useEffect,useState,type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpDown,Check,ChevronDown,Copy,MessageCircle,MessageSquare,PanelRightOpen } from 'lucide-react';
 import { Customer } from '@/lib/types';
-import { stages,sources,purchases,invalidReasons,stageQualifies } from '@/lib/constants';
+import { stages,sources,invalidReasons,stageQualifies } from '@/lib/constants';
 import { KANBAN_REASON_STAGES,KANBAN_STAGES,type KanbanStage } from '@/lib/bos-kanban';
 import { api,money,dateText,dateTimeText } from '@/lib/client';
 import { dayKey } from '@/lib/time';
@@ -154,12 +155,12 @@ const CELLS:Record<Exclude<CustomerColumnKey,'name'>,(c:Customer,ctx:CellContext
  country:c=>text(c.country),
  city:c=>text(c.city),
  language:c=>text(c.language),
- purchaseType:c=>purchases[c.purchaseType as keyof typeof purchases]??text(c.purchaseType),
- productInterest:c=><Clamp value={c.productInterest}/>,
+ purchaseType:c=>purchaseLabel(c),
+ productInterest:c=><Clamp value={choiceText(c.productInterest)}/>,
  productModel:c=><Clamp value={c.productModel}/>,
  quantity:c=>c.quantity||'—',
- purchaseTimeline:c=><Clamp value={c.purchaseTimeline}/>,
- notes:c=><Clamp value={c.notes}/>,
+ purchaseTimeline:c=><Clamp value={choiceText(c.purchaseTimeline)}/>,
+ notes:c=><Clamp value={displayNotes(c.notes,c.source)}/>,
  whatsapp:c=><ContactCell c={c}/>,
  phone:c=>text(c.phone),
  email:c=>text(c.email),

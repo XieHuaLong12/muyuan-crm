@@ -1,4 +1,6 @@
 'use client';
+import { LeadNotes } from './lead-notes';
+import { choiceText, purchaseLabel } from '@/lib/lead-presentation';
 import {useAssistantContext} from './assistant/context';
 import { useState } from 'react';
 import {CrmPanel} from './crm-panel';
@@ -12,7 +14,7 @@ import { Journey } from './insights/Journey';
 import { Customer, Bootstrap, Deal } from '@/lib/types';
 import { Badge, Due, GradeChip } from './customer-table';
 import { api, money, dateText } from '@/lib/client';
-import { stages, sources, followTypes, purchases } from '@/lib/constants';
+import { stages, sources, followTypes } from '@/lib/constants';
 import { Dialog } from './ui/dialog';
 import { Field, Options, ReasonDialog } from './forms';
 
@@ -95,9 +97,9 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
                     ['国家 / 城市', [c.country, c.city].filter(Boolean).join(' / ')],
                     ['电话', c.phone], ['WhatsApp', c.whatsapp], ['邮箱', c.email],
                     ['来源', sources[c.source as keyof typeof sources]], ['来源详情', c.sourceDetail], ['沟通语言', c.language],
-                    ['产品', c.productInterest], ['型号', c.productModel],
-                    ['采购类型', purchases[c.purchaseType as keyof typeof purchases]], ['采购数量', c.quantity],
-                    ['预算', money(c.budget, c.currency)], ['采购计划', c.purchaseTimeline],
+                    ['产品', choiceText(c.productInterest)], ['型号', c.productModel],
+                    ['采购类型', purchaseLabel(c)], ['采购数量', c.quantity],
+                    ['预算', money(c.budget, c.currency)], ['采购计划', choiceText(c.purchaseTimeline)],
                     ['收货地址', [c.shippingCountry, c.shippingCity, c.shippingPostalCode].join(' ')],
                     ['有效性', c.isQualified === null ? '待判断' : c.isQualified ? '有效' : `无效 · ${c.invalidReason}`],
                     ...(['PAUSED', 'LOST'].includes(c.stage) && c.invalidReason ? [[`${stages[c.stage as keyof typeof stages]}原因`, c.invalidReason]] : []),
@@ -107,7 +109,7 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
                   ].map(([label, value]) => <div key={String(label)}><dt>{label}</dt><dd>{value || '—'}</dd></div>)}
                 </dl>
                 <h3>客户备注</h3>
-                <p className="pre-wrap">{c.notes || '暂无备注'}</p>
+                <LeadNotes notes={c.notes} source={c.source} />
               </section>
               <section className="card">
                 <h3>从进线到现在</h3>

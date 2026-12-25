@@ -131,3 +131,10 @@ export function readAnswers(pairs: AnswerPair[]): AnswerSignals {
     timeline: timelineAnswer ? plainText(timelineAnswer.answer).slice(0, 100) : '', soon: timelineAnswer ? buysSoon(timelineAnswer.answer) : null,
     cantonFair: fairAnswer ? attendsFair(fairAnswer.answer) : null };
 }
+
+/** Only rely on an explicit answer to the buyer question. Quantity or a product name is not evidence. */
+export function personalBuyerAnswer(answer: string) {
+  const text = plainText(answer);
+  if ((!buysForThemselves(text) && !/for our (own )?(home|house|use|family)/.test(text)) || /\b(?:not|no|never|non|resale|resell|business use)\b|非个人|不自用|不是|并非/.test(text)) return false;
+  return !buyerTypeOf(text) && /\b(?:for (?:my|our) (?:own )?(?:home|house|use|family)|for myself|personal (?:use|purchase)|home use|own use|individual buyer|particulier|usage personnel|uso personal|para mi (?:casa|hogar))\b|^(?:personal|individual|myself)$|个人买家|个人购买|个人自用|^个人$|自用|家用|شخصي/.test(text);
+}
