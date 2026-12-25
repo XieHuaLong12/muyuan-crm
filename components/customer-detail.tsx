@@ -1,4 +1,5 @@
 'use client';
+import {useAssistantContext} from './assistant/context';
 import { useState } from 'react';
 import Link from 'next/link';
 import { IdentityTimeline } from '@/components/bos/IdentityTimeline';
@@ -23,6 +24,7 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
   onDelete: () => void; onAssign: () => void; onChanged: (message: string) => void;
   onAnalyze: () => void; analyzingAi: boolean;
 }) {
+  useAssistantContext({customerId:c.id,name:c.name});
   const tz = boot.settings.timezone;
   const admin = boot.user.role === 'ADMIN';
   const [editingFollow, setEditingFollow] = useState<FollowUp>();
@@ -41,7 +43,7 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
           </div>
         </div>
         <div className="actions">
-          <button onClick={onAnalyze} disabled={!boot.deepseekConfigured || analyzingAi}>{analyzingAi ? 'AI分析中…' : boot.deepseekConfigured ? 'AI智能分析' : '未配置 DeepSeek'}</button>
+          <button onClick={onAnalyze} disabled={!(boot.aiScenes?.customer_intelligence??boot.deepseekConfigured) || analyzingAi}>{analyzingAi ? 'AI分析中…' : (boot.aiScenes?.customer_intelligence??boot.deepseekConfigured) ? 'AI智能分析' : 'AI 分析暂不可用'}</button>
           {admin && <button onClick={onAssign}>{c.pendingAssignment ? '分配客户' : '转交'}</button>}
           <button onClick={onEdit}>编辑资料</button>
           <button onClick={() => { window.location.href = `/messages?customer=${encodeURIComponent(c.id)}`; }}>WhatsApp 聊天</button>
@@ -65,7 +67,7 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
             <div className="card"><span className="muted">下次跟进</span><h2><Due date={c.nextFollowUpAt} tz={tz} /></h2></div>
           </div>
           <section className="card">
-            <div className="card-title"><h3>AI 客户智能</h3><span className="muted">{c.aiLastAnalyzedAt ? `DeepSeek · ${dateText(c.aiLastAnalyzedAt, tz)}` : '尚未分析'}</span></div>
+            <div className="card-title"><h3>AI 客户智能</h3><span className="muted">{c.aiLastAnalyzedAt ? `历史记录 · ${dateText(c.aiLastAnalyzedAt, tz)}` : '尚未分析'}</span></div>
             <dl>
               {[
                 ['AI评分', c.aiLastAnalyzedAt ? `${c.aiScore ?? 0} / 100` : '—'],
@@ -75,7 +77,7 @@ export function CustomerDetail({ customer: c, boot, backHref, onEdit, onFollow, 
               ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
             </dl>
             <h3>客户摘要</h3>
-            <p className="pre-wrap">{c.aiSummary || '点击“AI智能分析”，DeepSeek 会结合客户资料、WhatsApp聊天和跟进历史进行判断。'}</p>
+            <p className="pre-wrap">{c.aiSummary || '点击“AI智能分析”，AI 会结合客户资料、WhatsApp聊天和跟进历史进行判断。'}</p>
             <h3>下一步建议</h3>
             <p className="pre-wrap">{c.aiNextAction || '—'}</p>
             {c.aiReason && <><h3>判断依据</h3><p className="pre-wrap">{c.aiReason}</p></>}

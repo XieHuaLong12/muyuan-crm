@@ -1,3 +1,4 @@
+import { sceneStates } from './ai/gateway';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -17,7 +18,7 @@ import { readAnswers } from '@/lib/lead-answers';
 import { accessible } from './customer-service';
 import { lockCustomer } from './contact-identity-service';
 import { automatedTask, resolveRule } from './workflow-service';
-import { deepSeekConfigured } from './deepseek-customer-service';
+
 import { firstNameOf, productLineOf } from './whatsapp-template-service';
 import { currentCustomers, isLegacyCustomer, legacyCustomers } from '@/lib/customer-group';
 
@@ -109,7 +110,7 @@ async function phoneSender(client: Tx, source: string, account: string | null, o
  * the same position (apart from punctuation, spacing and variables) is "原样". Anything else waits for
  * the AI (or a person when the AI is not configured).
  */
-function resolveScript(group: MessageGroup, code: Position, language: string, scripts: Scripts) {
+function resolveScript(group: MessageGroup, code: Position, language: string, scripts: Scripts,enabled:boolean) {
   const channel = groupChannel(group);
   const templateName = group.messages.find(m => m.templateName)?.templateName;
   if (channel === 'BOS_TEMPLATE') {
@@ -123,8 +124,8 @@ function resolveScript(group: MessageGroup, code: Position, language: string, sc
   // Word-for-word cannot mix languages, so every language is checked (a fallback script may be in English); the customer's first.
   const exact = scripts.filter(s => s.position === code && matchesExactly(text, s.content)).sort((a, b) => Number(b.language === language) - Number(a.language === language))[0];
   if (exact) return { scriptId: exact.id, matchType: 'EXACT', confidence: 1, judgeStatus: 'DONE', judgedBy: 'RULE', judgeReason: `与话术 ${exact.code} 原文一致` };
-  return { scriptId: null, matchType: '', confidence: null, judgeStatus: deepSeekConfigured() ? 'PENDING' : 'REVIEW', judgedBy: '',
-    judgeReason: deepSeekConfigured() ? '等待 DeepSeek 识别话术' : '未配置 DeepSeek，请人工选择话术' };
+  return { scriptId: null, matchType: '', confidence: null, judgeStatus: enabled ? 'PENDING' : 'REVIEW', judgedBy: '',
+    judgeReason:enabled?'等待 AI 识别话术':'AI 识别未启用，请人工选择话术' };
 }
 
 export type Reconciled = { state: string; next: Position | ''; cycle: number; nextTouchAt: Date | null; pendingAi: number; derivation: Derivation; legacy: boolean };
@@ -133,7 +134,7 @@ export type Reconciled = { state: string; next: Position | ''; cycle: number; ne
  * Recompute one customer inside a transaction that holds the customer row (lock order as everywhere: Customer, then
  * Task, then Reminder). Returns null for a deleted or unknown customer.
  */
-async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { config: OutreachConfig; startedAt: Date }): Promise<Reconciled | null> {
+async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { config: OutreachConfig; startedAt: Date; states:Awaited<ReturnType<typeof sceneStates>> }): Promise<Reconciled | null> {
   await lockCustomer(tx, customerId);
   const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true, name: true, ownerId: true, leadGrade: true, ...languageFields, stage: true,
     deletedAt: true, createdAt: true, inquiryAt: true, updatedAt: true, whatsappOptInStatus: true, outreachState: true, outreachNext: true, outreachDueAt: true, replyScriptCode: true, bestReplyQuality: true } });
@@ -160,7 +161,7 @@ async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { confi
     if (group.direction !== 'INBOUND' || !recorded(group.at)) continue;
     const stored = storedReplies.get(group.key), verdict = verdicts.get(group.key)!, contentHash = hash(group);
     const fresh = !stored || (!stored.humanEdited && stored.contentHash !== contentHash);
-    const ai = deepSeekConfigured() && verdict.judgedBy === 'RULE' && groupHasWords(group);
+    const ai = setup.states.outreach_quality && verdict.judgedBy === 'RULE' && groupHasWords(group);
     const judgement = { quality: verdict.quality, signals: verdict.signals, needsHuman: verdict.needsHuman, reason: verdict.reason, judgedBy: verdict.judgedBy,
       judgeStatus: ai ? 'PENDING' : verdict.needsHuman ? 'REVIEW' : 'DONE', judgedAt: ai ? null : now, gradeSuggestion: '', gradeSuggestionStatus: '', nextStep: '' };
     const base = { receivedAt: group.at, text: groupText(group).slice(0, 8000), contentHash, messageCount: group.messages.length };
@@ -187,7 +188,7 @@ async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { confi
     const needsResolve = !stored || (!stored.humanEdited && (stored.contentHash !== contentHash || stored.code !== touch.code));
     let resolution = {};
     if (needsResolve) {
-      const script = resolveScript(group, touch.code, language, scripts);
+      const script = resolveScript(group, touch.code, language, scripts,setup.states.outreach_match);
       const senderId = group.messages.find(m => m.senderId)?.senderId
         ?? (derived.channel === 'PHONE' ? await phoneSender(tx, meta.get(group.key)?.source ?? '', meta.get(group.key)?.account ?? null, customer.ownerId) : customer.ownerId);
       const used = script.scriptId ? scripts.find(s => s.id === script.scriptId) : undefined;
@@ -289,7 +290,7 @@ async function syncFollowUpTask(tx: Tx, customer: { id: string; name: string; ow
 
 /** Recompute a customer now (rules only). Errors are logged, never thrown into the message path that called it. */
 export async function reconcileOutreach(customerId: string, now = new Date()) {
-  const setup = await outreachSetup();
+  const setup = {...await outreachSetup(),states:await sceneStates()};
   return retryTransaction(() => db.$transaction(tx => reconcileIn(tx, customerId, now, setup), { timeout: 20_000, maxWait: 10_000 }));
 }
 
@@ -300,7 +301,7 @@ export async function reconcileOutreach(customerId: string, now = new Date()) {
 export async function processOutreach(customerId: string, options: { ai?: boolean; now?: Date } = {}) {
   const now = options.now ?? new Date();
   let result = await reconcileOutreach(customerId, now);
-  if (result && result.pendingAi && options.ai !== false && deepSeekConfigured()) {
+  if (result && result.pendingAi && options.ai !== false) {
     const { judgePending } = await import('./outreach-ai-service');
     const judged = await judgePending(customerId);
     if (judged) result = await reconcileOutreach(customerId, now);
@@ -320,7 +321,8 @@ export async function processOutreachQuietly(customerIds: Iterable<string>, opti
 export async function outreachAfterSend(customerId: string) {
   try { await reconcileOutreach(customerId); }
   catch (error) { console.error('[outreach] after send', error instanceof Error ? error.message : 'unknown'); }
-  if (deepSeekConfigured()) afterResponse(() => processOutreach(customerId));
+  const states=await sceneStates();
+  if (states.outreach_match||states.outreach_quality) afterResponse(() => processOutreach(customerId));
 }
 
 /**
@@ -334,8 +336,8 @@ export async function outreachSweep(limit = 40, now = new Date()) {
   // 新客户 only; 旧客户 are visited once more while they still hold an open follow-up task, which closes it.
   const [due, touches, replies, never, leftover] = await Promise.all([
     db.customer.findMany({ where: { AND: [currentCustomers, { deletedAt: null, outreachDueAt: { lte: now } }] }, select: { id: true }, orderBy: { outreachDueAt: 'asc' }, take: limit }),
-    deepSeekConfigured() ? db.outreachTouch.findMany({ where: { ...pendingWhere, customer: currentCustomers }, select: { customerId: true }, distinct: ['customerId'], take: limit }) : [],
-    deepSeekConfigured() ? db.outreachReply.findMany({ where: { ...pendingWhere, customer: currentCustomers }, select: { customerId: true }, distinct: ['customerId'], take: limit }) : [],
+    db.outreachTouch.findMany({ where: { ...pendingWhere, customer: currentCustomers }, select: { customerId: true }, distinct: ['customerId'], take: limit }),
+    db.outreachReply.findMany({ where: { ...pendingWhere, customer: currentCustomers }, select: { customerId: true }, distinct: ['customerId'], take: limit }),
     db.customer.findMany({ where: { AND: [currentCustomers, { deletedAt: null, outreachState: '' }] }, select: { id: true }, orderBy: { createdAt: 'desc' }, take: limit }),
     db.customer.findMany({ where: { AND: [legacyCustomers, { deletedAt: null, tasks: { some: { deletedAt: null, status: { not: 'DONE' }, automationKey: { startsWith: 'outreach:' } } } }] },
       select: { id: true }, take: limit }),

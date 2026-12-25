@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, Check, Copy, Download, FileDown, Image as ImageIcon, PencilLine, Printer, Share2, CopyPlus } from 'lucide-react';
 import { Header, Card, Badge, Button, Typography } from '@/components/ui/bos';
 import { api } from '@/lib/client';
+import {useAssistantContext} from '@/components/assistant/context';
 import type { QuoteDetail } from '@/services/itemized-quote-service';
 import { FREIGHT_BASIS_LABELS, FREIGHT_MODE_LABELS, LANGUAGE_NAMES, formatAmount } from '@/lib/quote-i18n';
 import { canCopyImage, canShareFiles, copyImage, downloadBlob, quotePdf, quotePng, shareFile } from '@/lib/quote-export';
@@ -21,6 +22,7 @@ export function QuoteView({ detail, justSaved }: { detail: QuoteDetail; justSave
   const [error, setError] = useState('');
   const [abilities, setAbilities] = useState({ copy: false, share: false });
   const doc = detail.document;
+  useAssistantContext({customerId:detail.customer.id,quoteId:detail.id,name:detail.customer.name+' · '+(detail.status==='SENT'?'报价已发':'报价草稿')});
   const fileBase = `${doc.quoteNumber}${detail.customer.companyName ? `-${detail.customer.companyName}` : ''}`.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80);
   const money = (value: number) => `${doc.currency} ${formatAmount(value, 'zh')}`;
 

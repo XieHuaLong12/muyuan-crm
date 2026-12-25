@@ -11,12 +11,12 @@ import { accessible } from './customer-service';
  */
 
 /** Chinese through the translation service set up for lead imports, then DeepSeek; null when neither works. */
-async function toChinese(text: string) {
+async function toChinese(text:string,user:Actor,customerId:string,id:string,queuedAt?:Date) {
   const { translator } = await import('./meta-translation-service');
   const result = await (await translator()).translate(text.slice(0, 4000));
   if (!result.pending && result.text.trim()) return result.text;
   const { translateToChinese } = await import('./sales-copilot-service');
-  return translateToChinese(text).catch(() => null);
+  return translateToChinese(text,user,customerId,id,queuedAt).catch(() => null);
 }
 
 const translationSelect = { kind: true, text: true } as const;
@@ -40,8 +40,8 @@ export async function translateMessage(user: Actor, input: unknown) {
   await accessible(message.customerId, user);
   if (message.translation) return { text: message.translation.text, kind: message.translation.kind };
   if (!message.content.trim() || /^\[[^\]]*\]$/.test(message.content.trim())) throw new HttpError(400, '这条消息没有可翻译的文字');
-  const text = await toChinese(message.content);
-  if (!text) throw new HttpError(503, '翻译暂不可用：需要配置 DeepSeek，或在线索导入的「翻译服务配置」中设置翻译服务');
+  const text = await toChinese(message.content,user,message.customerId,messageId);
+  if (!text) throw new HttpError(503, '翻译暂不可用：请检查 AI 场景，或在线索导入的「翻译服务配置」中设置翻译服务');
   const saved = await store(messageId, 'MACHINE', text);
   return { text: saved.text, kind: saved.kind };
 }
@@ -59,11 +59,11 @@ export async function translateBatch(user: Actor, input: unknown) {
   const customer = await db.customer.findUniqueOrThrow({ where: { id: v.customerId }, select: { autoTranslate: true } });
   if (!customer.autoTranslate) throw new HttpError(409, '这位客户关掉了自动翻译');
   const messages = await db.whatsAppMessage.findMany({ where: { id: { in: v.messageIds }, customerId: v.customerId, translation: null },
-    select: { id: true, content: true, messageType: true, fileName: true } });
+    select: { id: true, createdAt:true, content: true, messageType: true, fileName: true } });
   const translations: Record<string, { kind: string; text: string }> = {};
   let failed = 0;
   for (const message of messages.filter(needsTranslation)) {
-    const text = await toChinese(message.content);
+    const text = await toChinese(message.content,user,v.customerId,message.id,message.createdAt);
     if (text) translations[message.id] = await store(message.id, 'MACHINE', text);
     else failed++;
   }

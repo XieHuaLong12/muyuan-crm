@@ -1,9 +1,10 @@
+import { runAi, sceneStates } from './ai/gateway';
 import { z } from 'zod';
 import { Actor, HttpError } from '@/lib/auth';
 import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { POLISH_COUNT, asksPrice, polishProblems } from '@/lib/reply-polish';
-import { callDeepSeek, deepSeekConfigured } from './deepseek-customer-service';
+import { randomUUID } from 'node:crypto';
 import { getConversation } from './whatsapp-ai-service';
 
 const CJK = /[㐀-鿿豈-﫿]/;
@@ -31,6 +32,7 @@ const suggestionSchema = z.object({
 });
 const answerSchema = z.object({ suggestions: z.array(suggestionSchema).min(1).max(6) });
 const input = z.object({
+  operationId:z.string().trim().min(1).max(128).optional(),
   customerId: z.string().trim().min(1).max(191),
   text: z.string().trim().min(1, '先在输入框写一句').max(2000, '最多 2000 个字'),
   // The batch on screen when the salesperson asks for 换一批.
@@ -44,7 +46,7 @@ const input = z.object({
  */
 export async function polishReply(user: Actor, raw: unknown) {
   const v = input.parse(raw);
-  if (!deepSeekConfigured()) throw new HttpError(503, '优化话术需要先在服务器配置 DEEPSEEK_API_KEY');
+  if (!(await sceneStates()).reply_polish) throw new HttpError(503, '优化话术暂不可用，请联系管理员');
   const customer = await getConversation(v.customerId, user);
   const messages = [...customer.whatsappMessages].reverse().slice(-12);
   const customerWritesChinese = messages.some(m => m.direction === 'INBOUND' && CJK.test(m.content));
@@ -57,7 +59,10 @@ export async function polishReply(user: Actor, raw: unknown) {
     ...(v.avoid.length ? { avoid: v.avoid } : {}),
   };
   const allowed = [v.text, ...messages.map(m => m.content)];
-  const ask = (extra: object = {}) => callDeepSeek(prompt, { ...context, ...extra }, value => answerSchema.parse(value), false, 40_000, v.avoid.length ? 0.9 : 0.7);
+  const operationId='polish:'+v.customerId+':'+(v.operationId??randomUUID());
+  const ask = (extra?: object) => runAi({scene:'reply_polish',actorId:user.id,operationId,step:extra?'revision':'draft',
+    systemPrompt:prompt,context:{ ...context, ...extra },parse:value=>answerSchema.parse(value),timeoutMs:40000,temperature:v.avoid.length?0.9:0.7,
+    before:async()=>{await getConversation(v.customerId,user);}}).then(r=>r.data);
   const judge = (list: z.infer<typeof suggestionSchema>[]) => list.slice(0, POLISH_COUNT).map(s => ({ ...s, problems: polishProblems(s.text, allowed, customerWritesChinese) }));
 
   let suggestions = judge((await ask()).suggestions);

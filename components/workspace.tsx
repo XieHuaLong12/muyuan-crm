@@ -111,7 +111,7 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
                   try {
                     setAnalyzingAi(true); setError('');
                     await api(`customers/${detail.id}/analyze`, 'POST');
-                    saved('DeepSeek 客户分析已更新');
+                    saved('AI 客户分析已更新');
                   } catch (e) { setError((e as Error).message); } finally { setAnalyzingAi(false); }
                 }} />
             )}

@@ -23,6 +23,9 @@ const buildWorkers = Math.max(1, Math.floor(Number(process.env.NEXT_BUILD_CPUS))
 
 const config = (phase: string): NextConfig => ({
   devIndicators: false,
+  // 导出在 Node 按需加载原生渲染器和 Office 库，字体来自本地锁定依赖。
+  serverExternalPackages: ['@resvg/resvg-js', 'exceljs', 'pptxgenjs', 'docx', '@pdf-lib/fontkit', 'pdf-lib'],
+  outputFileTracingIncludes: { '/api/assistant/artifacts/**': ['./node_modules/@reogrid/font-sc/NotoSansSC-Regular.ttf'] },
   experimental: { cpus: buildWorkers },
   distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
   async redirects() {

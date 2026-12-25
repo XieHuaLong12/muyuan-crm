@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor,HttpError,scope } from '@/lib/auth';
@@ -26,22 +27,30 @@ export async function moveCustomerStage(user:Actor,input:unknown){
  const {customerId,fromStage,toStage,reason}=stagePatch.parse(input);
  if(fromStage===toStage)return {stage:toStage};
  if(KANBAN_REASON_STAGES.includes(toStage)&&reason.length<2)throw new HttpError(400,'改为暂不需要、已流失或无效客户时，请填写原因');
- const result=await retryTransaction(()=>db.$transaction(async tx=>{
+ const result=await retryTransaction(()=>db.$transaction(tx=>moveCustomerStageInTx(tx,user,{customerId,fromStage,toStage,reason})));
+ // Paused, lost and invalid customers close their open rule tasks right away.
+ await (await import('./workflow-service')).syncCustomerWorkflow(customerId);
+ return result;
+}
+
+export async function moveCustomerStageInTx(tx:Prisma.TransactionClient,user:Actor,input:unknown,source:'BOARD'|'ASSISTANT'='BOARD'){
+ const {customerId,fromStage,toStage,reason}=stagePatch.parse(input);
+ if(fromStage===toStage)return {stage:toStage};
+ if(KANBAN_REASON_STAGES.includes(toStage)&&reason.length<2)throw new HttpError(400,'改为暂不需要、已流失或无效客户时，请填写原因');
   const current=await tx.customer.findFirst({where:{id:customerId,...scope(user)},select:{stage:true,isQualified:true,contactedAt:true,firstReplyAt:true,needsConfirmedAt:true,quotedAt:true,lostAt:true,deals:{select:{id:true},take:1}}});
   if(!current)throw new HttpError(404,'客户不存在或无权访问');
   if(current.stage!==fromStage)throw new HttpError(409,'客户阶段已被其他人更新，请刷新后再改');
   if(current.deals.length||current.stage==='WON'||toStage==='WON')throw new HttpError(400,'成交请在客户档案里「新增成交」登记，不能直接改阶段');
+  if (source==='ASSISTANT' && stageQualifies(toStage) && current.isQualified!==true)
+    throw new HttpError(409,'本次阶段变更会触发广告有效性回传，请在人工作业页面办理');
+  const label=source==='ASSISTANT'?'助手人工确认':'CRM 看板移动';
   const stamp={CONTACTED:'contactedAt',REPLIED:'firstReplyAt',NEEDS_CONFIRMED:'needsConfirmedAt',QUOTED:'quotedAt',LOST:'lostAt'} as const;
   const field=stamp[toStage as keyof typeof stamp];
   const withReason=KANBAN_REASON_STAGES.includes(toStage);
   const updated=await tx.customer.updateMany({where:{id:customerId,...scope(user),stage:fromStage},data:{stage:toStage,stageSource:'HUMAN',...(field&&!current[field]?{[field]:new Date()}:{}),...(stageQualifies(toStage)?{isQualified:true}:{}),...(toStage==='INVALID'?{isQualified:false}:{}),...(withReason?{invalidReason:reason}:{})}});
   if(updated.count!==1)throw new HttpError(409,'客户阶段已被其他人更新，请刷新后再改');
-  await tx.stageHistory.create({data:{customerId,fromStage,toStage,changedBy:user.id,note:withReason?`CRM 看板移动：${reason}`.slice(0,190):'CRM 看板移动'}});
+  await tx.stageHistory.create({data:{customerId,fromStage,toStage,changedBy:user.id,note:withReason?`${label}：${reason}`.slice(0,190):label}});
   if(toStage==='CONTACTED')await (await import('./workflow-service')).recordFirstContact(tx,customerId,current.contactedAt||new Date(),user.id);
   if(stageQualifies(toStage)&&current.isQualified!==true)await qualifiedFeedback(tx,customerId,new Date());
   return {stage:toStage};
- }));
- // Paused, lost and invalid customers close their open rule tasks right away.
- await (await import('./workflow-service')).syncCustomerWorkflow(customerId);
- return result;
 }

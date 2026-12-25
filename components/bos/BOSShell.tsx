@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
+const AssistantHost=dynamic(()=>import('@/components/assistant/assistant-host').then(m=>m.AssistantHost),{ssr:false});
 import { usePathname, useSearchParams } from 'next/navigation';
 import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
@@ -112,6 +114,7 @@ export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.
       <MobileNav name={boot.user.name} role={boot.user.role} badges={badges} />
       <LiveNotifications userId={boot.user.id} items={feed?.items} />
       <QuickCapture path={path} role={boot.user.role} />
+      {boot.assistant?.enabled && !/\/(?:login|print|share|export)(?:\/|$)/.test(path) && <AssistantHost key={boot.user.id} boot={boot}/>}
     </div>
   );
 }

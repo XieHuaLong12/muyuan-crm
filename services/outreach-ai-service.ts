@@ -1,8 +1,10 @@
+import { published } from './ai/config';
+import { runAi, sceneStates } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { formAnswers } from '@/lib/lead-grade';
 import { DELETED_SCRIPT, GRADES, INTENTS, MATCH_TYPES, QUALITIES, SIGNALS, SIGNAL_KEYS, intentEnum, matchTypeEnum, qualityEnum } from '@/lib/outreach';
-import { callDeepSeek, deepSeekConfigured } from './deepseek-customer-service';
+
 import { outreachSetup } from './outreach-engine-service';
 
 /**
@@ -71,7 +73,11 @@ async function conversationBefore(customerId: string, before: Date, take = 6) {
  * twice. Stops at the first AI failure (the claim expires and the next run tries again). Returns how many were judged.
  */
 export async function judgePending(customerId: string, limit = 8, now = new Date()) {
-  if (!deepSeekConfigured()) return 0;
+  const states=await sceneStates();
+  if(!await db.customer.count({where:{id:customerId,deletedAt:null}}))return 0;
+  const before=async()=>{if(!await db.customer.count({where:{id:customerId,deletedAt:null}}))throw new Error('客户不可用');};
+  if(!states.outreach_match)await db.outreachTouch.updateMany({where:{customerId,...claimable(now)},data:{judgeStatus:'REVIEW',judgeReason:'AI 暂不可用，请人工复核'}});
+  if(!states.outreach_quality)await db.outreachReply.updateMany({where:{customerId,...claimable(now)},data:{judgeStatus:'REVIEW',reason:'AI 暂不可用，请人工复核'}});
   const { config } = await outreachSetup();
   let judged = 0;
   const touches = await db.outreachTouch.findMany({ where: { customerId, ...claimable(now) }, orderBy: { sentAt: 'asc' }, take: limit });
@@ -82,28 +88,29 @@ export async function judgePending(customerId: string, limit = 8, now = new Date
     const scripts = (await db.outreachScript.findMany({ where: { position: touch.code, language: touch.language || 'en', status: { not: DELETED_SCRIPT } }, orderBy: { code: 'asc' } }))
       .sort((a, b) => Number(b.id === assigned?.scriptId) - Number(a.id === assigned?.scriptId) || Number(a.status === 'RETIRED') - Number(b.status === 'RETIRED')).slice(0, 10);
     if (!scripts.length) {
-      await db.outreachTouch.update({ where: { id: touch.id }, data: { matchType: 'FREE', confidence: 1, judgeStatus: 'DONE', judgedBy: 'RULE', judgedAt: now,
+      await db.outreachTouch.updateMany({where:{id:touch.id,contentHash:touch.contentHash,humanEdited:false,judgedAt:now},data: { matchType: 'FREE', confidence: 1, judgeStatus: 'DONE', judgedBy: 'RULE', judgedAt: now,
         judgeReason: `话术库里没有 ${touch.code}、${touch.language || 'en'} 的话术，归入非标准话术` } });
       judged++; continue;
     }
     try {
-      const result = await callDeepSeek(MATCH_PROMPT, {
+      const {data:result}=await runAi({scene:'outreach_match',actorId:'system',operationId:touch.id+':'+touch.contentHash,
+        queuedAt:touch.sentAt,before,systemPrompt:MATCH_PROMPT,context:{
         position: touch.code, message: touch.text, candidates: scripts.map(s => ({ code: s.code, content: s.content })),
         recentMessages: await conversationBefore(customerId, touch.sentAt, 4),
-      }, value => matchResult.parse(value), false, 30_000);
+      },parse:value=>matchResult.parse(value),timeoutMs:30000});
       const script = result.scriptCode ? scripts.find(s => s.code.toUpperCase() === result.scriptCode!.toUpperCase()) : undefined;
       const unknownCode = !!result.scriptCode && !script && result.matchType !== 'FREE';
       const review = unknownCode || result.confidence < config.reviewConfidence;
-      await db.outreachTouch.update({ where: { id: touch.id }, data: {
+      await db.outreachTouch.updateMany({where:{id:touch.id,contentHash:touch.contentHash,humanEdited:false,judgedAt:now},data: {
         scriptId: result.matchType === 'FREE' ? null : script?.id ?? null, matchType: result.matchType, confidence: result.confidence, intent: result.intent,
         judgeStatus: review ? 'REVIEW' : 'DONE', judgedBy: 'AI', judgedAt: now,
         judgeReason: (unknownCode ? `AI 给出的编号 ${result.scriptCode} 不在候选话术里；` : review ? `置信度 ${result.confidence.toFixed(2)} 低于 ${config.reviewConfidence}；` : '')
           + `${MATCH_TYPES[result.matchType]}${script ? ` ${script.code}` : ''}：${result.reason}`.slice(0, 480) } });
       if (script) await db.outreachScript.updateMany({ where: { id: script.id, firstSentAt: null }, data: { firstSentAt: now } });
       judged++;
-    } catch (error) {
-      console.warn('[outreach-ai] touch matching failed', { touchId: touch.id, error: error instanceof Error ? error.message : 'unknown' });
-      return judged;
+    } catch {
+      if(!(await published())?.managed)return judged;
+      await db.outreachTouch.updateMany({where:{id:touch.id,contentHash:touch.contentHash,humanEdited:false,judgedAt:now},data:{judgeStatus:'REVIEW',judgeReason:'AI 未完成，请人工复核'}});
     }
   }
 
@@ -117,20 +124,21 @@ export async function judgePending(customerId: string, limit = 8, now = new Date
     if (!claim.count) continue;
     const lastTouch = await db.outreachTouch.findFirst({ where: { customerId, sentAt: { lt: reply.receivedAt }, judgeStatus: { not: 'VOID' } }, orderBy: { sentAt: 'desc' }, select: { code: true, text: true } });
     try {
-      const result = await callDeepSeek(REPLY_PROMPT, {
+      const {data:result}=await runAi({scene:'outreach_quality',actorId:'system',operationId:reply.id+':'+reply.contentHash,
+        queuedAt:reply.receivedAt,before,systemPrompt:REPLY_PROMPT,context:{
         reply: reply.text, hasPhotoOrVoice: reply.needsHuman, currentGrade: customer.leadGrade || '未评级', country: customer.country, formAnswers: answers,
         lastTouch: lastTouch ? { position: lastTouch.code, text: lastTouch.text.slice(0, 1200) } : null,
         recentMessages: await conversationBefore(customerId, reply.receivedAt),
-      }, value => replyResult.parse(value), false, 30_000);
+      },parse:value=>replyResult.parse(value),timeoutMs:30000});
       const signals = reply.needsHuman ? [...new Set([...result.signals, 'NEEDS_HUMAN'])] : result.signals;
       const suggestion = result.gradeSuggestion && result.gradeSuggestion !== customer.leadGrade && customer.leadGrade !== 'D' ? result.gradeSuggestion : '';
-      await db.outreachReply.update({ where: { id: reply.id }, data: { quality: result.quality, signals, nextStep: result.nextStep, judgedBy: 'AI', judgedAt: now,
+      await db.outreachReply.updateMany({where:{id:reply.id,contentHash:reply.contentHash,humanEdited:false,judgedAt:now},data: { quality: result.quality, signals, nextStep: result.nextStep, judgedBy: 'AI', judgedAt: now,
         reason: `${QUALITIES[result.quality]}：${result.reason}`.slice(0, 480), gradeSuggestion: suggestion, gradeSuggestionStatus: suggestion ? 'PENDING' : '',
         judgeStatus: reply.needsHuman ? 'REVIEW' : 'DONE' } });
       judged++;
-    } catch (error) {
-      console.warn('[outreach-ai] reply judging failed', { replyId: reply.id, error: error instanceof Error ? error.message : 'unknown' });
-      return judged;
+    } catch {
+      if(!(await published())?.managed)return judged;
+      await db.outreachReply.updateMany({where:{id:reply.id,contentHash:reply.contentHash,humanEdited:false,judgedAt:now},data:{judgeStatus:'REVIEW',reason:'AI 未完成，请人工复核'}});
     }
   }
   return judged;

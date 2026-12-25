@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, Loader2, Pencil, RefreshCw } from 'lucide-react';
+import { requestId } from './types';
 import { api } from '@/lib/client';
 import type { DemandProfile } from '@/services/demand-profile-service';
 
@@ -24,7 +25,7 @@ export function DemandCard({ customerId, lastInboundAt, canChat, onAsk }: { cust
     setBusy(what); setError('');
     try { setData(await call()); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }, []);
-  const scan = useCallback(() => run(() => api<DemandProfile>('insights/demand', 'POST', { customerId }), 'scan'), [customerId, run]);
+  const scan = useCallback((manual=false) => run(() => api<DemandProfile>('insights/demand', 'POST', { customerId,operationId:manual?requestId():undefined }), 'scan'), [customerId, run]);
 
   useEffect(() => {
     let live = true;
@@ -48,11 +49,11 @@ export function DemandCard({ customerId, lastInboundAt, canChat, onAsk }: { cust
         <strong style={{ color: '#1c3226' }}>需求画像</strong>
         <span className="demand-actions">
           {!!data && data.total > data.confirmed && <button type="button" className="bos-chat-link" disabled={!!busy} onClick={() => void patch({ action: 'confirmAll' }, 'all')}>全部确认</button>}
-          <button type="button" className="bos-chat-link" disabled={!!busy} onClick={() => void scan()} title="重新从聊天里摘一遍">
+          <button type="button" className="bos-chat-link" disabled={!!busy} onClick={() => void scan(true)} title="重新从聊天里摘一遍">
             {busy === 'scan' ? <Loader2 size={13} aria-hidden /> : <RefreshCw size={13} aria-hidden />}{busy === 'scan' ? '读取中' : '重读'}</button>
         </span>
       </div>
-      {data && <p className="demand-meta">已确认 {data.confirmed} / {data.total} · 客户发了新消息会自动再读{data.aiConfigured ? '（AI + 规则）' : '（规则，配置 DeepSeek 后加上 AI）'}</p>}
+      {data && <p className="demand-meta">已确认 {data.confirmed} / {data.total} · 客户发了新消息会自动再读{data.aiConfigured ? '（AI + 规则）' : '（规则，AI 暂未启用）'}</p>}
       {!data && !error && <p className="demand-meta">正在读取…</p>}
       {error && <p className="bos-chat-error" role="alert">{error}</p>}
       {data?.aiError && <p className="demand-meta">AI 这次没读成（{data.aiError}），先用规则摘出的结果。</p>}

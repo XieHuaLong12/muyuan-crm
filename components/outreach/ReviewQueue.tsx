@@ -13,9 +13,9 @@ type TouchRow = Data['touches'][number];
 type ReplyRow = Data['replies'][number];
 
 const TABS = [
-  { key: 'touches', label: '待复核触达', hint: 'DeepSeek 置信度低于 0.7、序号对不上，或还没判出用了哪条话术' },
+  { key: 'touches', label: '待复核触达', hint: 'AI 置信度低于 0.7、序号对不上，或还没判出用了哪条话术' },
   { key: 'replies', label: '需人工查看的回复', hint: '图片、语音回复系统不转写，听完或看完后改判' },
-  { key: 'grades', label: '等级建议', hint: '客户回复和等级矛盾时 DeepSeek 给出的建议，一键确认' },
+  { key: 'grades', label: '等级建议', hint: '客户回复和等级矛盾时 AI 给出的建议，一键确认' },
   { key: 'hot', label: '高意向积压', hint: '高意向回复超过 24 小时还没报价' },
 ] as const;
 const dateTime = (iso: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
@@ -32,12 +32,12 @@ export function ReviewQueue({ data }: { data: Data }) {
   }
   const tab = TABS.find(t => t.key === data.tab)!;
   return <div className="bos-outreach">
-    <Header title="人工复核" description="每天上午 CRM 整理时处理。改判必须选原因，统计一律按改后的结果，DeepSeek 的原判保留在修改记录里。" />
+    <Header title="人工复核" description="每天上午 CRM 整理时处理。改判必须选原因，统计一律按改后的结果，AI 的原判保留在修改记录里。" />
     <nav className="bos-tabs" aria-label="复核类别">{TABS.map(t => <Link key={t.key} href={`/outreach/review?tab=${t.key}`} aria-current={data.tab === t.key ? 'page' : undefined}>{t.label}<span>{data.counts[t.key]}</span></Link>)}</nav>
     <p className="bos-wb-muted bos-outreach-hint">{tab.hint}</p>
     {error && <p className="bos-sales-error" role="alert">{error}</p>}
     {data.tab === 'touches' ? (data.touches.length ? <div className="bos-outreach-review">{data.touches.map(t => <TouchCard key={t.id} row={t} scripts={data.scripts} busy={busy === t.id} submit={submit} />)}</div>
-      : <Card><EmptyState title="没有待复核的触达" description="DeepSeek 拿不准的手机端消息会出现在这里。" /></Card>)
+      : <Card><EmptyState title="没有待复核的触达" description="AI 拿不准的手机端消息会出现在这里。" /></Card>)
       : data.replies.length ? <div className="bos-outreach-review">{data.replies.map(r => <ReplyCard key={r.id} row={r} tab={data.tab} busy={busy === r.id} submit={submit} />)}</div>
       : <Card><EmptyState title="这里是空的" description="有新的需要人工处理的回复时会出现在这里。" /></Card>}
   </div>;
@@ -59,7 +59,7 @@ function TouchCard({ row, scripts, busy, submit }: { row: TouchRow; scripts: Dat
       <small>{dateTime(row.sentAt)} · {CHANNELS[row.channel as keyof typeof CHANNELS] ?? row.channel}{row.sender ? ` · ${row.sender}` : ''} · {row.customer.leadGrade ? `${row.customer.leadGrade} 类` : '未评级'} · {row.customer.owner.name}</small>
     </div>
     <p className="bos-outreach-script">{row.text}</p>
-    <p className="bos-wb-muted">{row.judgedBy === 'AI' ? 'DeepSeek' : '系统'}：{row.scriptCode ? `${row.scriptCode} · ` : ''}{MATCH_TYPES[row.matchType as keyof typeof MATCH_TYPES] ?? '未判定'}{row.confidence !== null && !row.reason.includes('置信度') ? ` · 置信度 ${row.confidence.toFixed(2)}` : ''}{row.reason ? ` · ${row.reason}` : ''}</p>
+    <p className="bos-wb-muted">{row.judgedBy === 'AI' ? 'AI' : '系统'}：{row.scriptCode ? `${row.scriptCode} · ` : ''}{MATCH_TYPES[row.matchType as keyof typeof MATCH_TYPES] ?? '未判定'}{row.confidence !== null && !row.reason.includes('置信度') ? ` · 置信度 ${row.confidence.toFixed(2)}` : ''}{row.reason ? ` · ${row.reason}` : ''}</p>
     <div className="bos-outreach-form-grid">
       <label><span>话术编号</span><select className="bos-input" value={scriptId} onChange={e => setScriptId(e.target.value)}><option value="">不是话术库里的话术</option>{options.map(s => <option key={s.id} value={s.id}>{s.code}{s.language !== row.language ? `（${s.language}）` : ''}</option>)}</select></label>
       <label><span>匹配类型</span><select className="bos-input" value={matchType} onChange={e => setMatchType(e.target.value)}>{Object.entries(MATCH_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
@@ -87,7 +87,7 @@ function ReplyCard({ row, tab, busy, submit }: { row: ReplyRow; tab: Data['tab']
       <small>{dateTime(row.receivedAt)} · 当前 {row.customer.leadGrade ? `${row.customer.leadGrade} 类` : '未评级'} · {row.customer.owner.name}</small>
     </div>
     <p className="bos-outreach-script">{row.text}</p>
-    {row.reason && <p className="bos-wb-muted">{row.judgedBy === 'AI' ? 'DeepSeek' : row.judgedBy === 'BUTTON' ? '模板按钮' : '规则'}：{row.reason}</p>}
+    {row.reason && <p className="bos-wb-muted">{row.judgedBy === 'AI' ? 'AI' : row.judgedBy === 'BUTTON' ? '模板按钮' : '规则'}：{row.reason}</p>}
     {row.nextStep && <p className="bos-chat-draft-next"><span>建议下一步</span>{row.nextStep}</p>}
     {tab === 'grades' ? <div className="bos-wb-form-actions">
       <Button variant="primary" disabled={busy} onClick={() => submit(row.id, 'outreach/grade', { action: 'ACCEPT', replyId: row.id })}>确认改为 {row.gradeSuggestion} 类</Button>

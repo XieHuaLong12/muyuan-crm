@@ -1,9 +1,10 @@
+import { runAi, sceneStates } from './ai/gateway';
 import { enqueueFeedback } from './advertising-feedback-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError, scope } from '@/lib/auth';
-import { callDeepSeek, deepSeekAnalysisSchema, finalizeDeepSeekAnalysis } from './deepseek-customer-service';
+import { deepSeekAnalysisSchema, finalizeDeepSeekAnalysis } from './deepseek-customer-service';
 import { lockIdentity } from './contact-identity-service';
 import { retryTransaction } from '@/lib/transaction-retry';
 import { automatedTask } from './workflow-service';
@@ -32,7 +33,7 @@ suggestedStage is advisory only: an inquiry for a quote is not evidence of QUOTE
 Score purchase evidence, not message count. Explicit wholesale identity, model and quantity are stronger than generic price questions. Single piece, dropshipping and no purchase plan can lower quality, with stated reasons; never override a real order. Silence is not cancellation; NO_REPLY is an objection suggestion, not a LOST fact.
 Fields: score(0..100), intent(HIGH/MEDIUM/LOW/UNKNOWN), customerType(IMPORTER/WHOLESALE/DISTRIBUTOR/RETAILER/BRAND/ECOMMERCE/PROJECT/PERSONAL/DROPSHIPPING/OTHER/UNKNOWN), products(string[]), quantity(integer|null), currentNeed, mainObjection, suggestedStage(NEW/CONTACTED/REPLIED/NEEDS_CONFIRMED/CATALOG_SENT/PRODUCT_CONFIRMED/QUOTED/FOLLOW_UP/WON/PAUSED/INVALID/ORDER/LOST or empty), nextAction, reason, risk, summary, confidence(0..100), companyName, country, city, tradeTerms(FOB/EXW/DDP/CIF/UNKNOWN), priceSensitivity(HIGH/MEDIUM/LOW/UNKNOWN), quality(A/B/C/D/UNKNOWN), concerns(string[]), lossReasons from ${lossReasons.join('/')}. Narrative fields in concise Chinese. No business promise or external message.`;
 
-export async function analyzeIncrementalCustomer(customerId: string, user: Actor) {
+export async function analyzeIncrementalCustomer(customerId: string, user: Actor,background=false) {
   z.string().trim().min(1).max(191).parse(customerId);
   const customer = await db.customer.findFirst({ where: { id: customerId, ...scope(user) }, include: { intelligence: true } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
@@ -50,14 +51,18 @@ export async function analyzeIncrementalCustomer(customerId: string, user: Actor
     db.quotation.count({ where: { customerId, status: 'SENT', sentAt: { not: null } } }),
     db.deal.count({ where: { customerId } }),
   ]);
-  const analysis = intelligenceSchema.parse(await callDeepSeek(prompt, {
+  const anchorId=batch.at(-1)?.id??'initial';
+  const {data:analysis,meta}=await runAi({scene:'customer_intelligence',actorId:user.id,operationId:'intelligence:'+customerId+':'+anchorId,shared:true,
+    queuedAt:background?(batch[0]?.createdAt??customer.createdAt):undefined,
+    before:async()=>{if(!await db.customer.count({where:{id:customerId,...scope(user)}}))throw new HttpError(404,'客户不存在或无权访问');},
+    systemPrompt:prompt,context:{
     previousSummary: previous?.summary || customer.aiSummary, previousAnalysis: previous?.aiAnalysis,
     humanDecisions: previous?.humanOverrides,
     customer: { country: customer.country, companyName: customer.companyName, productInterest: customer.productInterest,
       productModel: customer.productModel, purchaseType: customer.purchaseType, quantity: customer.quantity, stage: customer.stage,
       isQualified: customer.isQualified, sentQuotes: quotes, registeredDeals: orders },
     newMessages: batch.map(m => ({ id: m.id, direction: m.direction, type: m.messageType, text: m.content.slice(0, 4000), sentAt: m.sentAt.toISOString() })),
-  }, value => intelligenceSchema.parse(value)));
+  }, parse:value => intelligenceSchema.parse(value)});
   const now = new Date();
   const last = batch[batch.length - 1];
   const saved = await retryTransaction(() => db.$transaction(async tx => {
@@ -90,7 +95,7 @@ export async function analyzeIncrementalCustomer(customerId: string, user: Actor
     }
     return { intelligence, effective };
   }));
-  return { customerId, model: process.env.DEEPSEEK_MODEL || 'deepseek-flash', analysis: { ...saved.effective, priority: saved.intelligence.priority },
+  return { customerId, model:meta.model, analysis: { ...saved.effective, priority: saved.intelligence.priority },
     analyzedAt: now, hasMore: saved.intelligence.analysisPending, basedOnMessageId: last?.id || null };
 }
 
@@ -119,12 +124,17 @@ export async function overrideCustomerIntelligence(input: unknown, user: Actor) 
 
 export async function processPendingIntelligence(input: unknown, user: Actor) {
   const v = z.object({ limit: z.coerce.number().int().min(1).max(10).default(3) }).parse(input);
-  if (!process.env.DEEPSEEK_API_KEY) return { status: 'NOT_CONNECTED', succeeded: 0, failed: 0 };
+  if (!(await sceneStates()).customer_intelligence) return { status: 'NOT_CONNECTED', succeeded: 0, failed: 0 };
   const rows = await db.customerIntelligence.findMany({ where: { analysisPending: true, customer: scope(user) }, select: { customerId: true }, orderBy: { updatedAt: 'asc' }, take: v.limit });
   const job=await db.syncJob.create({data:{provider:'AI',jobType:'INCREMENTAL_ANALYSIS',status:'RUNNING',actorId:user.id}});
   let succeeded = 0, failed = 0;
-  for (const row of rows) try { await analyzeIncrementalCustomer(row.customerId, user); succeeded++; }
-  catch { failed++; await db.customerIntelligence.update({ where: { customerId: row.customerId }, data: { analysisError: 'ANALYSIS_FAILED_RETRYABLE', analysisPending: true } }); }
+  for (const row of rows) try { await analyzeIncrementalCustomer(row.customerId, user,true); succeeded++; }
+  catch(e) {
+    failed++;
+    const hold=e instanceof HttpError && ['OLD_QUEUE','DUPLICATE_CALL','DIFFERENT_INPUT'].includes((e.details as {code?:string})?.code??'');
+    await db.customerIntelligence.updateMany({where:{customerId:row.customerId,customer:scope(user),analysisPending:true},
+      data:{analysisError:hold?'AI_MANUAL_REVIEW':'ANALYSIS_FAILED_RETRYABLE',analysisPending:!hold}});
+  }
   await db.syncJob.update({where:{id:job.id},data:{status:failed?'PARTIAL':'OK',completedAt:new Date(),processed:rows.length,succeeded,failed,error:failed?'ANALYSIS_FAILED_RETRYABLE':null}});
   return { status: 'CONNECTED', succeeded, failed };
 }

@@ -48,7 +48,7 @@ export async function processWebhookReceipt(id: string) {
     for (const customerId of new Set(result.customerIds)) {
       try { await syncCustomerWorkflow(customerId); }
       catch { console.error('[WhatsApp Workflow] RETRY_PENDING'); }
-      if (process.env.DEEPSEEK_API_KEY) {
+      {
         try { await updateWhatsAppStage(customerId); }
         catch { console.error('[WhatsApp Analysis] RETRY_PENDING'); }
       }

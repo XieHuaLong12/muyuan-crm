@@ -21,6 +21,7 @@ import { overdueTasks, staleQuotes } from '@/lib/metrics';
 const DAY = 86_400_000;
 
 export const actionQuery = z.object({
+  taskId: z.string().trim().max(191).regex(/^[a-zA-Z0-9_-]+$/).optional(),
   view: z.enum(['ALL', 'TODAY', 'HIGH', 'OVERDUE', 'DONE']).default('TODAY'),
   source: z.enum(['ALL', 'CRM', 'ORDER', 'FINANCE', 'ADS', 'AI', 'MANUAL','WORKFLOW']).default('ALL'),
   q: z.string().trim().max(100).default(''),

@@ -14,7 +14,7 @@ export const navIcons:Record<NavIcon,typeof Users>={workbench:CalendarDays,scrip
 export type NavBadges=Partial<Record<NonNullable<NavSection['badge']>,{count:number;urgent:boolean}>>;
 const STORAGE_KEY='bos-sidebar-collapsed';
 /** Signs this browser out; the phone stops receiving this account's push notifications first. */
-export async function signOut(){await forgetPushSubscription().catch(()=>{});await api('auth/logout','POST');}
+export async function signOut(){await forgetPushSubscription().catch(()=>{});await api('auth/logout','POST');try{const k=sessionStorage.getItem('bos-assistant-actor');if(k)sessionStorage.removeItem(k);sessionStorage.removeItem('bos-assistant-actor');}catch{/* 私密模式 */}}
 
 export function Sidebar({name,role,badges={}}:{name:string;role:string;badges?:NavBadges}){
  const path=usePathname();const router=useRouter();const [collapsed,setCollapsed]=useState(false);const [error,setError]=useState('');

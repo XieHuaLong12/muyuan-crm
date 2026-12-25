@@ -1,10 +1,11 @@
+import { runAi, sceneStates, activeSince } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { canonicalEmail, canonicalPhone } from '@/lib/contact-identity';
 import { formAnswers, ruleGrade, GRADE_A_MIN_QUANTITY, GRADE_B_MIN_QUANTITY, type GradeInput, type GradeResult } from '@/lib/lead-grade';
 import { readAnswers } from '@/lib/lead-answers';
 import { purchases } from '@/lib/constants';
-import { callDeepSeek, deepSeekConfigured } from './deepseek-customer-service';
+
 
 const GRADE_PROMPT = `你是一家中国家具工厂外贸团队的线索评级助手。我们做 B2B 出口（沙发、床垫、压缩卷包沙发等），客户是海外批发商、进口商、经销商、家具店 / 零售商、品牌、电商卖家，以及酒店、工程、室内设计客户；个人自用的买家不是我们的目标客户。每款起订量线上 ${GRADE_B_MIN_QUANTITY} 件、线下 ${GRADE_A_MIN_QUANTITY} 件。
 评级原则：采购身份是第一道门槛，过了身份再看体量和下单时间。表单选了会来广交会的，按 A（个人自用除外）。数量按「套」填写时，6 套及以上算有体量。
@@ -78,16 +79,20 @@ function withAi(rule: GradeResult, ai: GradeResult): GradeResult {
  */
 export async function gradeLead(customerId: string, options: { ai?: boolean; timeoutMs?: number } = {}): Promise<GradeResult | null> {
   // A grade a person set (by hand, or by confirming the AI's suggestion from a reply) is never overwritten.
-  const set = await db.customer.findUnique({ where: { id: customerId }, select: { leadGrade: true, leadGradeReason: true, leadGradeSource: true } });
-  if (set?.leadGradeSource === 'HUMAN' && set.leadGrade) return { grade: set.leadGrade as GradeResult['grade'], reason: set.leadGradeReason, source: 'RULE' };
+  const set = await db.customer.findUnique({ where: { id: customerId,deletedAt:null }, select: { leadGrade: true, leadGradeReason: true, leadGradeSource: true,createdAt:true,submissions:{take:1,orderBy:{ordinal:'desc'},select:{id:true,createdAt:true}} } });
+  if(!set)return null;
+  if (set.leadGradeSource === 'HUMAN' && set.leadGrade) return { grade: set.leadGrade as GradeResult['grade'], reason: set.leadGradeReason, source: 'RULE' };
   const input = await gradeInput(customerId);
   if (!input) return null;
   let result = ruleGrade(input);
-  if ((options.ai ?? true) && deepSeekConfigured() && result.grade !== 'D') {
+  if ((options.ai ?? true) && result.grade !== 'D' && (await sceneStates()).lead_grade) {
     try {
       // The answers carry the wording; the profile fields are what the intake understood from them.
       const context = { ...input, purchaseType: purchases[input.purchaseType as keyof typeof purchases] ?? '未知', statedQuantity: input.quantity, quantity: undefined, ruleGrade: result.grade };
-      const ai = await callDeepSeek(GRADE_PROMPT, context, value => aiGrade.parse(value), false, options.timeoutMs ?? 12_000);
+      const submission=set.submissions[0];
+      const {data:ai} = await runAi({scene:'lead_grade',actorId:'system',operationId:'grade:'+customerId+':'+submission?.id,
+        systemPrompt:GRADE_PROMPT,context,parse:value=>aiGrade.parse(value),timeoutMs:options.timeoutMs??12000,
+        queuedAt:submission?.createdAt??set.createdAt,before:async()=>{if(!await db.customer.count({where:{id:customerId,deletedAt:null,leadGradeSource:{not:'HUMAN'}}}))throw new Error('判定已失效');}});
       result = withAi(result, { grade: ai.grade, reason: ai.reasons.join('；').slice(0, 500), source: 'AI' });
     } catch (error) {
       console.warn('[lead-grade] AI grading failed, using rules', { customerId, error: error instanceof Error ? error.message : 'unknown' });
@@ -95,7 +100,7 @@ export async function gradeLead(customerId: string, options: { ai?: boolean; tim
   }
   const current = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { updatedAt: true } });
   // A grade is not an edit: keep updatedAt, so open edit forms and "recently updated" orderings are unaffected.
-  await db.customer.update({ where: { id: customerId }, data: {
+  await db.customer.updateMany({ where: { id: customerId,deletedAt:null,leadGradeSource:{not:'HUMAN'},updatedAt:current.updatedAt }, data: {
     leadGrade: result.grade, leadGradeReason: result.reason, leadGradeSource: result.source, leadGradedAt: new Date(), updatedAt: current.updatedAt,
   } });
   return result;
@@ -139,10 +144,11 @@ const AI_RETRY_MS = 10 * 60_000;
  * each claimed first so overlapping runs never ask twice; the run stops at the first AI failure and tries again later.
  */
 export async function reviewGradesWithAi(limit = 20) {
-  if (!deepSeekConfigured()) return { reviewed: 0 };
+  if (!(await sceneStates()).lead_grade) return { reviewed: 0 };
+  const sinceRoute=await activeSince('lead_grade');
   const since = await rulesTookOver();
   const rows = await db.customer.findMany({
-    where: { deletedAt: null, submissions: { some: {} }, OR: [
+    where: { deletedAt: null, submissions: { some: {createdAt:{gte:sinceRoute}} }, OR: [
       { leadGradeSource: 'RULE', leadGrade: { in: ['A', 'B', 'C'] }, leadGradedAt: { lt: new Date(Date.now() - AI_RETRY_MS) } },
       { leadGradeSource: 'AI', leadGradedAt: { lt: since } },
     ] },
@@ -152,7 +158,7 @@ export async function reviewGradesWithAi(limit = 20) {
   for (let i = 0; i < rows.length; i += 4) {
     const batch = await Promise.all(rows.slice(i, i + 4).map(async row => {
       // The claim moves leadGradedAt, so a parallel run no longer selects this lead.
-      const claim = await db.customer.updateMany({ where: { id: row.id, leadGradedAt: row.leadGradedAt }, data: { leadGradedAt: new Date(), updatedAt: row.updatedAt } });
+      const claim = await db.customer.updateMany({ where: { id: row.id,leadGradeSource:{not:'HUMAN'},deletedAt:null,updatedAt:row.updatedAt, leadGradedAt: row.leadGradedAt }, data: { leadGradedAt: new Date(), updatedAt: row.updatedAt } });
       return claim.count ? gradeLead(row.id) : null;
     }));
     reviewed += batch.filter(r => r?.source === 'AI').length;

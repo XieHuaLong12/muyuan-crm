@@ -1,0 +1,384 @@
+木远 CRM · 修改前本地基线验证
+仓库 XieHuaLong12/muyuan-crm
+分支 origin/codex/meta-attribution-p0-interfaces
+提交 de83bd54db4309cdd898353c9b640d2eed482111
+独立归档副本 · MySQL Community Server 8.4.13 · macOS ARM64 · Node v24.21.0 · pnpm 11.27.0
+本次未接入真实密钥和生产库。下列为原仓库检查，不计入任务包 A01–A16 或 B01–B32。
+
+pnpm install --frozen-lockfile
+Done in 11.4s using pnpm v11.27.0
+
+pnpm exec prisma validate / generate / migrate deploy · 本机空白合成库
+The schema at prisma/schema.prisma is valid 🚀
+✔ Generated Prisma Client (v6.19.0) to ./node_modules/.pnpm/@prisma+client@6.19.0_prisma@6.19.0_typescript@5.9.3__typescript@5.9.3/node_modules/@prisma/client in 209ms
+33 migrations found in prisma/migrations
+Applying migration `20260918000000_mysql_baseline`
+Applying migration `20260919090000_whatsapp_v2`
+Applying migration `20260920090000_sales_workbench_v3`
+Applying migration `20260921090000_bos_growth_foundation`
+Applying migration `20260923102151_product_os_core`
+Applying migration `20260923113457_product_category_tree`
+Applying migration `20260923160856_product_cost`
+Applying migration `20260925161039_order_management`
+Applying migration `20260925204644_action_center`
+Applying migration `20260925222506_meta_lead_ads`
+Applying migration `20260926120000_meta_ads_forms`
+Applying migration `20260927090000_meta_lead_processing_claim`
+Applying migration `20260928110000_whatsapp_web_sync`
+Applying migration `20261003153000_identity_chain_foundation`
+Applying migration `20261003163000_whatsapp_provider_account_identity`
+Applying migration `20261003170000_meta_import_result_payload`
+Applying migration `20261004023000_gupshup_live_identity`
+Applying migration `20261006090000_sales_role_workspace`
+Applying migration `20261009024647_assignment_pool_and_corrections`
+Applying migration `20261009035838_meta_lead_realtime_intake`
+Applying migration `20261011090000_quotation_builder`
+Applying migration `20261014143255_lead_grade_and_push_alerts`
+Applying migration `20261015120000_customer_list_column_preference`
+Applying migration `20261015170000_qualify_replied_stages`
+Applying migration `20261021090000_outreach_and_workbench`
+Applying migration `20261022090000_daily_review`
+Applying migration `20261029022345_product_listing_and_images`
+Applying migration `20261030090000_customer_tags_and_pending`
+Applying migration `20261030120000_chat_translate_materials_replies`
+Applying migration `20261102090000_entry_time_demand_plan`
+Applying migration `20261110090000_idea_wall_daily_sign`
+Applying migration `20261111090000_mobile_notification_seen`
+Applying migration `20261221090000_meta_purchase_and_coverage`
+All migrations have been successfully applied.
+✔ from 已回复 to 确认采购 a customer is valid without anyone ticking it, however the stage changes (115.17775ms)
+
+pnpm db:seed / db:seed:products / db:seed:orders · 仓库原有测试种子
+Seed 完成：40 位客户、12 笔订单、2 位用户及年度/月/周目标。
+Product OS：产品库合计 43 个型号、113 个变体；分类 7 个（两层），人民币价格 87 条。
+订单：为 12 笔历史成交补齐了订单，当前共 12 张订单。
+
+pnpm test
+✔ 历史补拉按账户自然日分段，区分无记录、空结果、失败与完成，并能续拉 (173.259833ms)
+✔ 回传诊断只读脱敏，测试事件隔离于正式队列，定向重试仅发送指定失败事件 (28.689792ms)
+✔ 非管理员无法读取或操作历史补拉、诊断、单条重试和测试投递 (3.697375ms)
+✔ 对账按账户自然日和锁定成交统计，隔离其他账户、拆分维度、重复回传和取消订单 (64.620333ms)
+✔ 对账金额按原币分列，账户可唯一推断时补足归属，缺平台数据不填零 (28.035459ms)
+✔ 对账保留明确零值，部分同步或已确认零行时不使用可能过期的值计算差异 (24.619166ms)
+✔ 对账接口要求管理员、有效账户时区和不超过 31 天的日期范围，按聚合结果分页 (30.849333ms)
+✔ 广告明细部分失败时表单同步不会掩盖告警，筛选无花费的广告不能显示已同步 (42.669125ms)
+✔ 未归因订单保留在总额和明细，不进入广告每单成本、ROAS 和毛利 ROAS (31.74125ms)
+✔ 同一广告跨币种时保留原币销售额，明细和汇总都不显示虚假零回报 (29.162584ms)
+✔ 没有成交的真实零回报、没有花费记录和未登记金额分别处理 (28.205167ms)
+✔ 同一系列里的不同广告各自币种一致时，分币种计算回报，不相互影响 (20.365292ms)
+✔ 已归因但缺少花费的订单不能借用同系列其他广告的花费计算回报 (17.152791ms)
+✔ funnel: the furthest step a customer reached, 有效 by the shared rule (1.13225ms)
+✔ where a customer is now: one place each, first rule wins (8.028334ms)
+✔ first contact, medians, response turns and the week grid (0.684583ms)
+✔ chart slots and the comparison period follow the selected period (0.369792ms)
+✔ 客户分析: new leads, A / B and effective customers, where they come from and what they cost in ads (53.8665ms)
+✔ 消息分析: only the chats with effective customers — groups, response speed, who waits and the week grid (33.902166ms)
+▶ lead pool, assignment, duplicates, corrections and deletion rules
+  ✔ webhook leads enter the pool without a first-contact clock (73.084958ms)
+  ✔ round robin hands consecutive leads to different salespeople (49.803083ms)
+  ✔ salespeople cannot force duplicates and see who holds the contact (57.150042ms)
+  ✔ pausing needs a reason and closes open rule tasks; kanban too (53.854792ms)
+  ✔ a recorded follow-up answers an inbound message and counts as contact (61.070333ms)
+  ✔ deals can be corrected or voided, and won customers cannot be deleted (67.316042ms)
+  ✔ purge removes identities and explains what blocks it (48.192ms)
+  ✔ standalone tasks can be handed to a salesperson (7.0855ms)
+  ✔ customer list filters, sorts and pages in the database (15.75975ms)
+  ✔ people change their own password; admins manage each other but never themselves (95.061375ms)
+  ✔ inactive salespeople with customers are listed for handover (40.667333ms)
+✔ lead pool, assignment, duplicates, corrections and deletion rules (668.912542ms)
+✔ BOS read services preserve CRM, scope customers/marketing, and separate currencies (75.818084ms)
+✔ BOS uses local day boundaries, including DST (1.851708ms)
+✔ BOS maps existing sales stages without claiming a purchase confirmation is a won deal (0.094083ms)
+✔ greeting follows the company timezone (0.410834ms)
+✔ CRM board stage move is scoped, records history, and rejects stale moves or direct wins (102.333833ms)
+✔ kanban shows every persisted customer stage with the shared stage names (0.663417ms)
+✔ the morning brief counts yesterday and today's risks, goes to the boss's phone once, and alerts on overdue leads and a lead drop (168.184041ms)
+✔ 驾驶舱成交、报价与目标都遵循所选周期 (46.497708ms)
+✔ 驾驶舱周期在上海时区使用正确的自然日边界 (1.88ms)
+✔ 图表粒度跟随所选范围，旧趋势参数不能把今日或本月变成年度 (0.391416ms)
+✔ 漏斗按客户去重且阶段单调递减 (0.608875ms)
+✔ deployment corrects a library seeded before the 2026 catalog, keeps record ids, and only once (1569.152667ms)
+✔ the catalog correction keeps fields that were corrected by hand (28.919708ms)
+✔ which messages get a Chinese line, prices in quick replies, language order (1.869625ms)
+✔ grade avatars: filter by grade, change with undo, AI suggestions from the chat (134.502667ms)
+✔ 自动翻译: stored once, per-customer switch, the Chinese we wrote kept with our message (53.319583ms)
+✔ 常用回复: company and own replies, no prices, most used first (22.036209ms)
+✔ 产品资料: the 资料库, the customer's language first, files copied into the chat (37.068792ms)
+✔ 沟通档案筛选参数限制无效页码 (1.201708ms)
+✔ 沟通档案只显示有消息的客户，按真实消息时间排序并可翻阅 (55.265459ms)
+✔ 批量删除/恢复：权限、成交保护、事务回滚、去重与关联记录保留 (42.990375ms)
+✔ 定制列：去重、客户列固定在第一列、忽略已下线的列；可排序的列都是列表接受的排序参数 (3.532083ms)
+✔ 定制列按人保存：只影响本人，可恢复默认，拒绝不存在的列 (24.532209ms)
+✔ 客户预览：同列表一样按负责人隔离，带最近三条跟进与成交汇总；新增的列都能排序 (367.647333ms)
+✔ 询盘日期校验、闰日、时区及周/月/年边界 (2.897083ms)
+✔ 历史询盘归因、日期修改、默认值、删除恢复及订单统计相互独立 (180.407292ms)
+✔ customer group: 旧客户 inquired before 2026-10-01 Beijing time, the creation time standing in for a missing inquiry date (0.600833ms)
+✔ customer group: 旧客户 chat as usual but stay out of script testing, its numbers and the work queues (201.782458ms)
+✔ 列表里直接改有效性：无效要填原因、按列表显示的值比对、成交客户与无效阶段不能改、销售只能改自己的客户 (44.651458ms)
+✔ A / B / C 页签：按自动表单等级计数，计数只含本人能看到的客户 (58.556584ms)
+✔ daily review: draft, submit, tomorrow planned, edits recorded, the next morning, a day missed, written late, rest, reminder (239.852292ms)
+✔ same-day attribution uses the company-local deal instant and preserves it on a date-only correction (65.980667ms)
+✔ legacy date-only sales today include earlier touches but cannot include future ones (23.627917ms)
+✔ a backdated day without a time cannot silently credit an older ad or a later touch that day (57.871834ms)
+✔ DeepSeek客户分析：评分自动映射为稳定优先级 (1.545792ms)
+✔ DeepSeek客户分析：拒绝越界评分和非法销售阶段 (8.298209ms)
+✔ CTWA uses the original click and page, and recomputes each quote as of its own send time (46.073667ms)
+✔ targeted retry upgrades only the specified legacy CTWA event, ignores backoff once and claims it exclusively (29.662583ms)
+✔ CTWA fails closed on unavailable, changed, unmatched, cross-customer or later attribution (35.226875ms)
+✔ CTWA Purchase retry preserves order facts and the locked click across a transport failure and a newer touch (52.164ms)
+✔ retry refuses expired, cancelled and disconnected deliveries without touching another queue item (33.286ms)
+✔ feedback claims are exclusive and network retries retain the same event_id and actual value (87.829334ms)
+✔ correcting a deal refreshes unsent Purchase facts, keeping the event, attribution and retry history (127.9765ms)
+✔ a deal correction alone does not enqueue a historical order that had no Purchase event (51.423958ms)
+✔ delivery repairs an old Purchase before the age check and sends the corrected event once (55.299584ms)
+✔ Gupshup envelope and window: never replace missing/future time with a live service window (1.27725ms)
+✔ Gupshup CTWA database: concurrent create, immutable referral, scoped window, opt-out, receipts and authenticated V2/V3 (404.111042ms)
+✔ 想法墙 rules: kinds are guessed, quotes keep their source, tags are read, tidy finds twins, stale ideas and replies (2.700125ms)
+✔ 每日一签 rules: one sign per person, day and question; only good signs; work advice from the facts (8.76325ms)
+✔ 想法墙 service: my notes only, guessing, moving, tasks, saving to quick replies and materials, screenshots (52.882833ms)
+✔ 每日一签 service: once a day, the same sign on every ask, folded away, judged in the evening, kept in the week book (27.450958ms)
+✔ 500-row CSV commits and repeat lead batches preserve 500 customer identities and 1000 source records (9599.632125ms)
+✔ Canonical identity handles trunk zero, 00, country-specific local phone and never guesses market (3.562459ms)
+✔ AI rechecks current stage and ownership after the model request before persisting analysis or follow-up tasks (78.060791ms)
+✔ A–F: lead → contact → conversation → real quote/order → immutable ad + retryable feedback (324.501167ms)
+✔ phone changes preserve historical aliases and phone wins over a different email match (58.252959ms)
+✔ repeat forms keep distinct phone and WhatsApp aliases; Lead and Contacted feedback use stable factual events (150.0545ms)
+✔ manual lead claim retains the submitted phone alias; provider accounts and bad phones cannot corrupt another conversation (78.833083ms)
+✔ identity worker rejects missing and unequal-byte secrets and validates work before database mutations (25.2745ms)
+✔ expired lead credentials are visible and persisted leads recover with immutable creative snapshots (79.423958ms)
+✔ historical submissions without lead IDs backfill idempotently, dry-run stays read-only and human events remain facts (72.845625ms)
+✔ upgrade order backfills wait for historical lead reconciliation and never automatically enqueue old Purchase events (112.22825ms)
+✔ first-touch greeting: first name, product line and the template for the lead source (1.125084ms)
+✔ template variables: what each one stands for is read from the words around it (9.40425ms)
+✔ template variables: filled from the customer record, with where each value came from or why it is empty (0.412125ms)
+✔ 待首联: assigned customers nobody has contacted, own only for salespeople, most urgent first, gone once greeted (192.531167ms)
+✔ 进线时间: exact clock time, date-only and estimated entries, work hours and both clocks (2.795375ms)
+✔ 需求画像: rules read the customer's words, AI values must quote them, questions and loss reasons (12.614ms)
+✔ 国家作战卡 rules: heat cells need 3 people, touches restart after a reply, findings need 20 per group (0.899208ms)
+✔ holidays: Easter-based dates are computed, the next ones are listed, Islamic dates are marked approximate (0.85425ms)
+✔ AI 计划 rules: suggestions need enough people and a real gap; reviews compare the week before and after (0.274375ms)
+✔ 进线时间 in the customer centre: the work-hours filter, the journey and the setting (48.306541ms)
+✔ 需求画像 service: scan, confirm, a person's value is kept, quotation readiness and the loss pre-pick (39.360625ms)
+✔ 国家作战卡 and AI 计划 on real records: counts, speed, touches, needs, and adopting a suggestion (41.735291ms)
+✔ form answers decide the fallback grade (2.412208ms)
+✔ a new form is graded by AI, rings administrators' phones once, and the assigned salesperson next (241.72875ms)
+✔ answers are read by what they mean, whatever the form calls them (2.4155ms)
+✔ a form that words its questions differently still fills the profile and gets a fair grade (11.117792ms)
+✔ leads graded by the first rules are read again once: profile filled, grade made again (40.767375ms)
+✔ DeepSeek reads every rule-graded lead: it may raise a grade, never push a buyer with an identity below B (64.637792ms)
+✔ a stranger cannot lock someone else out from a different address (0.675ms)
+✔ one address cannot spray passwords across many accounts (8.247459ms)
+✔ success clears the pair counter and forwarded addresses are honoured (0.520458ms)
+✔ annual targets split into shares that add back up exactly (0.908625ms)
+✔ the sidebar opens the message center for both roles (0.511833ms)
+✔ Gupshup V2 files keep their name and content type (8.59675ms)
+✔ received photos, voice notes, videos and documents are copied into storage once (238.145708ms)
+✔ message center: own conversations, unread until opened or answered, awaiting reply, notifications (153.065ms)
+✔ administrators link a shared number; every pending message moves to the chosen customer (68.970708ms)
+✔ templates: approved list read from Gupshup, variables required, sent by a person and recorded (123.917209ms)
+✔ inbound numbers: "+" optional, deleted customers ignored, waiting messages re-matched into new customers (96.250458ms)
+✔ 广告账户 ID 归一化：act_ 前缀与空白都能处理 (0.5515ms)
+✔ 线索数从 actions 提取：优先 lead，回退 lead_grouped，异常值归零 (8.11ms)
+✔ insights 行 → 指标行：金额/数量解析、日期取 date_start、脏数据跳过 (1.526291ms)
+✔ leadgen_forms 原始行 → 表单行：字段映射与脏数据跳过 (0.621916ms)
+✔ Meta CSV：多分隔符、BOM、引号/换行、字符串 ID、法文问题及严格日期 (3.034875ms)
+✔ 智能导入：预览零写入、幂等、重复留资、疑似重复、保留原数据、翻译待处理 (355.155333ms)
+✔ 翻译设置加密、专有信息保护与服务失败保留原文 (15.167792ms)
+✔ Graph failures keep Meta's reason, never the credential, and map to steps an administrator can take (10.344459ms)
+✔ the intake panel names why leads cannot be read and checks the token live (27.43425ms)
+▶ Meta Lead Ads webhook persists and deduplicates real events
+  ✔ valid signature with empty entry returns 200 without DB writes (80.38225ms)
+  ✔ invalid signature returns 401 without DB writes (2.953083ms)
+  ✔ Graph success creates Customer and CREATED event (114.800042ms)
+  ✔ existing email and phone link to one Customer (44.318833ms)
+  ✔ Graph failure leaves FAILED event with HTTP status and Meta code (6.251459ms)
+  ✔ simultaneous and repeated webhook never creates a second Customer (87.369ms)
+✔ Meta Lead Ads webhook persists and deduplicates real events (337.893375ms)
+▶ ad leads arrive in real time, are recovered by the poll, and reach a salesperson within minutes
+  ✔ the webhook imports a lead within the request and the poll does not duplicate it (50.3445ms)
+  ✔ a lead the webhook never delivered is recovered by the poll into the assignment pool (58.356375ms)
+  ✔ assigned fresh ad leads must be contacted within the ad deadline and announce themselves (55.875125ms)
+  ✔ a repeat submission gives the owner a contact task that a follow-up closes (81.658667ms)
+  ✔ Instagram leads keep their source and testing-tool leads are explained, not retried (39.561708ms)
+  ✔ a disabled owner sends a repeat submission back to the pool (26.9795ms)
+  ✔ failed imports back off and the scheduled job retries them when due (31.20275ms)
+  ✔ the scheduled job requires its secret (343.223083ms)
+  ✔ administrators set the ad lead deadline (2.306125ms)
+  ✔ a malformed poll row is auditable and retryable without losing the first 48-hour window or exposing answers (106.1015ms)
+  ✔ a failed manual catch-up keeps its older boundary even with a recent watermark (51.175459ms)
+✔ ad leads arrive in real time, are recovered by the poll, and reach a salesperson within minutes (916.360209ms)
+✔ Meta 留资时间支持秒、毫秒、时区，拒绝无效时间，不使用推送接收时间 (2.622583ms)
+✔ Meta 补齐只使用同条推送，重试、补拉与历史重放不会重复写入回传 (277.738708ms)
+✔ Facebook 表单答案按字段结构化落库，其余进备注并保留 JSON 原文 (1.891917ms)
+✔ 字段映射对未知问题与缺失姓名有兜底 (8.119791ms)
+✔ X-Hub-Signature-256 校验：正确签名通过，篡改或缺失一律拒绝 (0.305ms)
+✔ 缺少 META_APP_SECRET 时拒绝一切推送（不静默放行） (0.05425ms)
+✔ 解析 Meta 推送体，只取 leadgen 字段 (1.029833ms)
+✔ Graph API 版本走配置，并有默认值 (0.078958ms)
+✔ Webhook 路由顶部不得引入 service / Prisma —— 否则 GET 会被加载期拖垮 (0.256ms)
+✔ Webhook 预登记 RECEIVED 不得跳过导入；只跳过已成功处理的事件 (0.062792ms)
+✔ Webhook 应等待事件处理完成，并对失败返回可重试响应 (0.205291ms)
+✔ Graph pagination retains cursor/query, uses one version and never sends credentials to another host (10.206834ms)
+✔ 默认同步按广告账户时区取截至昨天的 30 个完整自然日，跨夏令时仍按自然日 (2.80325ms)
+▶ Meta 同步分辨完整、部分和失败，失败时保留上次有效数据
+  ✔ manual 同步遇到 nullPage 异常 (20.028166ms)
+  ✔ manual 同步遇到 country 异常 (19.87125ms)
+  ✔ cron 同步遇到 hour 异常 (23.051792ms)
+  ✔ manual 同步遇到 campaign 异常 (16.064125ms)
+  ✔ cron 同步遇到 directory 异常 (15.71375ms)
+  ✔ 各拉数维度全部失败时同步标记 FAILED，错误脱敏且已有明细不变 (12.69525ms)
+  ✔ 指定日期覆盖 5 个维度，购买别名不重复计数，缺失、零与空日分开保存 (66.068458ms)
+  ✔ 未配置广告账户时，定时任务保留表单结果但整体不报成功 (5.7055ms)
+  ✔ 表单未配置时，手动同步不发请求也不报成功 (1.836916ms)
+✔ Meta 同步分辨完整、部分和失败，失败时保留上次有效数据 (235.044084ms)
+✔ one rule per metric: qualified customers and money per currency (1.354375ms)
+✔ the cockpit, team, sources and finance pages show the same numbers for the same period (114.395917ms)
+✔ the targets chart counts revenue per company-timezone month and skips the recycle bin (39.883833ms)
+✔ 电话规范化识别空格、括号和国际区号前缀 (0.56925ms)
+✔ 上海周一边界与 ISO 跨年周 (9.299333ms)
+✔ 表单校验拒绝负金额、缺失成本与无效原因 (1.855291ms)
+✔ 检查更新：没配置就不提示；版本号、版本代码和 https 下载地址齐全才提示；平台只认 harmony / android (1.29975ms)
+✔ 提醒已读：各设备共用一个时间点，只往后移、不超过现在 (19.18675ms)
+✔ 退出其他设备：旧登录凭证全部失效，当前设备拿到新的凭证继续使用 (4.505917ms)
+✔ App 数据页：驾驶舱接口给销售只看自己的客户，不给毛利 (13.95675ms)
+✔ 订单进度按七段流程推导 (1.911541ms)
+✔ 订单概况列表按生产、运输和付款分别筛选，分页保留未付款口径 (61.677875ms)
+✔ 成交自动建单：幂等、人民币换算、按客户隔离 (36.793958ms)
+✔ 订单日期按公司时区显示与筛选；自动生成的订单任务带提醒 (32.629791ms)
+✔ lead grade: the Canton Fair makes a lead A, sofa sets count from 6 (2.5575ms)
+✔ outreach: rotation, BOS template touches, replies on time and late, locking, review, stop (568.542625ms)
+✔ outreach with DeepSeek: phone messages matched, unsure ones reviewed, replies judged, a stop request stops, an outage waits (155.405041ms)
+✔ every customer we have not written to gets a T0 script: customers who wrote first, other grades, other languages (75.2415ms)
+✔ a French lead with no language on file gets the French script for its grade, filled in French (52.03125ms)
+✔ script library: deleting a script takes it and its sends out of the library, the rotation and every number (181.557917ms)
+✔ messages sent within 10 minutes of the first are one group; the other side ends it (0.882667ms)
+✔ a form lead answered within 24 hours: T0 replied, the conversation starts, nothing more to send (0.843708ms)
+✔ no reply: pending inside 24 hours, then "no", and T1 is planned for the next day (0.106667ms)
+✔ an auto-reply is not a reply: the clock keeps running and the real answer is late (0.52025ms)
+✔ the auto-reply opens the WhatsApp window: the next touch is sent inside it (0.151042ms)
+✔ the reply belongs to the last touch sent before it (0.168917ms)
+✔ T0–T4 without an answer: 7 days after T4 the lead is dormant and a sixth message is no touch (0.123792ms)
+✔ a refusal makes the lead dormant; a stop request stops all outreach (0.111458ms)
+✔ a customer who wrote first still gets T0: our first message is the icebreak, their answer to it breaks the ice (0.135625ms)
+✔ 72 hours after the customer last wrote, the conversation is silent: R1–R3, then dormant (0.182208ms)
+✔ templates since the last real reply, for the two-template cap (0.074709ms)
+✔ a script matches word for word apart from punctuation, spacing and its variables (0.742167ms)
+✔ scripts written with {{客户名称}} {{目标市场}} {{产品}} {{数量}} are filled in the script's language (2.040375ms)
+✔ the script language: the profile language, else the country's, from the country written or the number (2.976042ms)
+✔ reply rules: auto-replies, stop, buying words, polite one-liners, photos (0.67775ms)
+✔ win probability agrees with the exact value within 2 percentage points (40.761291ms)
+✔ below 30 sends a script is not compared; above it the system only suggests (3.3025ms)
+✔ focus signals light up on the condition and go out when it no longer holds (0.339333ms)
+✔ parameters fall back to the defaults, versions count up, languages map to scripts (0.942625ms)
+✔ the country comes from the WhatsApp calling code (3.804541ms)
+✔ the WhatsApp column shows a readable number, copies the plain one and links to the chat (9.583083ms)
+✔ saving fills a blank country, older customers are filled in the background, the list carries the number (94.37125ms)
+✔ 成本仅管理员可见，且不会泄漏到普通产品接口 (41.625ms)
+✔ auto listing waits for photo, size and price; only listed products reach the quote builder (157.681667ms)
+✔ product photos must be the 1200 × 900 JPEG the page produces, and file names are checked (3.81675ms)
+✔ 单箱包装 (2.638417ms)
+✔ 件数后缀 = 体积倍数（用报价表真实数据验证） (0.596458ms)
+✔ 4 个数字：带 CTNS 与裸数字都识别为箱数 (0.102875ms)
+✔ 多段相加：不同箱型 (0.100541ms)
+✔ 多段混合后缀 (0.083375ms)
+✔ C 系列三箱装（报价表 CBM 0.2） (0.057667ms)
+✔ 无法识别的段记入 notes，不猜测 (0.071542ms)
+✔ 毛重：单值、倍数、多段、明示合计 (0.337583ms)
+✔ 40HQ 装载量与 CBM 冲突判定 (0.46175ms)
+✔ deployment preserves the existing administrator and manually edited product packaging across restarts (2722.727458ms)
+✔ deployment stops at an unresolved missing migration without falsifying rollback metadata (75.421417ms)
+✔ deployment registers product photos added after the library was seeded, once, without touching existing photos (2536.445709ms)
+✔ deployment replaces main photos whose file is missing with the repository photo, keeping the old record (2586.883666ms)
+✔ the product library carries the 2026 mattresses, smart mattresses and bed specs (25.446833ms)
+✔ deployment adds the 2026 products to an existing library once and keeps hand-edited specs (1392.881791ms)
+✔ from 已回复 to 确认采购 a customer is valid without anyone ticking it, however the stage changes (115.17775ms)
+✔ 有效 starts with a reply to our first message: an ad message before it changes nothing (70.663875ms)
+✔ 报价计算：行金额按分计算，合计含运费与其他费用 (0.878541ms)
+✔ 运费：按公斤取实重与体积重较大值，按立方 / 整柜 / 最低计费量 (7.871833ms)
+✔ 智能单价：上次报价优先，其次价格表（含调价），再次按汇率折算，否则留空 (0.2395ms)
+✔ PDF：分页落在内容块边缘，生成的文件结构完整 (0.889875ms)
+✔ 报价单：服务端重算、按月编号、运费自动计算、权限隔离、价格记录与发送后锁定 (171.447ms)
+✔ 报价模板：只有管理员能改，保存后按数据库渲染 (3.5705ms)
+✔ 报价金额口径：多行报价取总额，旧报价取单价×数量 (0.133916ms)
+✔ 优化话术 rules: no numbers or prices the salesperson did not write, no Chinese for a foreign customer (1.515209ms)
+✔ 优化话术: three versions in the customer language, one retry when a version invents a number (34.260542ms)
+✔ the sidebar is short: related pages are tabs of one section (63.288625ms)
+✔ the phone bar shows four sections and keeps every other one behind 更多 (0.231125ms)
+✔ analysis sections keep the shared period when switching tabs (0.057708ms)
+✔ detail pages and tools highlight the section they belong to (0.244333ms)
+✔ old addresses redirect to the merged pages instead of 404 (17.356708ms)
+✔ versioned sessions reject tampering and invalid expiry; legacy version zero remains compatible (0.391667ms)
+✔ two sales, transferred customers, first contact, performance targets and revoked sessions stay isolated (339.846417ms)
+✔ today's work is one list with one number, most urgent first (50.865084ms)
+✔ the work list puts the customer worth the next minute first, and says why (0.345334ms)
+✔ finance ignores deals of customers in the recycle bin (29.645583ms)
+✔ a backlog of old reminders does not hide new ones (24.616125ms)
+✔ 待处理: which customers come in, why, and under which group (2.026583ms)
+✔ tag colours are eight light backgrounds with dark text (7.889125ms)
+✔ 待处理 list, hand marks and tags in the message center (160.104041ms)
+✔ restarts the transaction after 500ms and 1000ms, returning the committed result (0.807792ms)
+✔ third conflict propagates the original error without another delay (0.255292ms)
+✔ validation, optimistic concurrency and unique errors are not retried (0.246333ms)
+✔ MariaDB ER_CHECKREAD restarts a new transaction and preserves the three-attempt cap (0.149625ms)
+✔ webhook probes are empty and Meta challenge verification remains compatible (10.676709ms)
+✔ POST persists evidence, acknowledges empty before work, retains failures and preserves authentication (63.179625ms)
+✔ a customer message waits while the customer record is busy, instead of being lost (6574.378ms)
+✔ webhooks that failed or stalled are processed again, at most five times, once per run (104.37125ms)
+✔ WhatsApp Coexistence：授权码交换、WABA订阅和密钥加密保存 (22.918208ms)
+✔ WhatsApp号码标准化：保留国家码并移除格式字符 (0.553916ms)
+✔ AI/WhatsApp基础模型：客户标准化号码、消息和智能画像可关联保存 (55.852041ms)
+✔ WhatsApp身份识别：号码匹配后绑定 waId (35.965209ms)
+✔ WhatsApp身份识别：重复号码返回冲突而不是随便绑定 (18.460584ms)
+✔ Gupshup V2: parses message milliseconds and prevents status regression (1.52125ms)
+✔ AI stage: protects terminal/manual stages, evidence and forward progression (7.785042ms)
+✔ AI draft rules: no Chinese to a foreign buyer, no wall of text, one question at a time (0.532625ms)
+✔ WhatsApp V2 integration: ingestion, Meta sends, receipts, scoped history and AI (260.940458ms)
+✔ legacy WhatsApp digits match +E.164 search and reconcile pending messages exactly once (139.761667ms)
+✔ E.164 requires explicit international prefix and rejects ambiguous local numbers (2.342875ms)
+✔ exact phone only; duplicate numbers remain ambiguous regardless of names (0.469083ms)
+✔ WhatsApp international digits with or without + identify the same customer (0.281167ms)
+✔ web identity is stable and account-scoped (0.1165ms)
+✔ payload accepts attachment metadata and rejects URLs, cookies or extra fields (1.461625ms)
+✔ WhatsApp webhook: 提取文本消息 (0.642542ms)
+✔ WhatsApp webhook: 提取图片、文件与交互回复 (8.287375ms)
+✔ WhatsApp webhook: 未支持的类型仍保留可读占位 (0.075917ms)
+✔ WhatsApp Coexistence: 手机 Business App 发出的消息作为 OUTBOUND 入库 (56.768417ms)
+✔ calendar rules: fixed rhythm, month grid, and the order of today's three things (1.432125ms)
+✔ review rules: the streak lets one unmarked day off through, rest days count for nothing, completion skips rest and drafts (8.286917ms)
+✔ workbench: presets, today's plan, urgent leads on top, carried items, focus limits, signals replayed (283.048917ms)
+✔ workbench is the administrators' page (0.623166ms)
+✔ media transport types match Gupshup supported types (0.496709ms)
+✔ V3 tasks, reminders, scope, workflow lifecycle and media integration (751.297375ms)
+ℹ tests 291
+ℹ suites 0
+ℹ pass 291
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 60019.155791
+
+pnpm lint / pnpm exec tsc --noEmit / pnpm build · 原有构建脚本再次检查迁移
+lint-ok
+tsc-ok
+No pending migrations to apply.
+   ▲ Next.js 15.5.27
+ ✓ Compiled successfully in 13.9s
+   Generating static pages (0/24) ...
+   Generating static pages (6/24)
+   Generating static pages (12/24)
+   Generating static pages (18/24)
+ ✓ Generating static pages (24/24)
+   Finalizing page optimization ...
+   Collecting build traces ...
+构建进程退出码 0
+
+MySQL 8.4.13 隔离库二次核验
+_prisma_migrations 共 33 条，成功 33，回滚 0。以 Ai 为前缀的业务表为 0，另已按实际能力检索仓库代码与全部已获取分支。
+
+任务包完整性核对（独立于 CRM 运行结果）
+共 5 个文件。合成样本 12 位客户，独立用例 8 个，验收编号 A01–A16 和 B01–B32 连续无缺。
+固定时钟为 2026-12-25 15:00 Asia/Shanghai，起点为 2026-12-19 零点。
+S1 可见符合来源和日期要求的表单客户 6 人，其中批发商 5 人，未发报价 C01、C02、C03、C04，运费异议分支 C01、C02。
+S2 未发报价 C07。管理员未发报价 C01、C02、C03、C04、C07。
+三种角色的样本计算均与 JSON 内给出的预期清单一致。这是测试输入核对，未执行 A、B 验收，未写入任何业务数据到生产库。

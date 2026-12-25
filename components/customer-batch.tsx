@@ -1,4 +1,5 @@
 'use client';
+import { useAssistantContext } from './assistant/context';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { workHoursOf } from '@/lib/entry-time';
 import { Bootstrap, Customer } from '@/lib/types';
@@ -42,7 +43,8 @@ export function BatchCustomerTable({ rows, tz, boot, columns, previewId, tools, 
     ? [...prev.filter(c => !rows.some(x => x.id === c.id)), ...rows]
     : prev.filter(c => !rows.some(x => x.id === c.id)));
   const done = (message: string) => { setSelected([]); setDialog(null); onChanged(message); };
-  const selection = admin ? {
+  useAssistantContext({ids:selected.map(c=>c.id),...(previewId?{customerId:previewId,name:rows.find(c=>c.id===previewId)?.name}:{})});
+  const selection = admin || boot.assistant?.enabled ? {
     header: <SelectionBox label="全选当前页客户" checked={rows.length > 0 && rows.every(c => selectedIds.has(c.id))}
       mixed={rows.some(c => selectedIds.has(c.id)) && !rows.every(c => selectedIds.has(c.id))} disabled={!rows.length} onChange={selectPage} />,
     cell: (c: Customer) => <SelectionBox label={`选择客户 ${c.name}`} checked={selectedIds.has(c.id)} onChange={value => toggle(c, value)} />,

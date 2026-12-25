@@ -1,0 +1,60 @@
+// A01. 手工在仅含原基线迁移的隔离库先运行，完成后再部署增量迁移。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { db } from '../lib/db';
+import { verifyPassword,token,sessionUser } from '../lib/auth';
+import { workspaceBootstrap } from '../services/sales-workspace-service';
+import { addFollowUp } from '../services/customer-service';
+import { inboxThread } from '../services/inbox-service';
+import { generateWhatsAppReply } from '../services/whatsapp-ai-service';
+import { deleteTestCustomers } from './identity-test-cleanup';
+import fixture from './fixtures/assistant-uat.json';
+
+test('A01 原库 33 迁移、无模型管理和助手表，登录、设置、消息、手工跟进与旧 DeepSeek 草稿',async t=>{
+  const uri=new URL(process.env.DATABASE_URL!);
+  assert.ok(fixture.syntheticOnly&&['localhost','127.0.0.1','mysql'].includes(uri.hostname)&&uri.pathname.endsWith('_test'));
+  assert.ok(!process.env.OPENAI_API_KEY&&!process.env.DEEPSEEK_API_KEY);
+  const migrations=await db.$queryRaw<{n:bigint}[]>`SELECT COUNT(*) n FROM _prisma_migrations WHERE finished_at IS NOT NULL`;
+  assert.equal(Number(migrations[0].n),33);
+  const newTables=await db.$queryRaw<{n:bigint}[]>`SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('AiConfig','AiBudgetPeriod','AiUsageLog','AssistantThread')`;
+  assert.equal(Number(newTables[0].n),0);
+  const before=await db.customer.count();
+  const nativeFetch=globalThis.fetch;
+  const ids:string[]=[];
+  t.after(async()=>{
+    globalThis.fetch=nativeFetch;
+    await deleteTestCustomers({where:{id:{in:ids}}});
+    assert.equal(await db.customer.count(),before);
+    await db.$disconnect();
+  });
+  Object.assign(process.env,{AI_MANAGED_CALLS_PAUSED:'false',AI_MODEL_MANAGEMENT_ENABLED:'false',AI_ASSISTANT_ENABLED:'false'});
+  let hits=0;
+  globalThis.fetch=async(url,init)=>{
+    assert.equal(String(url),'https://api.deepseek.com/chat/completions');
+    assert.equal(JSON.parse(String(init?.body)).model,'deepseek-flash');
+    hits++;
+    return Response.json({choices:[{message:{content:JSON.stringify({reply:'We will check the details.'})}}]});
+  };
+  const user=await db.user.findUniqueOrThrow({where:{email:'sales@example.com'}});
+  assert.ok(verifyPassword(process.env.SEED_ADMIN_PASSWORD!,user.passwordHash));
+  const actor=await sessionUser(token(user.id,user.sessionVersion));
+  assert.equal(actor?.id,user.id);
+  const boot=await workspaceBootstrap(actor!);
+  assert.equal(boot.aiManagement,false);assert.equal(boot.assistant.enabled,false);assert.equal(boot.aiScenes.reply_draft,false);
+  assert.ok(boot.settings.companyName);
+  const f=fixture.customers[0];
+  const c=await db.customer.create({data:{ownerId:user.id,name:f.displayName,country:f.country,inquiryAt:new Date(Date.now()-3600_000)}});
+  const customerId=c.id;ids.push(customerId);
+  await db.whatsAppMessage.create({data:{customerId,direction:'INBOUND',status:'RECEIVED',sentAt:new Date(),content:'20 mattresses',raw:'{}'}});
+  assert.equal((await inboxThread(actor!,{customerId})).messages.length,1);
+  await addFollowUp(customerId,{type:'PHONE',content:'已联系客户',followUpAt:new Date().toISOString(),nextFollowUpAt:null},actor!);
+  assert.equal(await db.followUp.count({where:{customerId}}),1);
+  assert.equal(hits,0);
+  Object.assign(process.env,{DEEPSEEK_API_KEY:'synthetic-'+randomUUID(),DEEPSEEK_MODEL:'deepseek-flash'});
+  const draft=await generateWhatsAppReply(customerId,actor!);
+  assert.equal(draft.reply,'We will check the details.');assert.equal(draft.meta.configVersion,0);
+  assert.equal(hits,1);
+  assert.equal(await db.whatsAppMessage.count({where:{customerId,direction:'OUTBOUND'}}),0);
+  t.diagnostic('原库客户 '+before+' 位，合成消息与跟进已验证，原库不含网关/助手表。仅拦截 1 次兼容请求。');
+});

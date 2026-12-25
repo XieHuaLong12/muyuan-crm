@@ -1,3 +1,4 @@
+import { runAi, sceneStates } from './ai/gateway';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -5,7 +6,7 @@ import { dayKey, localDate } from '@/lib/time';
 import { sources } from '@/lib/constants';
 import { inquiryIn, moneyByCurrency, overdueTasks, staleQuotes, type Money } from '@/lib/metrics';
 import { queueFilters } from './bos-sales-service';
-import { callDeepSeek, deepSeekConfigured } from './deepseek-customer-service';
+
 import { sendPush } from './push-service';
 import { currentCustomers } from '@/lib/customer-group';
 
@@ -208,12 +209,15 @@ export async function todayBrief(now = new Date()): Promise<DailyBrief> {
 }
 
 /** Makes and stores today's brief (AI when configured, rules otherwise). Concurrent runs keep the first one stored. */
-async function makeBrief(now: Date, timeoutMs: number) {
+export async function makeBrief(now: Date, timeoutMs: number) {
   const facts = await briefFacts(now);
   let text = rulesText(facts), source: 'AI' | 'RULES' = 'RULES';
-  if (deepSeekConfigured()) {
+  let model='rules';
+  if ((await sceneStates()).boss_brief) {
     try {
-      text = await callDeepSeek(PROMPT, facts, value => aiText.parse(value), false, timeoutMs);
+      const r=await runAi({scene:'boss_brief',actorId:'system',operationId:briefKey(facts.date),systemPrompt:PROMPT,context:facts,parse:value=>aiText.parse(value),timeoutMs});
+      text=r.data;
+      model=r.meta.model;
       source = 'AI';
     } catch (error) {
       console.warn('[boss-brief] AI failed, using rules', error instanceof Error ? error.message : 'unknown');
@@ -221,7 +225,7 @@ async function makeBrief(now: Date, timeoutMs: number) {
   }
   const key = briefKey(facts.date);
   await db.dailyAdInsight.upsert({ where: { reportKey: key }, update: {}, create: { reportKey: key, reportDate: new Date(`${facts.date}T00:00:00Z`), timezone: facts.timezone,
-    evidence: JSON.parse(JSON.stringify(facts)), analysis: { text, source }, model: source === 'AI' ? process.env.DEEPSEEK_MODEL || 'deepseek-flash' : 'rules' } });
+    evidence: JSON.parse(JSON.stringify(facts)), analysis: { text, source }, model } });
   return (await storedBrief(facts.date))!;
 }
 

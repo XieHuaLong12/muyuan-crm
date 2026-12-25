@@ -120,7 +120,7 @@ export async function syncWebMessages(input:unknown,user:Actor,accountPhone:stri
   // Phone sends become touch records (matched to scripts by DeepSeek) after the response; the scheduled sweep catches up otherwise.
   if(outreachIds.size){const ids=[...outreachIds];afterResponse(async()=>(await import('./outreach-engine-service')).processOutreachQuietly(ids));}
   let analysis:unknown={status:'NOT_CONNECTED'};
-  if(process.env.DEEPSEEK_API_KEY)try{analysis=await (await import('./customer-intelligence-service')).processPendingIntelligence({limit:3},user);}catch{analysis={status:'FAILED_RETRYABLE'};}
+  try{analysis=await (await import('./customer-intelligence-service')).processPendingIntelligence({limit:3},user);}catch{analysis={status:'FAILED_RETRYABLE'};}
   return {runId:run.id,success,skipped,failed,unmatched,errors,analysis};
 }
 export async function syncState(user:Actor){

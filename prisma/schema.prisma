@@ -1735,6 +1735,7 @@ model CustomerTag {
 }
 
 model CustomerTagLink {
+ assistantProof AssistantTagProof?
  customerId String
  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
  tagId String
@@ -1933,4 +1934,262 @@ model DailySign {
  createdAt DateTime @default(now())
  @@unique([userId, day])
  @@index([day])
+}
+
+// AI 模型管理：单一公司，已发布场景放在同一份原子配置中，不保存密钥。
+model AiConfig {
+  scope      String   @id @default("system") @db.VarChar(32)
+  version    Int      @default(0)
+  managed    Boolean  @default(false)
+  paused     Boolean  @default(false)
+  routing    Json
+  updatedBy  String
+  updatedAt  DateTime @updatedAt
+}
+
+model AiConfigAudit {
+  id        String   @id @default(cuid())
+  scope     String   @default("system") @db.VarChar(32)
+  actorId   String
+  action    String   @db.VarChar(32)
+  version   Int
+  detail    Json
+  createdAt DateTime @default(now())
+
+  @@index([scope, createdAt, id])
+  @@index([actorId, createdAt])
+}
+
+// 所有 Units 列按一千万单位 = 一原币记账，最小精度 0.000000001 原币。
+model AiBudgetPeriod {
+  id          String   @id @default(cuid())
+  scope       String   @default("system") @db.VarChar(32)
+  provider    String   @db.VarChar(16)
+  currency    String   @db.VarChar(3)
+  startAt     DateTime
+  endAt       DateTime
+  timezone    String   @db.VarChar(64)
+  monthlyDay  Int?
+  limitUnits  Decimal  @db.Decimal(14, 2)
+  spentUnits  Decimal  @default(0) @db.Decimal(14, 2)
+  heldUnits   Decimal  @default(0) @db.Decimal(14, 2)
+  paused      Boolean  @default(false)
+  threshold   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([scope, provider, currency, startAt])
+  @@index([scope, provider, endAt])
+}
+
+model AiUsageLog {
+  id            String    @id @default(cuid())
+  scope         String    @default("system") @db.VarChar(32)
+  operationId   String    @db.VarChar(64)
+  step          String    @db.VarChar(80)
+  inputDigest   String    @db.VarChar(64)
+  actorId       String
+  scene         String    @db.VarChar(40)
+  configVersion Int
+  provider      String    @db.VarChar(16)
+  model         String    @db.VarChar(64)
+  actualModel   String?   @db.VarChar(96)
+  effort        String    @db.VarChar(16)
+  routing       Json
+  rate          Json
+  usage         Json?
+  currency      String    @db.VarChar(3)
+  periodId      String
+  reservedUnits Decimal   @db.Decimal(14, 2)
+  costUnits     Decimal?  @db.Decimal(14, 2)
+  status        String    @db.VarChar(20)
+  settlement    String    @db.VarChar(20)
+  errorCode     String?   @db.VarChar(48)
+  durationMs    Int?
+  requestRef    String?   @db.VarChar(64)
+  testSignature String?   @db.VarChar(64)
+  createdAt     DateTime  @default(now())
+  endedAt       DateTime?
+
+  @@unique([scope, operationId, step])
+  @@index([scope, createdAt, id])
+  @@index([provider, periodId])
+  @@index([scene, createdAt])
+  @@index([settlement, createdAt])
+  @@index([actorId, provider, scene, createdAt])
+}
+model AssistantThread {
+  id           String    @id @default(cuid())
+  ownerId      String
+  title        String    @db.VarChar(120)
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  lastActiveAt DateTime  @default(now())
+  turns        AssistantTurn[]
+  snapshots    AssistantSnapshot[]
+  @@index([ownerId, archivedAt, lastActiveAt])
+}
+
+model AssistantTurn {
+  id           String   @id @default(cuid())
+  ownerId      String
+  threadId     String
+  thread       AssistantThread @relation(fields:[threadId],references:[id])
+  clientTurnId String   @db.VarChar(80)
+  fingerprint  String   @db.Char(64)
+  operationId  String   @unique @db.VarChar(80)
+  question     String   @db.Text
+  status       String   @db.VarChar(16)
+  progress     String   @db.VarChar(100)
+  cards        Json
+  refs         Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@unique([ownerId, threadId, clientTurnId])
+  @@index([threadId, createdAt, id])
+  @@index([ownerId, status, updatedAt])
+}
+
+model AssistantSnapshot {
+  id        String @id @default(cuid())
+  ownerId   String
+  threadId  String
+  thread    AssistantThread @relation(fields:[threadId],references:[id])
+  query     Json
+  ids       Json
+  rows      Json
+  timezone  String @db.VarChar(80)
+  asOf      DateTime
+  expiresAt DateTime
+  @@index([ownerId, threadId, asOf])
+  @@index([expiresAt])
+}
+
+// 同一行从方案晋升为正式操作，认领、取消和修订用条件状态更新。
+model AssistantAction {
+ id String @id @default(cuid())
+ ownerId String
+ role String @db.VarChar(20)
+ threadId String
+ turnId String?
+ sourceId String?
+ inverseOf String?
+ version Int @default(1)
+ status String @default("PREVIEW") @db.VarChar(20)
+ expiresAt DateTime
+ input Json
+ idempotencyKey String? @db.VarChar(80)
+ confirmation String? @db.VarChar(64)
+ writeEpoch String @db.VarChar(64)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ items AssistantActionItem[]
+ @@unique([ownerId,idempotencyKey])
+ @@index([ownerId,createdAt])
+ @@index([ownerId,threadId,status])
+ @@index([status,expiresAt])
+ @@index([inverseOf])
+}
+
+model AssistantActionItem {
+ id String @id @default(cuid())
+ actionId String
+ action AssistantAction @relation(fields:[actionId],references:[id])
+ position Int
+ ownerId String
+ tool String @db.VarChar(40)
+ customerId String?
+ taskId String?
+ artifactId String?
+ nodeId String?
+ nodeKey String? @unique @db.VarChar(64)
+ status String @default("READY") @db.VarChar(20)
+ plan Json
+ resultId String?
+ resultVersion DateTime?
+ reversedBy String?
+ syncPending Boolean @default(false)
+ failure String? @db.VarChar(190)
+ updatedAt DateTime @updatedAt
+ @@unique([actionId,position])
+ @@index([ownerId,artifactId,nodeId])
+ @@index([ownerId,syncPending])
+ @@index([customerId])
+ @@index([taskId])
+}
+
+// 仅在本次新插入标签关联时创建。删除关联会自动销毁凭证，重建同名关联无权沿用。
+model AssistantTagProof {
+ itemId String @id
+ customerId String
+ tagId String
+ link CustomerTagLink @relation(fields:[customerId,tagId],references:[customerId,tagId],onDelete:Cascade)
+ @@unique([customerId,tagId])
+}
+
+model PersonalWorkLog {
+ id String @id @default(cuid())
+ ownerId String
+ customerId String?
+ threadId String
+ sourceActionItemId String @unique
+ category String @db.VarChar(40)
+ content String @db.Text
+ occurredAt DateTime
+ revision Int @default(1)
+ archivedAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([ownerId,archivedAt,occurredAt])
+ @@index([customerId])
+}
+
+// 作品只保存编辑结构与来源引用，读取（含历史和下载）时重新检查来源权限。
+model AssistantArtifact {
+  id        String   @id @default(cuid())
+  ownerId   String
+  threadId  String
+  kind      String   @db.VarChar(16)
+  title     String
+  revision  Int      @default(1)
+  pinned    Boolean  @default(false)
+  archivedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  versions  AssistantRevision[]
+  @@index([ownerId, archivedAt, updatedAt])
+  @@index([ownerId, threadId, updatedAt])
+  @@index([ownerId, pinned, updatedAt])
+}
+
+model AssistantRevision {
+  artifactId String
+  artifact AssistantArtifact @relation(fields: [artifactId], references: [id], onDelete: Restrict)
+  revision Int
+  createdBy String
+  title String
+  schemaVersion Int @default(1)
+  sourceId String?
+  content Json
+  createdAt DateTime @default(now())
+  exports AssistantExport[]
+  @@id([artifactId, revision])
+  @@index([sourceId])
+}
+
+// 私有导出任务的内容仅在短时间内保留，过期后从已重新授权的版本重新生成。
+model AssistantExport {
+  id String @id @default(cuid())
+  artifactId String
+  revision Int
+  version AssistantRevision @relation(fields: [artifactId, revision], references: [artifactId, revision], onDelete: Restrict)
+  ownerId String
+  format String @db.VarChar(8)
+  nodeId String?
+  status String @db.VarChar(16)
+  file Bytes? @db.LongBlob
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@index([ownerId, createdAt])
+  @@index([expiresAt, status])
 }

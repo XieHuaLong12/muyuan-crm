@@ -1,3 +1,4 @@
+import { runAi } from './ai/gateway';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -6,7 +7,7 @@ import { QUICK_REPLY_CATEGORIES, REPLY_LANGUAGES, TOP_REPLIES, containsPrice, ty
 import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { accessible } from './customer-service';
-import { callDeepSeek, deepSeekConfigured } from './deepseek-customer-service';
+
 import { firstNameOf } from './whatsapp-template-service';
 
 /**
@@ -98,10 +99,9 @@ and keep product models, numbers, units and dates unchanged. Friendly, professio
 Return only json: {"fr":"...","en":"...","ar":"..."} with exactly the requested languages.`;
 
 /** AI first drafts of the language versions; the person reads and corrects them before saving. */
-export async function draftReplyTranslations(input: unknown) {
-  const v = z.object({ zh: z.string().trim().min(1, '请先写中文').max(1000), languages: z.array(z.enum(['fr', 'en', 'ar'])).min(1).max(3) }).parse(input);
-  if (!deepSeekConfigured()) throw new HttpError(503, 'AI 翻译需要先在服务器配置 DEEPSEEK_API_KEY，也可以直接手写各语言版本');
-  const parsed = await callDeepSeek(DRAFT_PROMPT, { zh: v.zh, languages: v.languages },
-    value => z.object({ fr: body.optional(), en: body.optional(), ar: body.optional() }).parse(value), false, 30_000);
+export async function draftReplyTranslations(input: unknown,user:Actor) {
+  const v = z.object({ operationId:z.string().trim().min(1).max(128).optional(),zh: z.string().trim().min(1, '请先写中文').max(1000), languages: z.array(z.enum(['fr', 'en', 'ar'])).min(1).max(3) }).parse(input);
+  const {data:parsed} = await runAi({scene:'quick_reply_translate',actorId:user.id,operationId:v.operationId,systemPrompt:DRAFT_PROMPT,context:{zh:v.zh,languages:v.languages},
+    parse:value=>z.object({fr:body.optional(),en:body.optional(),ar:body.optional()}).refine(r=>v.languages.every(l=>!!r[l])).parse(value),timeoutMs:30000});
   return Object.fromEntries(v.languages.map(language => [language, parsed[language] ?? ''])) as ReplyBodies;
 }

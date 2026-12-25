@@ -37,17 +37,34 @@ export async function createTask(input: unknown, user: Actor) {
     requireAdmin(user, '只有管理员可以给其他人派任务');
     if (!await db.user.findFirst({ where: { id: v.assigneeId, isActive: true } })) throw new HttpError(400, '执行人不存在或账号已停用');
   }
-  return retryTransaction(() => db.$transaction(async tx => {
+  return retryTransaction(() => db.$transaction(tx => createTaskInTx(tx,v,user)));
+}
+
+/** 已确认的组合操作共享这一事务，业务行、提醒与操作证明一起提交。 */
+export async function createTaskInTx(tx: Prisma.TransactionClient, input: unknown, user: Actor) {
+  const v = taskInput.parse(input);
+  if (v.customerId) {
+    if (!await tx.customer.findFirst({where:{id:v.customerId,...scope(user)},select:{id:true}})) throw new HttpError(404,'客户不可用');
+    v.assigneeId = null;
+  } else if (v.assigneeId && v.assigneeId !== user.id) {
+    requireAdmin(user);
+    if (!await tx.user.count({where:{id:v.assigneeId,isActive:true}})) throw new HttpError(400,'执行人不可用');
+  }
     const task = await tx.task.create({ data: { ...v, dueDate: new Date(v.dueDate), createdBy: user.id, completedAt: v.status === 'DONE' ? new Date() : null } });
     await taskReminders(tx, task.id, task.dueDate, task.reminderMinutes, task.status === 'DONE');
     return tx.task.findUniqueOrThrow({ where: { id: task.id }, include: taskInclude });
-  }));
 }
+
 export async function updateTask(id: string, input: unknown, user: Actor) {
-  const { updatedAt, ...v } = patchInput.parse(input);
-  return retryTransaction(() => db.$transaction(async tx => {
+  const v = patchInput.parse(input);
+  return retryTransaction(() => db.$transaction(tx => updateTaskInTx(tx,id,v,user)));
+}
+
+export async function updateTaskInTx(tx: Prisma.TransactionClient, id: string, input: unknown, user: Actor, manualOnly = false) {
+    const { updatedAt, ...v } = patchInput.parse(input);
     const old = await tx.task.findFirst({ where: { id, ...taskScope(user) } });
     if (!old) throw new HttpError(404, '任务不存在或无访问权限');
+    if (manualOnly && (old.automationKey || old.source !== 'MANUAL')) throw new HttpError(409,'自动任务请从业务原页面处理');
     const status = v.status || old.status;
     const result = await tx.task.updateMany({ where: { id, ...taskScope(user), updatedAt: updatedAt ? new Date(updatedAt) : old.updatedAt },
       data: { ...v, dueDate: v.dueDate ? new Date(v.dueDate) : undefined,
@@ -58,7 +75,7 @@ export async function updateTask(id: string, input: unknown, user: Actor) {
     }
     if(status==='DONE'&&old.status!=='DONE'&&old.customerId&&old.automationKey?.startsWith('first-contact:'))await (await import('./workflow-service')).recordFirstContact(tx,old.customerId,new Date(),user.id);
     return tx.task.findUniqueOrThrow({ where: { id }, include: taskInclude });
-  }));
+
 }
 export async function deleteTask(id: string, user: Actor) {
   const result = await db.task.deleteMany({ where: { id, ...taskScope(user), source: 'MANUAL' } });
