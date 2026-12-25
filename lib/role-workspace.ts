@@ -1,5 +1,5 @@
 /** Administrators land on the work calendar's today view (the operations lead's workbench); sales on today's follow-ups. */
-export const workspaceHome = (role: string) => role === 'ADMIN' ? '/workbench' : '/sales';
+export const workspaceHome = (role: string) => role === 'ADMIN' ? '/ideas' : '/sales';
 
 export type NavIcon = 'workbench' | 'scripts' | 'dashboard' | 'customers' | 'messages' | 'tasks' | 'orders' | 'growth' | 'team' | 'settings' | 'today' | 'products' | 'performance';
 /** A page inside a section. `match` lists the path prefixes that belong to it (defaults to `href`). */
@@ -24,19 +24,14 @@ const customerTabs = [
 ] as const;
 
 const adminSections: readonly NavSection[] = [
-  { href: '/workbench', label: '工作台', icon: 'workbench', tabs: [
-    { href: '/workbench', label: '工作日历' },
+  { href: '/ideas', label: '工作台', icon: 'workbench', tabs: [
     { href: '/ideas', label: '想法墙' },
     ...scriptTabs,
   ] },
   { href: '/command-center', label: '经营总览', icon: 'dashboard', keepPeriod: true, tabs: [
     { href: '/command-center', label: '经营驾驶舱' },
-    { href: '/command-center/analysis', label: '来源与国家' },
-    { href: '/finance', label: '财务' },
     { href: '/command-center/customers', label: '客户分析' },
     { href: '/command-center/messages', label: '消息分析' },
-    { href: '/command-center/countries', label: '国家作战卡' },
-    { href: '/command-center/plan', label: 'AI 计划' },
   ] },
   { href: '/customers', label: '客户', icon: 'customers', badge: 'pool', tabs: [
     ...customerTabs,
@@ -101,7 +96,7 @@ export function workspaceNavigation(role: string) {
  * On a phone the navigation is a bar at the bottom of the screen: four sections one tap away under short names, and
  * every other section behind 更多. The sections and their tabs are the sidebar's, so both always lead to the same pages.
  */
-const adminPhoneBar = [['/workbench', '今日'], ['/messages', '消息'], ['/customers', '客户'], ['/command-center', '数据']] as const;
+const adminPhoneBar = [['/ideas', '工作台'], ['/messages', '消息'], ['/customers', '客户'], ['/command-center', '数据']] as const;
 const salesPhoneBar = [['/sales', '今日'], ['/messages', '消息'], ['/customers', '客户'], ['/products', '报价']] as const;
 
 export function phoneNavigation(role: string) {

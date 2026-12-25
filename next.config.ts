@@ -3,9 +3,14 @@ import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 
 // Old addresses that moved into a merged page. Bookmarks keep working and query strings are passed through.
 const moved: [string, string][] = [
-  ['/command-center/legacy', '/command-center/analysis'],
-  ['/analytics', '/command-center/analysis'],
-  ['/funnel', '/command-center/analysis'],
+  ['/workbench', '/ideas'],
+  ['/command-center/analysis', '/command-center'],
+  ['/finance', '/command-center'],
+  ['/command-center/countries', '/command-center'],
+  ['/command-center/plan', '/command-center'],
+  ['/command-center/legacy', '/command-center'],
+  ['/analytics', '/command-center'],
+  ['/funnel', '/command-center'],
   ['/orders/list', '/orders'],
   ['/customer-directory', '/customers'],
   ['/whatsapp', '/communication'],

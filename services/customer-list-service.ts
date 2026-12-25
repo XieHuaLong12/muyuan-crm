@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError, scope } from '@/lib/auth';
 import { dayKey, localDate, periodRange, type Period } from '@/lib/time';
-import { CUSTOMER_SORT_KEYS } from '@/lib/customer-columns';
+import { CUSTOMER_SORT_KEYS, defaultCustomerSortDirection } from '@/lib/customer-columns';
 import { customerGroupWhere } from '@/lib/customer-group';
 import { customerZone, entryOf, inWorkHours, workHoursOf } from '@/lib/entry-time';
 import { contactNumber, countryCodeOf } from '@/lib/phone-country';
@@ -32,8 +32,8 @@ export const customerListQuery = z.object({
   // 进线时间 inside or outside the working hours (lib/entry-time); only customers with a known clock time match either.
   entry: z.enum(['', 'off', 'in']).default(''),
   // Every sortable column a user can add in 「定制列」 (lib/customer-columns.ts); productInterest is one of them, so older bookmarked links still open.
-  sort: z.enum(['priority', ...CUSTOMER_SORT_KEYS]).default('priority'),
-  dir: z.enum(['asc', 'desc']).default('asc'),
+  sort: z.enum(['priority', ...CUSTOMER_SORT_KEYS]).default('inquiryAt'),
+  dir: z.enum(['asc', 'desc']).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   pageSize: z.coerce.number().int().refine(v => [10, 50, 100].includes(v), '每页数量只能是 10、50 或 100').default(10),
 });
@@ -117,6 +117,7 @@ export async function customerFilterForSnapshot(user:Actor, input:unknown) {
 
 export async function customerList(user: Actor, input: unknown) {
   const q = customerListQuery.parse(input);
+  const dir = q.dir ?? defaultCustomerSortDirection(q.sort);
   const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true } });
   const timezone = settings.timezone;
   // The hour of day is read in the company's time zone, which the database cannot do portably: narrow by id.
@@ -145,7 +146,7 @@ export async function customerList(user: Actor, input: unknown) {
       return due === today ? 0 : due < today ? 1 : 2;
     };
     const inquiry = (c: (typeof keys)[number]) => (c.inquiryAt ?? c.createdAt).getTime();
-    const sign = q.dir === 'asc' ? 1 : -1;
+    const sign = dir === 'asc' ? 1 : -1;
     keys.sort((a, b) => q.sort === 'priority'
       ? bucket(a) - bucket(b) || inquiry(b) - inquiry(a) || a.id.localeCompare(b.id)
       : (inquiry(a) - inquiry(b)) * sign || a.id.localeCompare(b.id));
@@ -153,9 +154,9 @@ export async function customerList(user: Actor, input: unknown) {
     const page = await db.customer.findMany({ where: { id: { in: ids } }, include });
     rows = ids.map(id => page.find(c => c.id === id)!).filter(Boolean);
   } else {
-    const orderBy: Prisma.CustomerOrderByWithRelationInput = q.sort === 'owner' ? { owner: { name: q.dir } }
-      : q.sort === 'deals' ? { deals: { _count: q.dir } }
-        : { [q.sort]: q.dir };
+    const orderBy: Prisma.CustomerOrderByWithRelationInput = q.sort === 'owner' ? { owner: { name: dir } }
+      : q.sort === 'deals' ? { deals: { _count: dir } }
+        : { [q.sort]: dir };
     rows = await db.customer.findMany({ where, include, orderBy: [orderBy, { id: 'asc' }], skip, take: q.pageSize });
   }
   return {

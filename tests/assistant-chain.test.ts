@@ -144,8 +144,14 @@ test('B05 B07 B08 B09 按用户和请求去重、同名消歧、空选、伪造�
 });
 test('B07 B11 精确下钻、跨页批量预览与过期结果',async()=>{
   const tag=randomUUID();
-  await db.customer.createMany({data:Array.from({length:32},(_,i)=>({ownerId:s.id,name:tag,city:i<3?'广州':'深圳',source:'FACEBOOK'}))});
+  // 无询盘时间时按建档时间筛选。固定 32 位在快照内，另 1 位晚于截止时间。
+  await db.customer.createMany({data:Array.from({length:33},(_,i)=>({
+    ownerId:s.id,name:tag,city:i<3?'广州':'深圳',source:'FACEBOOK',
+    createdAt:new Date(now.getTime()+(i-31)*1000),
+  }))});
   const snap=await createSnapshot(s,threadId,{filters:{q:tag}},now);
+  assert.equal(snap.rows.length,32);
+  assert.equal(snap.rows.at(-1)?.inquiryAt,now.toISOString());
   assert.equal((await resultPage(s,snap.id,{page:'2'})).rows.length,7);
   const branch=await drillSnapshot(s,snap.id,{filter:'city=广州'});
   assert.equal((await resultPage(s,branch.id,{})).total,3);

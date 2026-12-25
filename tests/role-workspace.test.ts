@@ -23,7 +23,7 @@ function pageRoutes(dir=fileURLToPath(new URL('../app', import.meta.url)),prefix
 const isPage=(path:string)=>pageRoutes().some(route=>route.test(path));
 
 test('the sidebar is short: related pages are tabs of one section',()=>{
-  assert.equal(workspaceHome('SALES'),'/sales');assert.equal(workspaceHome('ADMIN'),'/workbench');
+  assert.equal(workspaceHome('SALES'),'/sales');assert.equal(workspaceHome('ADMIN'),'/ideas');
   assert.deepEqual(workspaceNavigation('SALES').map(item=>item.label),['今日工作','消息','话术','我的客户','产品与报价','我的订单','我的业绩']);
   assert.deepEqual(workspaceNavigation('ADMIN').map(item=>item.label),['工作台','经营总览','客户','消息','任务','订单','广告与线索','团队','设置']);
   const salesPaths=workspaceNavigation('SALES').flatMap(item=>[item.href,...(item.tabs??[]).map(tab=>tab.href)]);
@@ -44,7 +44,7 @@ test('the sidebar is short: related pages are tabs of one section',()=>{
 });
 
 test('the phone bar shows four sections and keeps every other one behind 更多',()=>{
-  assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['消息','/messages'],['客户','/customers'],['数据','/command-center']]);
+  assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['工作台','/ideas'],['消息','/messages'],['客户','/customers'],['数据','/command-center']]);
   assert.deepEqual(phoneNavigation('SALES').bar.map(item=>[item.label,item.section.href]),[['今日','/sales'],['消息','/messages'],['客户','/customers'],['报价','/products']]);
   assert.deepEqual(phoneNavigation('ADMIN').more.map(section=>section.label),['任务','订单','广告与线索','团队','设置']);
   assert.deepEqual(phoneNavigation('SALES').more.map(section=>section.label),['话术','我的订单','我的业绩']);
@@ -85,7 +85,7 @@ test('detail pages and tools highlight the section they belong to',()=>{
   assert.deepEqual(at('/communication/whatsapp-sync','ADMIN'),['团队','沟通监督']);
   assert.deepEqual(at('/settings/integrations/whatsapp','ADMIN'),['设置','集成与接入']);
   assert.deepEqual(at('/admin/integration-debug','ADMIN'),['设置','集成与接入']);
-  assert.deepEqual(at('/command-center/analysis','ADMIN'),['经营总览','来源与国家']);
+  assert.deepEqual(at('/command-center/analysis','ADMIN'),['经营总览','经营驾驶舱']);
   assert.deepEqual(at('/command-center/customers','ADMIN'),['经营总览','客户分析']);
   assert.deepEqual(at('/command-center/messages','ADMIN'),['经营总览','消息分析']);
   assert.equal(activeWorkspaceLink('/growth/intake','ADMIN'),'/analytics/ads');

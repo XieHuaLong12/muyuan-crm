@@ -60,6 +60,9 @@ const columnDef = (key: CustomerColumnKey): ColumnDef => CUSTOMER_COLUMNS[key];
 export const CUSTOMER_COLUMN_KEYS = Object.keys(CUSTOMER_COLUMNS) as [CustomerColumnKey, ...CustomerColumnKey[]];
 export const CUSTOMER_SORT_KEYS = CUSTOMER_COLUMN_KEYS.filter(key => columnDef(key).sortable) as [CustomerColumnKey, ...CustomerColumnKey[]];
 
+/** 只指定列名的旧链接沿用升序，进线时间默认最近的在前。 */
+export const defaultCustomerSortDirection = (sort: string) => sort === 'inquiryAt' ? 'desc' : 'asc';
+
 /** 没有自定义过的用户看到的列，也是「恢复默认列」的结果（与定制列上线前的列表一致）。 */
 export const DEFAULT_CUSTOMER_COLUMNS: readonly CustomerColumnKey[] = [
   'name', 'inquiryAt', 'country', 'source', 'whatsapp', 'stage', 'isQualified', 'estimatedOrderValue', 'lastFollowUpAt', 'nextFollowUpAt', 'owner',

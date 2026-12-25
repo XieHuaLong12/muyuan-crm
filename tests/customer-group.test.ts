@@ -53,7 +53,10 @@ test('customer group: 旧客户 chat as usual but stay out of script testing, it
     // Two pages: each lists its own group; a filter tells how many match on the other page.
     assert.deepEqual((await customerList(me, {})).rows.map(r => r.id), [fresh.id]);
     assert.deepEqual((await customerList(me, { group: 'legacy' })).rows.map(r => r.id), [old.id]);
+    assert.deepEqual((await customerList(me, { group: 'all' })).rows.map(r => r.id), [fresh.id, old.id]);
+    assert.deepEqual((await customerList(me, { group: 'all', sort: 'inquiryAt', dir: 'asc' })).rows.map(r => r.id), [old.id, fresh.id]);
     assert.deepEqual((await customerList(me, { group: 'all', sort: 'name' })).rows.map(r => r.id), [fresh.id, old.id]);
+    assert.deepEqual((await customerList(me, { group: 'all', sort: 'name', dir: 'desc' })).rows.map(r => r.id), [old.id, fresh.id]);
     const searched = await customerList(me, { q: marker });
     assert.deepEqual([searched.total, searched.otherTotal], [1, 1]);
     assert.equal((await customerList(me, {})).otherTotal, 0, 'nothing to point at without a filter');
