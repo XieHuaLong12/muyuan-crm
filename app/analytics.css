@@ -204,3 +204,16 @@ a.ca-people-row:hover{background:#f7f8f4}
 .ma-owner-facts small{font-size:10px;color:#8c9b8f}.ma-owner-facts b{font-size:15px;font-weight:650;color:#1d2923;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:1340px){.ma-top{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.ma-stats{grid-template-columns:minmax(0,1fr)}.ma-waiting-head>strong{font-size:40px}}
+
+/* 待回复提醒独占一行，指标按可用宽度排列。 */
+.bos .ma-top{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.bos .ma-waiting{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:16px;padding:18px 22px;background:#fff9f1;border-color:#ebd8c0}
+.bos .ma-waiting.is-calm{background:#eef5f0;border-color:#d7e8dd}
+.bos .ma-waiting-head{flex:0 1 auto}
+.bos .ma-waiting-head>strong{font-size:36px}
+.bos .ma-waiting ul{flex:1;min-width:180px;flex-direction:row;flex-wrap:wrap;gap:8px}
+.bos .ma-waiting li{min-width:0;max-width:260px}
+.bos .ma-waiting-go{align-self:center;margin-left:auto;background:#164b3a;color:white}
+.bos .ma-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+@media(max-width:1100px){.bos .ma-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.bos .ma-stats{grid-template-columns:1fr}.bos .ma-waiting{align-items:stretch;flex-direction:column}.bos .ma-waiting-go{margin:0;align-self:flex-start}}

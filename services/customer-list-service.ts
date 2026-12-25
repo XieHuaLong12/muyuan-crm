@@ -32,8 +32,8 @@ export const customerListQuery = z.object({
   // 进线时间 inside or outside the working hours (lib/entry-time); only customers with a known clock time match either.
   entry: z.enum(['', 'off', 'in']).default(''),
   // Every sortable column a user can add in 「定制列」 (lib/customer-columns.ts); productInterest is one of them, so older bookmarked links still open.
-  sort: z.enum(['priority', ...CUSTOMER_SORT_KEYS]).default('priority'),
-  dir: z.enum(['asc', 'desc']).default('asc'),
+  sort: z.enum(['priority', ...CUSTOMER_SORT_KEYS]).default('inquiryAt'),
+  dir: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   pageSize: z.coerce.number().int().refine(v => [10, 50, 100].includes(v), '每页数量只能是 10、50 或 100').default(10),
 });
