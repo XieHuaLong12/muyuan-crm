@@ -63,6 +63,12 @@
 | 紧急停用与回退 | 先关闭新写入并更换 epoch，暂停推理，核对在途账务和操作。关闭助手，保留所有新增表、历史、作品和已落业务事实。退回原应用时另行阻止旧进程访问付费服务，旧代码不识别新预算控制。禁止删表、改老迁移或重置账本 |
 | 恢复 | 再次部署增量并检查无待处理迁移，核对客户数、配置版本、预算、预占、各类任务和回放记录。按只读、画布、写入的顺序恢复，写入使用新的 epoch。业务纠错仅通过受控补偿 |
 
+## Hostinger 构建与导出排查
+
+如日志出现 `resvgjs.*.node` 和 `Module parse failed`，先核对构建提交。渲染器由 Node 在生成图片时加载，保留 `office-service.ts` 中的 `webpackIgnore`。作品路由的发布清单须包含 JS 绑定、当前平台原生库和中文字体。使用目标平台安装依赖，保留可选依赖。pnpm 项目更新后按锁文件重新安装，使平台包出现在 Next 追踪的路径中。
+
+CI 在 Linux x64 上分别验证原 pnpm 路径和 Node 22 的 npm 安装、构建路径。构建后运行下方导出检查，核对发布清单并生成中文流程图 PNG 和 PDF。此检查本身无需访问数据库。托管平台仍需核对实际部署结果。修复不增加迁移或环境变量，回退时选择最近一次构建成功的应用制品，保留原库和迁移记录。
+
 ## 本机复验
 
 只使用隔离 MySQL 的 `*_test` 数据库，CI 与浏览器测试分别用不同库。影子库、测试脚本以及 production-init 都写库。所有生产密钥、外发渠道和推送配置须完全隔离。以本地专用凭据设置 `.env`，按仓库初始化原合成客户、产品和订单。完整项目检查依次运行以下命令。
@@ -74,6 +80,7 @@ pnpm test
 pnpm lint
 pnpm exec tsc --noEmit
 pnpm build
+node --import tsx scripts/check-assistant-export-build.ts
 ```
 
 验收用合成文件在 `tests/fixtures/assistant-uat.json`，对应原任务包。主链、操作、网关、报表及画布的测试位于 `tests/assistant-chain.test.ts`、`tests/assistant-actions.test.ts`、`tests/ai-management.test.ts`、`tests/assistant-measures.test.ts`、`tests/assistant-canvas.test.ts`。设置 `ASSISTANT_CANVAS_SAMPLES=true` 并事先创建工作树旁的 `outputs/ai-v13-evidence/办公样本` 可写出测试样本。

@@ -352,3 +352,42 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check assistant export files and rendering
+        run: node --import tsx scripts/check-assistant-export-build.ts
+
+  # Hostinger 用 npm 解析 package.json，和上方 pnpm 锁文件的依赖布局及版本可能不同。
+  hostinger-build:
+    name: Hostinger build (Node 22, npm, Linux x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: hostinger_build_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: mysql://root:root@127.0.0.1:3306/hostinger_build_test
+      AUTH_SECRET: ci-auth-secret-at-least-32-characters-long
+      SEED_ADMIN_PASSWORD: ci-admin-password
+      WEBHOOK_SECRET: ci-webhook-secret
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - name: Check assistant export files and rendering
+        run: node --import tsx scripts/check-assistant-export-build.ts
