@@ -15,3 +15,14 @@ export const expenseReceiptSize = 4 * 1024 * 1024;
 export const expensePageSize = 30;
 export const expenseLabel = (values: Record<string, string>, key: string) => values[key] ?? key;
 export const expenseMoney = (value: string | null) => value === null ? '—' : value.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/** Carry only validated calendar and currency fields between local reports.
+ * No redirect targets, customer names or free-text searches travel in this link. */
+export function ledgerReturn(input:Record<string,string|undefined>):{params:Record<string,string>;href:string}{
+  const month=input.ledgerMonth;
+  const currency=input.ledgerCurrency;
+  if(typeof month!=='string'||!/^20\d\d-(0[1-9]|1[012])$/.test(month))return {params:{},href:''};
+  const valid=typeof currency==='string'&&/^[A-Z]{3}$/.test(currency);
+  const params:Record<string,string>={ledgerMonth:month,...(valid?{ledgerCurrency:currency}:{})};
+  return {params,href:'/expenses?'+new URLSearchParams({month,...(valid?{currency}:{})})};
+}

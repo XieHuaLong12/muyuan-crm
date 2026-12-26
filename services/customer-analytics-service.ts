@@ -1,3 +1,6 @@
+import { socialEvidence } from './crm-touch-service';
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -51,7 +54,7 @@ export async function customerAnalytics(user: Actor, query: Query = {}, now = ne
   const { current, previous } = periodPair(selected, now);
   const buckets = trendBuckets(selected);
   const chartStart = localDate(`${selected.trendStartKey}T00:00`, timezone);
-  const customerScope = scope(user);
+  const customerScope = {...scope(user),...await visibleWaHistory()};
   const [all, before, chartRows] = await Promise.all([
     db.customer.findMany({ where: { AND: [customerScope, inquiryIn(current)] }, select }),
     db.customer.findMany({ where: { AND: [customerScope, inquiryIn(previous)] }, select }),
@@ -68,9 +71,9 @@ export async function customerAnalytics(user: Actor, query: Query = {}, now = ne
   const [people, attributions, lastMessages] = await Promise.all([
     db.user.findMany({ where: { OR: [{ id: { in: ownerIds } }, { isActive: true }] }, select: { id: true, name: true, isActive: true }, orderBy: { name: 'asc' } }),
     // The ad a customer first came from: a lead form or a click-to-WhatsApp chat.
-    db.customerLeadAttribution.findMany({ where: { customerId: { in: [...all, ...before].map(c => c.id) } }, orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
+    db.customerLeadAttribution.findMany({ where: { ...(await socialEvidence(user)).leads,customerId: { in: [...all, ...before].map(c => c.id) } }, orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
       select: { customerId: true, campaignId: true, campaignName: true, adsetId: true, adsetName: true, adId: true, adName: true } }),
-    db.whatsAppMessage.findMany({ where: { customerId: { in: effective.slice(0, PEOPLE_LIMIT * 2).map(c => c.id) }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
+    db.whatsAppMessage.findMany({ where: { ...await allowedWaMessages(),customerId: { in: effective.slice(0, PEOPLE_LIMIT * 2).map(c => c.id) }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
       orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], distinct: ['customerId'], select: { customerId: true, sentAt: true, direction: true } }),
   ]);
   const nameOf = new Map(people.map(person => [person.id, person.name]));

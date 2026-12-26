@@ -1,3 +1,5 @@
+import { allowedWaMessages, allowedUnmatched, allowedWaContacts } from './wa-visibility';
+import { visibleWaHistory, restrictedWaHistory } from './wa-metric-visibility';
 import { policyFor } from '@/lib/crm-policy';
 import { readConfig } from '@/lib/outreach';
 import { contactTurns } from '@/lib/contact-turns';
@@ -57,7 +59,7 @@ const platformAliases=(v:string)=>v==='facebook'?['facebook','FACEBOOK','fb']:v=
 function customerFilter(user:Actor,q:z.infer<typeof analyticsQuery>,visible:Prisma.CustomerLeadAttributionWhereInput={}):Prisma.CustomerWhereInput {
   return {...scope(user),...(q.ownerId&&user.role==='ADMIN'?{ownerId:q.ownerId}:{}),...(q.country?{OR:[{country:q.country},{countryCode:q.country}]}:{}),
     ...(q.product?{productInterest:{contains:q.product}}:{}),...(q.customerType?{AND:[{OR:[{purchaseType:q.customerType},{intelligence:{customerType:q.customerType}}]}]}:{}),
-    ...((q.campaignId||q.adsetId||q.adId||q.creativeId||q.platform!=='ALL')?{leadAttributions:{some:{...visible,status:'MATCHED',...(q.campaignId?{campaignId:q.campaignId}:{}),...(q.adsetId?{adsetId:q.adsetId}:{}),...(q.adId?{adId:q.adId}:{}),...(q.creativeId?{creativeId:q.creativeId}:{}),...(q.platform!=='ALL'?{platform:{in:platformAliases(q.platform)}}:{})}}}:{})};
+    ...((q.accountId||q.campaignId||q.adsetId||q.adId||q.creativeId||q.platform!=='ALL')?{leadAttributions:{some:{...visible,status:'MATCHED',...(q.accountId?{accountId:{in:adAccountAliases(q.accountId)}}:{}),...(q.campaignId?{campaignId:q.campaignId}:{}),...(q.adsetId?{adsetId:q.adsetId}:{}),...(q.adId?{adId:q.adId}:{}),...(q.creativeId?{creativeId:q.creativeId}:{}),...(q.platform!=='ALL'?{platform:{in:platformAliases(q.platform)}}:{})}}}:{})};
 }
 
 // Missing Deal amounts stay unknown within their own attribution bucket.
@@ -136,7 +138,7 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
       orderBy:[{syncedAt:'asc'},{updatedAt:'asc'}],select:{externalId:true,timezone:true,name:true,currency:true}}),
     grain==='AD'?db.adVerifiedDay.findMany({where:{...calendar,...account}}):[],
   ]):[[],[],[]];
-  const batch=verifiedAdBatch(storedMetrics,allChecks,catalog,new Date(),retained);
+  const batch=verifiedAdBatch(storedMetrics,allChecks,catalog,new Date(),retained,grain==='AD');
   const metrics=batch.unique;
   const scopedDimension = canUseSpend && !!(q.adId || q.campaignId || q.adsetId);
   const dimensionFilter = {
@@ -269,10 +271,10 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
       channel, group, currency, selected: cohort.get(lead.customerId)?.id === lead.id });
     touches.set(lead.customerId, list);
   }
-  const communication=await pairedContacts(user,[...cohort.keys()]);
+  const [communication,restricted]=await Promise.all([pairedContacts(user,[...cohort.keys()]),restrictedWaHistory([...cohort.keys()])]);
   for(const [customerId,lead] of cohort){const row=get(grouping(lead),currencyFor(lead.adId));const c=lead.customer!;row.customers.add(customerId);row.customerIds.push(customerId);
-    if(c.contactedAt||c.firstContactAt||c.manualContactAt||communication.get(customerId)?.contacted)row.contacted.add(customerId);if(communication.get(customerId)?.replied)row.replied.add(customerId);if(isQualified(c))row.qualified.add(customerId);
-    const final=c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;
+    if((!restricted.has(customerId)&&(c.contactedAt||c.firstContactAt))||c.manualContactAt||communication.get(customerId)?.contacted)row.contacted.add(customerId);if(communication.get(customerId)?.replied)row.replied.add(customerId);if(isQualified(c))row.qualified.add(customerId);
+    const final=!restricted.has(c.id)&&c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;
     const type=final?.customerType&&final.customerType!=='UNKNOWN'?final.customerType:c.purchaseType;
     if(['WHOLESALE','IMPORTER','DISTRIBUTOR'].includes(type))row.wholesale.add(customerId);
     if(confirmedBuyer(c)==='WHOLESALE'){
@@ -317,7 +319,7 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     }
   }
   const qualityCounts:Record<string,number>={A:0,B:0,C:0,D:0,UNKNOWN:0};const customerTypes:Record<string,number>={};
-  for(const lead of cohort.values()){const c=lead.customer!;const final=c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;qualityCounts[final?.quality||'UNKNOWN']++;const type=final?.customerType&&final.customerType!=='UNKNOWN'?final.customerType:c.purchaseType||'UNKNOWN';customerTypes[type]=(customerTypes[type]||0)+1;}
+  for(const lead of cohort.values()){const c=lead.customer!;const final=!restricted.has(c.id)&&c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;qualityCounts[final?.quality||'UNKNOWN']++;const type=final?.customerType&&final.customerType!=='UNKNOWN'?final.customerType:c.purchaseType||'UNKNOWN';customerTypes[type]=(customerTypes[type]||0)+1;}
   // Legacy imports may not have coverage rows. The V3 client treats that as unverified.
   // Partial coverage is never a sufficient basis for costs or return, including in old API consumers.
   const raw = [...groups.values()];
@@ -440,8 +442,9 @@ export async function conversationAnalytics(input:unknown,user:Actor){
   ]);
   const window=analyticsWindow(q,setting.timezone);
   const where=customerFilter(user,q,visible.leads);
-  const valid={customer:where,sentAt:{gte:window.start,lt:window.end},status:{notIn:['FAILED','PENDING','UNKNOWN','ENQUEUED','DELETED']}};
-  const rooms={contact:{customer:where},messages:{some:valid}};
+  const [allowed,allowedContacts]=await Promise.all([allowedWaMessages(),allowedWaContacts()]);
+  const valid={...allowed,customer:where,sentAt:{gte:window.start,lt:window.end},status:{notIn:['FAILED','PENDING','UNKNOWN','ENQUEUED','DELETED']}};
+  const rooms={contact:{...allowedContacts,customer:where},messages:{some:valid}};
   const [rows,active,counts,queue]=await Promise.all([
     db.whatsAppConversation.findMany({where:rooms,
       select:{id:true,lastMessageAt:true,lastSyncedAt:true,contact:{select:{customerId:true,provider:true,status:true,
@@ -456,28 +459,28 @@ export async function conversationAnalytics(input:unknown,user:Actor){
     [[r.contact.customerId,r.contact.customer] as const]:[]));
   const bound=new Set(active.map(r=>'wa:'+r.id));
   const pending=new Set([...queue.values()].flatMap(rooms=>rooms.flatMap(r=>r.conversationId?['wa:'+r.conversationId]:[])));
-  const pairs=await pairedContacts(user,[...customers.keys()],bound);
+  const [pairs,restricted]=await Promise.all([pairedContacts(user,[...customers.keys()],bound),restrictedWaHistory([...customers.keys()])]);
   const all=[...pairs.values()];
   const responseTimes=all.flatMap(c=>c.firstMinutes===null?[]:[c.firstMinutes]);
   const summary={
     customers:customers.size,contacted:all.filter(c=>c.contacted).length,replied:all.filter(c=>c.replied).length,
     noReply:all.filter(c=>c.contacted&&!c.replied).length,
     waiting:new Set(active.filter(r=>pending.has('wa:'+r.id)).map(r=>r.contact.customerId)).size,
-    overdue:[...customers.values()].filter(c=>!isTerminalStage(c.stage)&&c.intelligence?.nextFollowUpAt&&c.intelligence.nextFollowUpAt<new Date()).length,
+    overdue:[...customers].filter(([id,c])=>!restricted.has(id)&&!isTerminalStage(c.stage)&&c.intelligence?.nextFollowUpAt&&c.intelligence.nextFollowUpAt<new Date()).length,
     averageFirstReplyMinutes:responseTimes.length?responseTimes.reduce((a,b)=>a+b,0)/responseTimes.length:null,
     responseSamples:responseTimes.length,
   };
   return {query:q,window,total:active.length,counts,summary,rows:rows.map(r=>{
     const customer=r.contact.customer,i=customer?.intelligence;
     return {...r,contact:{...r.contact,customer:customer?{id:customer.id,name:customer.name}:null},
-      waitingForReply:pending.has('wa:'+r.id),analysis:i?.aiAnalysis?finalIntelligence(i.aiAnalysis,i.humanOverrides):null};
+      waitingForReply:pending.has('wa:'+r.id),analysis:customer&&!restricted.has(customer.id)&&i?.aiAnalysis?finalIntelligence(i.aiAnalysis,i.humanOverrides):null};
   })};
 }
 
 export async function lossReasonAnalytics(input:unknown,user:Actor){
   const q=analyticsQuery.parse(input);const setting=await db.setting.findUniqueOrThrow({where:{id:'system'}});const window=analyticsWindow(q,setting.timezone);
   const visible=(await socialEvidence(user)).leads;
-  const rows=await db.customerIntelligence.findMany({where:{customer:customerFilter(user,q,visible),analyzedAt:{gte:window.start,lt:window.end}},select:{customerId:true,aiAnalysis:true,humanOverrides:true},take:10001});
+  const rows=await db.customerIntelligence.findMany({where:{customer:{AND:[customerFilter(user,q,visible),await visibleWaHistory()]},analyzedAt:{gte:window.start,lt:window.end}},select:{customerId:true,aiAnalysis:true,humanOverrides:true},take:10001});
   if(rows.length>10000)throw new HttpError(400,'此范围超过 10000 份分析，请缩短日期范围');
   const counts=new Map(lossReasons.map(reason=>[reason,{reason,ai:0,human:0,final:0}]));
   for(const r of rows){if(!r.aiAnalysis)continue;const ai=finalIntelligence(r.aiAnalysis,{});const final=finalIntelligence(r.aiAnalysis,r.humanOverrides);const manual=r.humanOverrides as {lossReasons?:string[]}|null;
@@ -488,13 +491,14 @@ export async function lossReasonAnalytics(input:unknown,user:Actor){
 
 export async function identityDataQuality(input:unknown,user:Actor){
   const q=analyticsQuery.parse(input);const visible=(await socialEvidence(user)).leads;const where=customerFilter(user,q,visible);const admin=user.role==='ADMIN';
+  const [messages,unmatched]=await Promise.all([allowedWaMessages(),allowedUnmatched()]);
   const [customers,missingPhones,missingLedger,missingConversations,ordersMissingAttribution,ordersUnattributed,pendingMessages,ambiguousMessages,analysisPending,analysisFailures,feedback,runs,metaRuns,missingCreative,duplicatePhones,unmatchedLeads,failedMetaEvents,leadErrors,adsRun]=await Promise.all([
     db.customer.count({where}),db.customer.count({where:{...where,phoneE164:null}}),
     db.leadSubmission.count({where:{customer:where}}).then(async total=>({submissions:total,ledger:await db.customerLeadAttribution.count({where:{customer:where,...visible}})})),
-    db.whatsAppMessage.count({where:{customer:where,conversationId:null}}),db.order.count({where:{customer:where,attribution:{is:null}}}),
+    db.whatsAppMessage.count({where:{...messages,customer:where,conversationId:null}}),db.order.count({where:{customer:where,attribution:{is:null}}}),
     db.orderAttribution.count({where:{order:{customer:where},status:'UNATTRIBUTED'}}),
-    db.whatsAppUnmatchedMessage.count({where:{status:'PENDING',...(admin?{}:{userId:user.id})}}),
-    db.whatsAppUnmatchedMessage.count({where:{status:'PENDING',reason:'AMBIGUOUS',...(admin?{}:{userId:user.id})}}),
+    db.whatsAppUnmatchedMessage.count({where:{...unmatched,status:'PENDING',...(admin?{}:{userId:user.id})}}),
+    db.whatsAppUnmatchedMessage.count({where:{...unmatched,status:'PENDING',reason:'AMBIGUOUS',...(admin?{}:{userId:user.id})}}),
     db.customerIntelligence.count({where:{customer:where,analysisPending:true}}),db.customerIntelligence.count({where:{customer:where,analysisError:{not:null}}}),
     db.advertisingFeedback.groupBy({by:['status'],where:{customer:where},_count:{_all:true}}),
     db.syncJob.findMany({where:{jobType:{not:'WEBHOOK_INBOX'},...(admin?{}:{actorId:user.id})},orderBy:{startedAt:'desc'},take:20}),

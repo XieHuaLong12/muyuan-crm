@@ -26,10 +26,12 @@ function visibility(a:Asset,kind:'DM'|'COMMENT',now:Date):Visibility{
   const e=asRecord(a.evidence),probe=asRecord(e.probe),callbacks=asRecord(e.callbacks);
   const date=new Date(String(e.receiveEnabledAt||e.authorizedAt||a.createdAt.toISOString()));
   const field=kind==='DM'?'messages':a.platform==='INSTAGRAM'?'comments':'feed';
-  const proof=probe[kind==='DM'?'dm':'comments']===true&&!!callbacks[kind];
+  const callback=new Date(String(callbacks[kind]||''));
+  const proof=probe.identity===true&&probe.subscription===true&&probe[kind==='DM'?'dm':'comments']===true&&
+    !!a.lastVerifiedAt&&a.lastVerifiedAt<=now&&Number.isFinite(+callback)&&callback<=now;
   const active=a.enabled&&!!proof&&!['REVOKED','PENDING','REAUTH'].includes(a.state)&&
     (!a.tokenExpiresAt||a.tokenExpiresAt>now)&&readAllowed(a,kind)&&strings(a.subscriptions).includes(field);
-  return {active,from:Number.isFinite(+date)?date:null,gaps:assetGaps(a,now)};
+  return {active,from:Number.isFinite(+date)?date:null,gaps:assetGaps(a,now,kind)};
 }
 const customerSelect={
   id:true,name:true,country:true,countryCode:true,contactTimezone:true,city:true,productInterest:true,stage:true,
@@ -301,14 +303,14 @@ export async function socialAnalytics(user:Actor,input:unknown={},now=new Date()
   const adIds=[...new Set(rows.flatMap(r=>r.adId?[r.adId]:[]))];
   const spending=new Map<string,Map<string,Prisma.Decimal>>();
   if(q.group==='ad'&&adIds.length&&!q.country&&!q.product&&!q.post&&!q.asset&&!q.brand&&!q.platform){
-    for(let i=0;i<adIds.length;i+=500){
-      const batch=await readMediaFacts({from:period.from,to:period.to,adIds:adIds.slice(i,i+500)},db,now);
-      for(const fact of batch.accepted){
-        if(!spending.has(fact.adId))spending.set(fact.adId,new Map());
-        const row=spending.get(fact.adId)!;
-        const amount=fact._sum.spend!;
-        row.set(fact.currency,row.get(fact.currency)?.plus(amount)||amount);
-      }
+    // The media adapter validates whole days first and applies adIds in memory.
+    // Passing the full set once avoids reloading every day for each 500-ad slice.
+    const batch=await readMediaFacts({from:period.from,to:period.to,adIds},db,now);
+    for(const fact of batch.accepted){
+      if(!spending.has(fact.adId))spending.set(fact.adId,new Map());
+      const row=spending.get(fact.adId)!;
+      const amount=fact._sum.spend!;
+      row.set(fact.currency,row.get(fact.currency)?.plus(amount)||amount);
     }
   }
   const breakdown=[...groups.values()].map(group=>({

@@ -155,3 +155,28 @@
 .mr-page .mr-heat-outcomes table{min-width:1130px}
 .mr-page .mr-heat-outcomes td a{flex-direction:column;line-height:1.18;min-height:42px;padding:4px 1px}
 .mr-page .mr-heat-outcomes td small{font-size:10px;line-height:1.28;color:inherit;white-space:normal;overflow-wrap:anywhere;margin:0}
+.bos .mr-identity{grid-template-columns:minmax(0,1fr);gap:16px}
+.bos .mr-identity :where(.bos-actions,.bos-page-header,.identity-filters,.identity-more){max-width:100%;min-width:0}
+.bos .mr-identity .identity-more[open]{order:3;width:100%}
+.bos .mr-identity .identity-more[open]>div{padding:12px;background:var(--mu-soft);border-radius:9px;margin-top:12px}
+.bos .mr-identity .identity-more summary{padding:10px 0}
+.bos .mr-identity .cockpit-filter{gap:5px;box-shadow:none;border:1px solid var(--mu-line);border-radius:10px}
+.bos .mr-identity .cockpit-filter :is(a,summary):is(:hover,[aria-current=page]),.bos .mr-identity .cockpit-custom[open] summary{background:var(--mu-hover);color:var(--mu-action)}
+.bos .mr-identity .cockpit-filter :is(a,summary){color:var(--mu-subtle);font-size:13px}
+.bos .mr-identity .bos-card>p+p,.bos .mr-identity .bos-card>p+div{margin-top:10px}
+@media(max-width:760px){
+  .bos .mr-identity .bos-page-header{padding:0}
+  .bos .mr-identity .bos-page-header .bos-actions{width:100%}
+  .bos .mr-identity .cockpit-filter{flex:1;justify-content:space-between;gap:0;padding:4px;overflow:visible}
+  .bos .mr-identity .cockpit-filter>svg{display:none}
+  .bos .mr-identity .cockpit-filter-links{flex:1;justify-content:space-between;gap:0}
+  .bos .mr-identity .cockpit-filter :is(a,summary){padding:0 5px}
+  .bos .mr-identity .cockpit-custom form{right:-2px;max-width:calc(100vw - 52px)}
+  .bos .mr-identity .identity-filters{gap:10px}
+  .bos .mr-identity .identity-filters label{flex-basis:128px}
+  .bos .mr-identity .identity-filters input{width:100%;min-width:0}
+}
+
+/* KPI text must continue to wrap when a user increases the font size. */
+.v-report .v-kpi .v-tile{grid-template-columns:minmax(0,1fr);white-space:normal}
+.v-report .v-kpi .v-tile>*{min-width:0;overflow-wrap:anywhere;white-space:normal}

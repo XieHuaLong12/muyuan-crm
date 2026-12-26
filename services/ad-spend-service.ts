@@ -22,6 +22,17 @@ export function closedAdDay(timezone:string | undefined, now:Date) {
   return dayKey(now, 'Etc/GMT+12');
 }
 
+// A completed request made during the account day only describes a partial day.
+// A zero-result day explicitly supersedes any unmatched legacy facts.
+export function adAttempt<C extends Check>(check:C,timezone:string|undefined,today:string,actualRows?:number):C {
+  const date=metricKey(check.metricDate);
+  if(date>=today)return {...check,status:'OPEN'};
+  if(!['OK','COMPLETE'].includes(check.status))return check;
+  if((+check.syncedAt-+check.metricDate<36*3600000&&date>=closedAdDay(timezone,check.syncedAt)) ||
+     (actualRows!==undefined&&check.rowCount&&check.rowCount!==actualRows))return {...check,status:'PARTIAL'};
+  return check;
+}
+
 const snapshotSchema=z.array(z.object({
   adId:z.string().min(1),currency:z.string().length(3),spend:z.string().regex(/^\d+(?:\.\d{1,2})?$/),
   impressions:z.number().int(),clicks:z.number().int(),leads:z.number().int(),
@@ -30,7 +41,7 @@ const snapshotSchema=z.array(z.object({
 /** Keep the latest attempt visible as a gap. A prior verified subtotal can still be
  * shown and reconciled, but can never certify the failed day for a cost comparison. */
 export function verifiedAdBatch<C extends Check>(
-  rows:AdSpendFact[],checks:C[],accounts:Account[],now=new Date(),snapshots:AdVerifiedDay[]=[],
+  rows:AdSpendFact[],checks:C[],accounts:Account[],now=new Date(),snapshots:AdVerifiedDay[]=[],completeAdScope=true,
 ) {
   const byAccount=new Map(accounts.map(a=>[adAccountKey(a.externalId),a]));
   const ends=new Map<string,string>();
@@ -40,13 +51,15 @@ export function verifiedAdBatch<C extends Check>(
     return ends.get(key)!;
   }
   const latest=latestChecks(checks);
-  const scopedChecks=[...latest.values()].map(check=>{
-    const day=metricKey(check.metricDate);
-    if(day>=today(check.accountId))return {...check,status:'OPEN'};
-    const zone=byAccount.get(adAccountKey(check.accountId))?.timezone;
-    if(['OK','COMPLETE'].includes(check.status)&&day>=closedAdDay(zone,check.syncedAt))return {...check,status:'PARTIAL'};
-    return check;
-  });
+  const distinct=distinctFacts(rows);
+  const counts=new Map<string,number>();
+  if(completeAdScope)for(const row of distinct){
+    const key=accountDay(row.accountId,row.metricDate);
+    counts.set(key,(counts.get(key)||0)+1);
+  }
+  const scopedChecks=[...latest.values()].map(check=>adAttempt(check,
+    byAccount.get(adAccountKey(check.accountId))?.timezone,today(check.accountId),
+    completeAdScope?counts.get(accountDay(check.accountId,check.metricDate))??0:undefined));
   const verifiedDays=checkedDays(scopedChecks);
   const retained=new Set<string>();
   const retainedAt=new Map<string,Date>();
@@ -55,6 +68,7 @@ export function verifiedAdBatch<C extends Check>(
     const key=accountDay(snapshot.accountId,snapshot.metricDate),attempt=latest.get(key);
     if(!attempt||!['FAILED','PARTIAL'].includes(attempt.status)||verifiedDays.has(key)||snapshot.syncedAt>attempt.syncedAt||
        metricKey(snapshot.metricDate)>=today(snapshot.accountId))continue;
+    if(metricKey(snapshot.metricDate)>=closedAdDay(byAccount.get(adAccountKey(snapshot.accountId))?.timezone,snapshot.syncedAt))continue;
     const parsed=snapshotSchema.safeParse(snapshot.facts);
     if(!parsed.success||parsed.data.length!==snapshot.rowCount)continue;
     retained.add(key);
@@ -65,7 +79,7 @@ export function verifiedAdBatch<C extends Check>(
         impressions:fact.impressions,clicks:fact.clicks,leads:fact.leads},
     });
   }
-  const unique=distinctFacts(rows).filter(row=>{
+  const unique=distinct.filter(row=>{
     const key=accountDay(row.accountId,row.metricDate);
     return !retained.has(key)&&!(verifiedDays.has(key)&&latest.get(key)?.rowCount===0);
   }).concat(restored);
@@ -85,8 +99,8 @@ export async function readMediaFacts(input:Input, tx:Reader=db, now=new Date()) 
   const [rows, checks, accounts,snapshots] = await Promise.all([
     tx.adDailyMetric.groupBy({
       by:['adId','currency','accountId','metricDate'],
-      where:{...account, ...calendar, grain:'AD', country:'ALL', platform:'ALL',
-        ...(input.adId ? {adId:input.adId} : input.adIds ? {adId:{in:input.adIds}} : {}), ...(input.currency ? {currency:input.currency} : {})},
+      // Check all AD facts before filtering. A narrow request must not hide missing rows.
+      where:{...account, ...calendar, grain:'AD', country:'ALL', platform:'ALL'},
       _sum:{spend:true,impressions:true,clicks:true,leads:true}, _max:{syncedAt:true}, orderBy:[{metricDate:'desc'},{adId:'asc'}], take:100001,
     }),
     tx.metaAdCoverage.findMany({where:{...account,...calendar,grain:'AD'},select:{accountId:true,metricDate:true,syncedAt:true,status:true,rowCount:true}}),

@@ -6,7 +6,9 @@ import { type Actor, HttpError, requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { isQualified } from '@/lib/metrics';
 import { dayKey, localDate } from '@/lib/time';
-import { latestChecks } from '@/lib/ad-account';
+import { accountDay } from '@/lib/ad-account';
+import { verifiedAdBatch,metricKey } from './ad-spend-service';
+import { socialEvidence } from './crm-touch-service';
 import { accountPath, adsEnv, normalizeAccountId } from './meta-ads-service';
 import { META_AD_ATTRIBUTION } from './meta-sync-rows';
 
@@ -17,7 +19,7 @@ const query = z.object({
 }).strict('包含不支持的对账参数').refine(({ from, to }) =>
   from <= to && to < '9999-12-31' && adDayCount(from, to) <= 31, '请选择不超过 31 天的有效日期范围');
 
-type Coverage = 'OK' | 'PARTIAL' | 'FAILED' | 'UNKNOWN';
+type Coverage = 'OK' | 'PARTIAL' | 'FAILED' | 'UNKNOWN' | 'OPEN';
 export type AdReconciliationRow = {
   date: string; adId: string; currency: string | null; coverage: Coverage;
   platformLeads: number | null; spend: string | null;
@@ -60,7 +62,7 @@ async function inferredOwners(adIds: string[]) {
 }
 
 const metricSelect = {
-  metricDate: true, adId: true, currency: true, spend: true, leads: true, metaPurchases: true,
+  metricDate: true, adId: true, accountId:true, syncedAt:true,currency: true, spend: true, leads: true, metaPurchases: true,
   metaPurchaseValue: true, metaPurchaseRoas: true, metaAttribution: true,
 } satisfies Prisma.AdDailyMetricSelect;
 type Metric = Prisma.AdDailyMetricGetPayload<{ select: typeof metricSelect }>;
@@ -90,11 +92,12 @@ function rowsOf(day: DayAd, accountCurrency: string | null): AdReconciliationRow
     const primary = currency === adCurrency;
     const metric = primary ? day.metric : undefined;
     const { orders, revenue, feedback, duplicate, changed } = day.sales.get(currency) ?? emptySales();
-    const comparable = coverage !== 'FAILED' && coverage !== 'PARTIAL';
+    const comparable = coverage === 'OK';
     const purchases = comparable ? metric : undefined;
     const compareSales = !mixed && !!currency;
     const gaps: string[] = [];
-    if (!comparable) gaps.push('同步未完成，平台基础指标沿用上次保存值，不比较差额');
+    if (coverage==='OPEN') gaps.push('广告账户日尚未结束，不比较差额');
+    if (coverage==='FAILED'||coverage==='PARTIAL') gaps.push('同步未完成，平台基础指标沿用上次保存值，不比较差额');
     if (coverage === 'UNKNOWN') gaps.push('未记录同步覆盖情况');
     if (!day.metric) gaps.push('缺少广告日指标');
     if (purchases && (purchases.metaPurchases === null || purchases.metaPurchaseValue === null || purchases.metaPurchaseRoas === null)) {
@@ -143,14 +146,15 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
   const metricDate = { gte: new Date(from), lte: new Date(to) };
   const range = { gte: localDate(`${from}T00:00:00`, timezone), lt: localDate(`${shiftAdDate(to, 1)}T00:00:00`, timezone) };
   const ad = adId ? { adId } : {};
-  const [coverage, metrics, leads, orders] = await db.$transaction([
+  const visible=(await socialEvidence(user)).leads;
+  const [coverage, metrics, leads, orders, snapshots] = await db.$transaction([
     db.metaAdCoverage.findMany({ where: { accountId:{in:aliases}, grain: 'AD', metricDate }, select: { accountId:true,syncedAt:true,metricDate: true, status: true, rowCount: true } }),
     db.adDailyMetric.findMany({
-      where: { accountId: { in: aliases }, metricDate, grain: 'AD', platform: 'ALL', country: 'ALL', ...ad },
+      where: { accountId: { in: aliases }, metricDate, grain: 'AD', platform: 'ALL', country: 'ALL' },
       orderBy: [{ syncedAt: 'desc' }, { id: 'asc' }], select: metricSelect,
     }),
     db.customerLeadAttribution.findMany({
-      where: { ...ad, occurredAt: range, AND: [
+      where: { ...ad, occurredAt: range, AND: [visible,
         { OR: [{ accountId: { in: [...aliases, ''] } }, { accountId: null }] },
         { OR: [{ customerId: null }, { customer: { deletedAt: null } }] },
       ] },
@@ -167,6 +171,7 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
           select: { status: true, value: true, currency: true, eventTime: true } },
       },
     }),
+    db.adVerifiedDay.findMany({where:{accountId:{in:aliases},metricDate}}),
   ]);
   const locked = orders.flatMap(({ deal, attribution, feedback }) => deal && attribution
     ? [{ deal, adId: attribution.adId, owner: frozenOwner(attribution.snapshot, attribution.adId), feedback }] : []);
@@ -174,23 +179,33 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
   for (const lead of leads) if (!lead.accountId && lead.adId) missingOwners.add(lead.adId);
   for (const order of locked) if (order.owner === null && order.adId) missingOwners.add(order.adId);
   const owners = await inferredOwners([...missingOwners]);
-  const dates = new Map([...latestChecks(coverage.map(c=>({...c,accountId,status:c.status==='COMPLETE'?'OK':c.status}))).values()].map(c => [c.metricDate.toISOString().slice(0, 10), c]));
+  const sourceKey=(m:Pick<Metric,'accountId'|'metricDate'|'adId'|'currency'>)=>
+    JSON.stringify([m.accountId,metricKey(m.metricDate),m.adId,m.currency]);
+  const source=new Map(metrics.map(m=>[sourceKey(m),m]));
+  const batch=verifiedAdBatch(metrics.map(m=>({accountId:m.accountId,metricDate:m.metricDate,adId:m.adId,currency:m.currency,_max:{syncedAt:m.syncedAt},
+    _sum:{spend:m.spend,leads:m.leads,impressions:null,clicks:null}})),coverage,
+    [{externalId:accountId,name:'',timezone,currency:account.currency}],new Date(),snapshots);
+  const dates = new Map(batch.scopedChecks.map(c=>[metricKey(c.metricDate),c.status==='COMPLETE'?'OK':c.status]));
   const groups = new Map<string, DayAd>();
   function group(date: string, id: string) {
     const key = `${date}:${id}`;
-    const status = dates.get(date)?.status;
+    const status = date>=batch.today(accountId)?'OPEN':dates.get(date);
     if (!groups.has(key)) groups.set(key, {
-      date, adId: id, coverage: status === 'OK' || status === 'FAILED' || status === 'PARTIAL' ? status : 'UNKNOWN',
+      date, adId: id, coverage: status === 'OK' || status === 'FAILED' || status === 'PARTIAL' || status==='OPEN'? status : 'UNKNOWN',
       crmLeads: 0, matchedLeads: 0, qualified: new Set(), sales: new Map(),
     });
     return groups.get(key)!;
   }
-  for (const m of metrics) {
-    const date = m.metricDate.toISOString().slice(0, 10);
-    const sync = dates.get(date);
-    if (!idPattern.test(m.adId) || (sync?.status === 'OK' && sync.rowCount === 0)) continue;
-    // Legacy prefixed and bare account IDs can refer to the same fact. Keep only the latest.
-    group(date, m.adId).metric ??= m;
+  for (const m of batch.unique) {
+    if ((adId&&m.adId!==adId)||!idPattern.test(m.adId))continue;
+    const day=group(metricKey(m.metricDate),m.adId);
+    if(batch.retained.has(accountDay(m.accountId,m.metricDate))){
+      day.metric={metricDate:m.metricDate,adId:m.adId,accountId:m.accountId,syncedAt:m._max.syncedAt!,
+        currency:m.currency,spend:m._sum.spend!,leads:m._sum.leads!,
+        metaPurchases:null,metaPurchaseValue:null,metaPurchaseRoas:null,metaAttribution:null};
+    }else{
+      day.metric=source.get(sourceKey(m));
+    }
   }
   let unassignedLeads = 0, unassignedOrders = 0;
   for (const lead of leads) {

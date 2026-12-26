@@ -1,3 +1,4 @@
+import { visibleWaHistory } from './wa-metric-visibility';
 import { outreachExperiment } from './outreach-experiment-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -40,9 +41,9 @@ function tally(rows: TouchRow[]): Tally {
 }
 
 
-function touchWhere(query: DashboardQuery, since: Date | null, until?: Date, user?: Actor): Prisma.OutreachTouchWhereInput {
+async function touchWhere(query: DashboardQuery, since: Date | null, until?: Date, user?: Actor): Promise<Prisma.OutreachTouchWhereInput> {
   // Script numbers count 新客户 only (lib/customer-group): 旧客户 records made before the split stay but are left out.
-  return { code: query.position, judgeStatus: { not: 'VOID' }, customer: { AND: [user?scope(user):{deletedAt:null}, currentCustomers,{historyState:null}] }, AND: [liveTouches],
+  return { code: query.position, judgeStatus: { not: 'VOID' }, customer: { AND: [user?scope(user):{deletedAt:null}, currentCustomers,{historyState:null},await visibleWaHistory()] }, AND: [liveTouches],
     ...(since || until ? { sentAt: { ...(since ? { gte: since } : {}), ...(until ? { lt: until } : {}) } } : {}),
     ...(query.language !== 'ALL' ? { language: query.language } : {}),
     ...(query.channel === 'TEMPLATE' ? { channel: 'BOS_TEMPLATE' } : query.channel === 'MANUAL' ? { channel: { in: ['BOS_FREE', 'PHONE'] } } : {}) };
@@ -75,10 +76,10 @@ export async function outreachDashboard(user: Actor, input: unknown = {}, now = 
   const { config, timezone, startedAt } = await setup();
   const since = query.range === 'all' ? null : new Date(now.getTime() - Number(query.range) * DAY);
   const [rows, scripts, report,experiment] = await Promise.all([
-    db.outreachTouch.findMany({ where: touchWhere(query, since,now,user), select: touchSelect }),
+    db.outreachTouch.findMany({ where: await touchWhere(query, since,now,user), select: touchSelect }),
     db.outreachScript.findMany({ where: { position: query.position, status: { not: DELETED_SCRIPT }, ...(query.language !== 'ALL' ? { language: query.language } : {}) },
       select: { id: true, code: true, status: true, content: true, versionNote: true, grades: true, language: true }, orderBy: { code: 'asc' } }),
-    user.role==='ADMIN'?db.outreachReport.findFirst({ orderBy: { weekStart: 'desc' } }):null,
+    user.role==='ADMIN'&&!Object.keys(await visibleWaHistory()).length?db.outreachReport.findFirst({ orderBy: { weekStart: 'desc' } }):null,
     query.position==='T0'?outreachExperiment(user,query,now):null,
   ]);
   const inGrade = (t: TouchRow) => query.grade === 'ALL' || t.grade === query.grade;
@@ -113,7 +114,7 @@ export type OutreachDashboard = Awaited<ReturnType<typeof outreachDashboard>>;
 /** Per salesperson, the share of their judged touches that were not a library script as written or lightly edited. */
 export async function nonStandardShares(since: Date, until = new Date(),user?:Actor) {
   const [judged, users] = await Promise.all([
-    db.outreachTouch.findMany({ where: { sentAt: { gte: since, lt: until }, judgeStatus: 'DONE', matchType: { not: '' }, customer: { AND: [user?scope(user):{deletedAt:null}, currentCustomers,{historyState:null}] }, AND: [liveTouches] },
+    db.outreachTouch.findMany({ where: { sentAt: { gte: since, lt: until }, judgeStatus: 'DONE', matchType: { not: '' }, customer: { AND: [user?scope(user):{deletedAt:null}, currentCustomers,{historyState:null},await visibleWaHistory()] }, AND: [liveTouches] },
       select: { senderId: true, matchType: true, scriptId: true } }),
     db.user.findMany({ select: { id: true, name: true } }),
   ]);
@@ -130,7 +131,7 @@ export async function nonStandardShares(since: Date, until = new Date(),user?:Ac
 
 /** Who sends their own words instead of the library, and how often a person had to correct DeepSeek this month. */
 async function qualityChecks(user: Actor, now: Date, config: OutreachConfig, timezone: string) {
-  const allowed={AND:[scope(user),currentCustomers,{historyState:null}]};
+  const allowed={AND:[scope(user),currentCustomers,{historyState:null},await visibleWaHistory()]};
   const month = periodRange('MONTH', dayKey(now, timezone), timezone);
   const [shares, overrides, aiTouches, aiReplies] = await Promise.all([
     nonStandardShares(new Date(now.getTime() - 7 * DAY), now,user),
@@ -156,7 +157,7 @@ export async function scriptTouches(scriptId: string, user: Actor, input: unknow
   const script = await db.outreachScript.findUnique({ where: { id: scriptId }, select: { id: true, code: true, content: true, versionNote: true, status: true, position: true, language: true, grades: true } });
   if (!script || script.status === DELETED_SCRIPT) throw new HttpError(404, '话术不存在');
   const since = query.range === 'all' ? null : new Date(Date.now() - Number(query.range) * DAY);
-  const touches = await db.outreachTouch.findMany({ where: { ...touchWhere({...query,position:script.position as DashboardQuery['position']},since,new Date(),user),scriptId,
+  const touches = await db.outreachTouch.findMany({ where: { ...await touchWhere({...query,position:script.position as DashboardQuery['position']},since,new Date(),user),scriptId,
     ...(query.grade !== 'ALL' ? { grade: query.grade } : {}) }, orderBy: { sentAt: 'desc' }, take: 200,
     select: { id: true, code: true, sentAt: true, channel: true, matchType: true, grade: true, replied24h: true, lateReply: true, replyQuality: true, repliedAt: true, senderId: true,
       customer: { select: { id: true, name: true, country: true } } } });
@@ -178,7 +179,7 @@ async function conclusionLines(until:Date,config:OutreachConfig,user?:Actor):Pro
   const lines:ReportLine[]=[];
   for(const position of positions){
     const query=dashboardQuery.parse({position,range:'all'});
-    const rows=await db.outreachTouch.findMany({where:touchWhere(query,null,until,user),select:touchSelect});
+    const rows=await db.outreachTouch.findMany({where:await touchWhere(query,null,until,user),select:touchSelect});
     for(const grade of GRADES){
       const facts=rows.filter(t=>t.grade===grade&&counted(t)&&+t.sentAt+DAY<=+until);
       if(!facts.length)continue;
@@ -214,7 +215,7 @@ export async function scopedTouchResults(user:Actor, input:unknown, now=new Date
   const q=dashboardQuery.extend({country:z.string().trim().max(100).optional()}).strict().parse(input);
   const since=q.range==='all'?null:new Date(+now-Number(q.range)*DAY);
   const rows=await db.outreachTouch.findMany({
-    where:{AND:[touchWhere(q,since,now),{customer:{...scope(user),...(q.country?{country:q.country}:{})}},
+    where:{AND:[await touchWhere(q,since,now),{customer:{...scope(user),...(q.country?{country:q.country}:{})}},
       ...(q.grade==='ALL'?[]:[{grade:q.grade}])]},
     select:{...touchSelect, customerId:true,script:{select:{code:true}},customer:{select:{country:true,
       quotations:{where:{status:'SENT',sentAt:{lte:now}},select:{sentAt:true}},

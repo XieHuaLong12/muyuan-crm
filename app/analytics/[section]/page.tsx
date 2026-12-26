@@ -1,3 +1,4 @@
+import '@/components/metrics/metrics.css';
 import { OBJECTIONS } from '@/lib/assistant';
 import {AdReport} from '@/components/crm-analytics';
 import {adOptions} from '@/services/crm-report-service';
@@ -30,12 +31,12 @@ export default async function Page({params,searchParams}:{params:Promise<{sectio
   const selection=cockpitSelection(raw,tz);
   const parsed=analyticsQuery.safeParse(legacy?raw:{...raw,preset:'custom',from:selection.startKey,to:selection.endKey});
   let q=parsed.success?parsed.data:analyticsQuery.parse({preset:'custom',from:selection.startKey,to:selection.endKey});let rangeError='';
-  try{analyticsWindow(q,tz);}catch(e){rangeError=e instanceof Error?e.message:'日期范围不合法';q={...q,preset:'custom',from:selection.startKey,to:selection.endKey};}
+  try{analyticsWindow(q,tz);}catch(e){rangeError=e instanceof Error?e.message:'日期范围不合法';q={...q,preset:'this_month',from:undefined,to:undefined};}
   const window=analyticsWindow(q,tz);
-  const selected=legacy?{range:'custom',startKey:window.from,endKey:window.to}:{range:selection.range,startKey:selection.startKey,endKey:selection.endKey};
+  const selected=legacy||rangeError?{range:'custom',startKey:window.from,endKey:window.to}:{range:selection.range,startKey:selection.startKey,endKey:selection.endKey};
   const period=Object.fromEntries(PERIOD_KEYS.flatMap(key=>raw[key]?[[key,raw[key]!]]:[]));
-  const filters=Object.fromEntries(Object.entries(q).filter(([key,v])=>!['preset','from','to','page'].includes(key)&&v!==undefined&&v!==''&&!(key==='platform'&&v==='ALL')&&!(key==='group'&&v==='ad')&&!(key==='model'&&v==='last')).map(([key,v])=>[key,String(v)]));
-  const advanced=['country','product','customerType','ownerId','campaignId','adsetId','adId','creativeId'].some(key=>filters[key]);
+  const filters=Object.fromEntries(Object.entries(q).filter(([key,v])=>!['preset','from','to','page','entry','buyer','model','group'].includes(key)&&v!==undefined&&v!==''&&!(key==='platform'&&v==='ALL')).map(([key,v])=>[key,String(v)]));
+  const advanced=['customerType','platform','accountId','campaignId','adsetId','adId','creativeId'].some(key=>filters[key]);
   const owners=boot.users.filter(u=>u.role==='SALES');
   const page=pages[section as keyof typeof pages];
   const report=section==='ads'?await Promise.all([adsAnalytics(q,user),adOptions(user)]).catch((e:Error)=>e):null;
@@ -43,18 +44,18 @@ export default async function Page({params,searchParams}:{params:Promise<{sectio
   if(report)return <BOSShell boot={boot}>
     {(!parsed.success||rangeError)&&<p role="alert">日期或筛选条件无效，已恢复默认查询。{rangeError}</p>}
     <AdReport data={report[0]} options={report[1]}/></BOSShell>;
-  return <BOSShell boot={boot}><div className="identity-analytics"><Header title={page.title} description={page.description} actions={<PeriodPicker basePath={`/analytics/${section}`} selected={selected} keep={filters}/>}/>
+  return <BOSShell boot={boot}><div className="identity-analytics mr-page mr-identity"><Header title={page.title} description={page.description} actions={section!=='data-quality'&&<PeriodPicker basePath={`/analytics/${section}`} selected={selected} keep={filters}/>}/>
     {!parsed.success&&<p role="alert">筛选条件不合法，已按所选时间段显示。</p>}{rangeError&&<p role="alert">{rangeError}，已按本月显示。</p>}
+    {section==='data-quality'&&<p>检查全部可见存量数据与最近同步状态，不受报表日期影响。</p>}
     {section!=='data-quality'&&<Card><form className="identity-filters">
       {Object.entries(period).map(([key,v])=><input key={key} type="hidden" name={key} value={v}/>)}
-      <input type="hidden" name="accountId" value={q.accountId}/>{legacy&&<><input type="hidden" name="preset" value={q.preset}/><input type="hidden" name="from" value={window.from}/><input type="hidden" name="to" value={window.to}/></>}<label>按什么汇总<select name="group" defaultValue={q.group}><option value="campaign">广告系列</option><option value="adset">广告组</option><option value="ad">广告</option><option value="creative">素材</option></select></label>
-      <label>留资算在<select name="model" defaultValue={q.model}><option value="last">时间段内最后一次留资</option><option value="first">时间段内第一次留资</option></select></label>
-      <label>平台<select name="platform" defaultValue={q.platform}><option value="ALL">全部</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option></select></label>
-      <details className="identity-more" open={advanced}><summary>更多筛选</summary><div className="identity-filters">
+      {legacy&&<><input type="hidden" name="preset" value={q.preset}/><input type="hidden" name="from" value={window.from}/><input type="hidden" name="to" value={window.to}/></>}
         <label>销售负责人<select name="ownerId" defaultValue={q.ownerId}><option value="">全部</option>{owners.map(u=><option key={u.id} value={u.id}>{u.name}{u.isActive===false?'（已停用）':''}</option>)}</select></label>
-        <label>采购身份<select name="customerType" defaultValue={q.customerType}><option value="">全部</option>{['WHOLESALE','IMPORTER','DISTRIBUTOR','RETAILER','ECOMMERCE','PROJECT','PERSONAL','DROPSHIPPING','OTHER'].map(type=><option value={type} key={type}>{typeLabel(type)}</option>)}</select></label>
         <label>国家代码<Input name="country" defaultValue={q.country} placeholder="如 AE / SA"/></label><label>产品<Input name="product" defaultValue={q.product}/></label>
-        <label>广告系列 ID<Input name="campaignId" defaultValue={q.campaignId}/></label><label>广告组 ID<Input name="adsetId" defaultValue={q.adsetId}/></label><label>广告 ID<Input name="adId" defaultValue={q.adId}/></label><label>素材 ID<Input name="creativeId" defaultValue={q.creativeId}/></label>
+      <details className="identity-more" open={advanced}><summary>更多筛选</summary><div className="identity-filters">
+        <label>广告平台<select name="platform" defaultValue={q.platform}><option value="ALL">全部</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="messenger">Messenger</option><option value="audience_network">Audience Network</option></select></label>
+        <label>采购身份<select name="customerType" defaultValue={q.customerType}><option value="">全部</option>{['WHOLESALE','IMPORTER','DISTRIBUTOR','RETAILER','ECOMMERCE','PROJECT','PERSONAL','DROPSHIPPING','OTHER'].map(type=><option value={type} key={type}>{typeLabel(type)}</option>)}</select></label>
+        <label>广告账户 ID<Input name="accountId" defaultValue={q.accountId}/></label><label>广告系列 ID<Input name="campaignId" defaultValue={q.campaignId}/></label><label>广告组 ID<Input name="adsetId" defaultValue={q.adsetId}/></label><label>广告 ID<Input name="adId" defaultValue={q.adId}/></label><label>素材 ID<Input name="creativeId" defaultValue={q.creativeId}/></label>
       </div></details>
       <Button type="submit" variant="primary">筛选</Button>{Object.keys(filters).length>0&&<Link className="bos-button" href={`/analytics/${section}?${new URLSearchParams(period)}`}>清除筛选</Link>}
     </form></Card>}

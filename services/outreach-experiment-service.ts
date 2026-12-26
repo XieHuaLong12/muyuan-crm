@@ -1,3 +1,5 @@
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { scope,type Actor } from '@/lib/auth';
@@ -66,13 +68,13 @@ export async function outreachExperiment(user:Actor,q:DashboardQuery,now:Date){
   const days=Number(q.observe);
   const start=q.range==='all'?null:new Date(+now-Number(q.range)*DAY);
   const period={...(start?{gte:start}:{}),lte:now};
-  const base:Prisma.CustomerWhereInput={AND:[scope(user),currentCustomers,{historyState:null}]};
+  const base:Prisma.CustomerWhereInput={AND:[scope(user),currentCustomers,{historyState:null},await visibleWaHistory()]};
   const t0:Prisma.OutreachTouchWhereInput={code:'T0',cycle:0,judgeStatus:{not:'VOID'},AND:[liveTouches]};
   const [settings,visibility,failures]=await Promise.all([
     db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true,crmPolicy:true,workStartHour:true,workEndHour:true,outreachConfig:true}}),
     socialEvidence(user),
     db.whatsAppMessage.findMany({
-      where:{status:'FAILED',direction:'OUTBOUND',sentAt:period,customer:{AND:[base,{outreachAssignments:{some:{position:'T0',cycle:0,
+      where:{...await allowedWaMessages(),status:'FAILED',direction:'OUTBOUND',sentAt:period,customer:{AND:[base,{outreachAssignments:{some:{position:'T0',cycle:0,
         ...(q.grade==='ALL'?{}:{grade:q.grade}),...(q.language==='ALL'?{}:{language:q.language})}}}]},
         ...(q.channel==='ALL'?{}:q.channel==='TEMPLATE'?{messageType:'TEMPLATE'}:{messageType:{not:'TEMPLATE'}})},
       select:{id:true,sentAt:true,customerId:true,messageType:true,

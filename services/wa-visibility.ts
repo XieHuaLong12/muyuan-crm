@@ -31,3 +31,13 @@ export async function allowedWaContacts(tx:Tx=db):Promise<Prisma.WhatsAppContact
   const keys=await revoked(tx);
   return keys.length?{NOT:{OR:keys}}:{};
 }
+
+/** Existing media has no message FK. Filter filenames and counts as well as downloads. */
+export async function allowedWaFiles(customerId:string,tx:Tx=db):Promise<Prisma.MediaAssetWhereInput>{
+  const blocked=await revokedWaMessages(tx);
+  if(!blocked)return {};
+  const path='/api/whatsapp/media/';
+  const rows=await tx.whatsAppMessage.findMany({where:{customerId,mediaUrl:{startsWith:path},...blocked},select:{mediaUrl:true}});
+  const ids=rows.flatMap(r=>r.mediaUrl?[r.mediaUrl.slice(path.length)]:[]);
+  return ids.length?{id:{notIn:ids}}:{};
+}

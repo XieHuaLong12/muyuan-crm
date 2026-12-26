@@ -130,4 +130,17 @@ test('V4.1 X18/X19 · 原币月账、日消耗别名、防重核销、版本、�
   assert.equal((await getExpenses({...q,status:'ARCHIVED'},owner)).total,1);
   await editExpense(duplicate.id,{op:'RESTORE',requestId:key(),version:2,reason:'重新核对'},owner);
   assert.equal((await getExpenses({...q,status:'PENDING'},owner)).total,1);
+  // Two cashiers see the same balance. The second transaction must re-read it after the row lock.
+  const race=await Promise.allSettled([
+    add('11','快递',{kind:'REFUND',refundOf:freight.id}),
+    add('11','快递',{kind:'REFUND',refundOf:freight.id}),
+  ]);
+  assert.equal(race.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(race.filter(r=>r.status==='rejected'&&conflict(r.reason)).length,1);
+  const check=await db.expenseEntry.aggregate({where:{refundOf:freight.id},_sum:{amount:true,allocated:true}});
+  assert.deepEqual([check._sum.amount?.toString(),check._sum.allocated?.toString()],['16','8']);
+  const monthly=await saveExpensePlan({requestId:key(),title:'第二项隔离订阅',kind:'SUBSCRIPTION',startsOn:at,currency:'USD',amount:'19'},owner);
+  const paidRace=await Promise.allSettled([1,2].map(()=>confirmExpensePlan({...bill,planId:monthly.id,requestId:key()},owner)));
+  assert.equal(paidRace.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(paidRace.filter(r=>r.status==='rejected'&&conflict(r.reason)).length,1);
 });

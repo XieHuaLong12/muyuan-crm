@@ -1,3 +1,4 @@
+import { visibleWaHistory } from './wa-metric-visibility';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -27,7 +28,7 @@ const customerSelect = { id: true, name: true, companyName: true, country: true,
 export async function reviewList(user: Actor, input: unknown = {}) {
   const { tab,customerId } = reviewQuery.parse(input);
   // Only 新客户 feed the script test (lib/customer-group), so only they wait for review.
-  const visible: Prisma.CustomerWhereInput = { AND: [scope(user), currentCustomers,{historyState:null},...(customerId?[{id:customerId}]:[])] };
+  const visible: Prisma.CustomerWhereInput = { AND: [scope(user), currentCustomers,{historyState:null},await visibleWaHistory(),...(customerId?[{id:customerId}]:[])] };
   const stale = new Date(Date.now() - STALE_PENDING_MS);
   const touchWhere: Prisma.OutreachTouchWhereInput = { customer: visible, AND: [liveTouches], OR: [{ judgeStatus: 'REVIEW' }, { judgeStatus: 'PENDING', createdAt: { lt: stale } }] };
   const replyWhere: Prisma.OutreachReplyWhereInput = { customer: visible, OR: [{ judgeStatus: 'REVIEW' }, { judgeStatus: 'PENDING', createdAt: { lt: stale } }] };
@@ -55,7 +56,7 @@ export async function reviewList(user: Actor, input: unknown = {}) {
 }
 
 async function visibleCustomer(customerId: string, user: Actor) {
-  const customer = await db.customer.findFirst({ where: { id: customerId, ...scope(user) }, select: { id: true, leadGrade: true } });
+  const customer = await db.customer.findFirst({ where: { id: customerId, ...scope(user),...await visibleWaHistory() }, select: { id: true, leadGrade: true } });
   if (!customer) throw new HttpError(404, '记录不存在或无访问权限');
   return customer;
 }
@@ -72,7 +73,7 @@ const touchCorrection = z.object({
 export async function correctTouch(touchId: string, input: unknown, user: Actor) {
   id.parse(touchId);
   const v = touchCorrection.parse(input);
-  const touch = await db.outreachTouch.findUnique({ where: { id: touchId }, include: { script: { select: { code: true } } } });
+  const touch = await db.outreachTouch.findUnique({ where: { id: touchId,customer:await visibleWaHistory() }, include: { script: { select: { code: true } } } });
   if (!touch) throw new HttpError(404, '记录不存在或无访问权限');
   await visibleCustomer(touch.customerId, user);
   const script = v.scriptId ? await db.outreachScript.findUnique({ where: { id: v.scriptId } }) : null;
@@ -87,6 +88,7 @@ export async function correctTouch(touchId: string, input: unknown, user: Actor)
   if (['EXACT', 'LIGHT', 'HEAVY'].includes(matchType) && !(v.scriptId !== undefined ? v.scriptId : touch.scriptId)) throw new HttpError(400, `匹配类型为「${MATCH_TYPES[matchType as keyof typeof MATCH_TYPES]}」时请选择话术`);
   await retryTransaction(() => db.$transaction(async tx => {
     await lockCustomer(tx, touch.customerId);
+    if(!await tx.customer.count({where:{id:touch.customerId,...await visibleWaHistory(tx)}}))throw new HttpError(404,'记录不存在或无访问权限');
     for (const change of changes) await tx.outreachOverride.create({ data: { touchId, ...change, reason: v.reason!, note: v.note, aiOriginal: touch.judgedBy === 'AI', actorId: user.id } });
     await tx.outreachTouch.update({ where: { id: touchId }, data: {
       ...(v.scriptId !== undefined ? { scriptId: matchType === 'FREE' ? null : v.scriptId || null } : {}), matchType, judgeStatus: 'DONE',
@@ -108,7 +110,7 @@ const replyCorrection = z.object({
 export async function correctReply(replyId: string, input: unknown, user: Actor) {
   id.parse(replyId);
   const v = replyCorrection.parse(input);
-  const reply = await db.outreachReply.findUnique({ where: { id: replyId } });
+  const reply = await db.outreachReply.findUnique({ where: { id: replyId,customer:await visibleWaHistory() } });
   if (!reply) throw new HttpError(404, '记录不存在或无访问权限');
   await visibleCustomer(reply.customerId, user);
   const before = Array.isArray(reply.signals) ? reply.signals.map(String).sort() : [];
@@ -118,6 +120,7 @@ export async function correctReply(replyId: string, input: unknown, user: Actor)
   if (!changes.length && !v.confirm) throw new HttpError(400, '没有需要修改的内容');
   await retryTransaction(() => db.$transaction(async tx => {
     await lockCustomer(tx, reply.customerId);
+    if(!await tx.customer.count({where:{id:reply.customerId,...await visibleWaHistory(tx)}}))throw new HttpError(404,'记录不存在或无访问权限');
     for (const change of changes) await tx.outreachOverride.create({ data: { replyId, ...change, reason: v.reason!, note: v.note, aiOriginal: reply.judgedBy === 'AI', actorId: user.id } });
     await tx.outreachReply.update({ where: { id: replyId }, data: { ...(v.quality ? { quality: v.quality } : {}), ...(v.signals ? { signals: v.signals } : {}),
       judgeStatus: 'DONE', ...(changes.length ? { judgedBy: 'HUMAN', humanEdited: true } : {}) } });
@@ -153,13 +156,14 @@ const gradeDecision = z.discriminatedUnion('action', [
  */
 export async function decideGrade(input: unknown, user: Actor) {
   const v = gradeDecision.parse(input);
-  const reply = v.action === 'ACCEPT' || v.action === 'DISMISS' ? await db.outreachReply.findUnique({ where: { id: v.replyId } }) : null;
+  const reply = v.action === 'ACCEPT' || v.action === 'DISMISS' ? await db.outreachReply.findUnique({ where: { id: v.replyId,customer:await visibleWaHistory() } }) : null;
   if ((v.action === 'ACCEPT' || v.action === 'DISMISS') && (!reply || reply.gradeSuggestionStatus !== 'PENDING')) throw new HttpError(409, '这条等级建议已处理过');
   const customerId = v.action === 'SET' || v.action === 'UNDO' ? v.customerId : reply!.customerId;
   await visibleCustomer(customerId, user);
   const now = new Date();
   const undo = await retryTransaction(() => db.$transaction(async (tx): Promise<GradeUndo | null> => {
     await lockCustomer(tx, customerId);
+    if(!await tx.customer.count({where:{id:customerId,...await visibleWaHistory(tx)}}))throw new HttpError(404,'记录不存在或无访问权限');
     const current = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { updatedAt: true, leadGrade: true, leadGradeSource: true, leadGradeReason: true, leadGradedAt: true } });
     const before = { grade: (current.leadGrade || '') as GradeUndo['grade'], source: (['AI', 'RULE', 'HUMAN'].includes(current.leadGradeSource) ? current.leadGradeSource : '') as GradeUndo['source'],
       reason: current.leadGradeReason, gradedAt: current.leadGradedAt?.toISOString() ?? null };

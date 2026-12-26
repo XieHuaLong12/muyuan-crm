@@ -5,6 +5,7 @@ import { db } from '../lib/db';
 import { DAY } from '../lib/outreach';
 import { deleteTestCustomers } from './identity-test-cleanup';
 import { outreachDashboard } from '../services/outreach-analytics-service';
+import { reviewList } from '../services/outreach-review-service';
 import { reconcileOutreach } from '../services/outreach-engine-service';
 
 const uid=()=>randomUUID();
@@ -14,10 +15,13 @@ test('V4.1 X17 · 真实 T0 固定曝光、成熟分母、人工批发、低样�
   const start=Math.max(Date.parse('2026-11-01T00:00:00Z'),Date.now()+3600000,+(outreachStartedAt||0)+3600000);
   const at=(day:number)=>new Date(start+day*DAY);
   const tag=uid().slice(0,6).toUpperCase(),ids:string[]=[];
+  const businessId=uid();
+  const policyKey=uid().replaceAll('-','').repeat(2);
   const scripts=await Promise.all(['A','B'].map(variant=>db.outreachScript.create({data:{
     code:'T0-'+tag+variant,grades:'A',language:'en',position:'T0',createdBy:admin.id,content:'Test '+tag+' '+variant+' catalog',
   }})));
   t.after(async()=>{
+    await db.inboxBusinessPolicy.deleteMany({where:{key:policyKey}});
     await db.quotation.deleteMany({where:{customerId:{in:ids}}});
     await deleteTestCustomers({where:{id:{in:ids}}});
     await db.outreachScript.deleteMany({where:{id:{in:scripts.map(s=>s.id)}}});
@@ -33,7 +37,7 @@ test('V4.1 X17 · 真实 T0 固定曝光、成熟分母、人工批发、低样�
     await db.outreachAssignment.create({data:{customerId,position:'T0',cycle:0,scriptId:script.id,grade:'A',language:'en',assignedAt:at(-.1)}});
     await db.customerDemandField.create({data:{customerId,field:'mode',source:'HUMAN',status:'CONFIRMED',
       value:i<4?'个人自用':'批发',confirmedById:admin.id,confirmedAt:at(1)}});
-    const common={customerId,providerAccountId:'lab',waId:customerId,raw:'{}'};
+    const common={customerId,providerAccountId:i?'lab':businessId,waId:customerId,raw:'{}'};
     if(!i)await db.whatsAppMessage.create({data:{...common,direction:'OUTBOUND',status:'FAILED',sentAt:at(-.05),content:script.content}});
     await db.whatsAppMessage.create({data:{...common,direction:'OUTBOUND',status:'SENT',sentAt,content:script.content}});
     if(i<6)await db.whatsAppMessage.create({data:{...common,direction:'INBOUND',status:'RECEIVED',sentAt:at(.01),content:'MOQ?'}});
@@ -65,4 +69,16 @@ test('V4.1 X17 · 真实 T0 固定曝光、成熟分母、人工批发、低样�
   const restricted=await outreachDashboard(sales,query,at(10));
   assert.ok(restricted.experiment!.people.every(p=>!ids.includes(p.customerId)));
   assert.ok(restricted.ranking.filter(r=>scripts.some(s=>s.id===r.id)).every(r=>r.sent===0));
+  await db.outreachTouch.updateMany({where:{customerId:ids[0]},data:{judgeStatus:'REVIEW'}});
+  assert.ok((await reviewList(admin,{customerId:ids[0]})).touches.length);
+  await db.inboxBusinessPolicy.create({data:{key:policyKey,provider:'legacy',accountId:businessId,
+    brand:'隔离',alias:'首联号',mode:'REVOKED',updatedBy:admin.id}});
+  const hidden=await outreachDashboard(admin,query,at(10));
+  assert.ok(hidden.experiment!.people.every(p=>p.customerId!==ids[0]));
+  assert.ok(hidden.experiment!.attempts.every(p=>p.customerId!==ids[0]));
+  assert.equal((await reviewList(admin,{customerId:ids[0]})).touches.length,0);
+  const blockedTouch=await db.outreachTouch.findMany({where:{customerId:ids[0]}});
+  assert.equal(await reconcileOutreach(ids[0],at(10)),null);
+  assert.deepEqual(await db.outreachTouch.findMany({where:{customerId:ids[0]}}),blockedTouch);
+  assert.deepEqual(await db.outreachExposure.findUniqueOrThrow({where:{customerId:ids[0]}}),first);
 });

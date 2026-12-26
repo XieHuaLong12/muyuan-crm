@@ -34,11 +34,11 @@ test('V4.1 X31 · 10 条评论，成熟私邀 3/6，观察中 1，有效客户 2
   const adId=key(),account=String(Date.now()),appId=account;
   process.env.META_APP_ID=appId;
   const customers:string[]=[];
-  const visibility={authorizedAt:at(1).toISOString(),callbacks:{DM:at(9).toISOString(),COMMENT:at(8).toISOString()},probe:{dm:true,comments:true}};
+  const visibility={authorizedAt:at(1).toISOString(),callbacks:{DM:at(9).toISOString(),COMMENT:at(8).toISOString()},probe:{identity:true,subscription:true,dm:true,comments:true}};
   const a=await db.socialAsset.create({data:{
     platform:'FACEBOOK',appId,externalId:key(),pageId:key(),name:'隔离验收主页',brand:'隔离',principal:'test',
     grantedBy:admin.id,apiVersion:'v-test',permissions:[...requiredPermissions('FACEBOOK','COMMENT'),...requiredPermissions('FACEBOOK','DM')],
-    tasks:[],subscriptions:['feed','messages'],state:'READ_ONLY',enabled:true,evidence:visibility,encryptedToken:'private-fixture-value',
+    tasks:[],subscriptions:['feed','messages'],state:'READ_ONLY',enabled:true,lastVerifiedAt:at(1),evidence:visibility,encryptedToken:'private-fixture-value',
   }});
   const assetId=a.id;
   t.after(async()=>{
@@ -119,6 +119,13 @@ test('V4.1 X31 · 10 条评论，成熟私邀 3/6，观察中 1，有效客户 2
   await db.socialAsset.update({where:{id:assetId},data:{evidence:{...visibility,gaps:[{from:at(7).toISOString(),to:at(8).toISOString()}]}}});
   const interrupted=await socialAnalytics(admin,query,now);
   assert.equal(interrupted.summary.totals.gap,6);assert.equal(interrupted.summary.ratio.rate,null);
+  await db.socialAsset.update({where:{id:assetId},data:{evidence:{...visibility,gaps:[{from:at(7).toISOString(),to:at(8).toISOString(),kind:'COMMENT'}]}}});
+  const publicGap=await socialAnalytics(admin,query,now);
+  assert.equal(publicGap.summary.ratio.denominator,6);
+  await db.socialAsset.update({where:{id:assetId},data:{evidence:{...visibility,readGaps:{DM:at(7).toISOString()}}}});
+  assert.equal((await socialAnalytics(admin,query,now)).summary.totals.gap,6);
+  await db.socialAsset.update({where:{id:assetId},data:{lastVerifiedAt:null,evidence:visibility}});
+  assert.equal((await socialAnalytics(admin,query,now)).summary.ratio.rate,null);
   await db.socialAsset.update({where:{id:assetId},data:{state:'REAUTH'}});
   const revoked=await socialAnalytics(admin,query,now);
   assert.equal(revoked.total,0);assert.equal(revoked.summary.totals.comments,0);

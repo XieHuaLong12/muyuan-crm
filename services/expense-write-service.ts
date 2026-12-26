@@ -96,7 +96,7 @@ async function operation(user:Actor,key:string,op:string,payload:unknown,write:(
         expenseId:r.entry?.id,planId:r.plan?.id,reason:r.reason||'',before:r.before?snapshot(r.before):undefined,
         after:snapshot({result,row,detail:r.detail})}});
       return result;
-    },{timeout:20000}));
+    },{timeout:20000,isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted}));
   }catch(error){
     const duplicate=error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2002';
     if(duplicate || (error instanceof HttpError && error.status===409)){
@@ -201,6 +201,7 @@ export async function editExpense(rawId:unknown,input:unknown,user:Actor){
   requireAdmin(user);
   const id=expenseId.parse(rawId);
   const v=editInput.parse(input);
+  const defaults=v.op==='REVERSE'&&!v.occurredOn?await expenseDefaults(user):null;
   return operation(user,v.requestId,v.op,{id,...v},async tx=>{
     const old=await lockEntry(tx,id,v.version);
     if(v.op==='UNMATCH'){
@@ -223,8 +224,7 @@ export async function editExpense(rawId:unknown,input:unknown,user:Actor){
     }
     if(v.op==='REVERSE'){
       if(old.kind!=='EXPENSE'||old.status!=='CONFIRMED')throw new HttpError(409,'只能冲销已确认且无退款的支出');
-      const {today}=await expenseDefaults(user);
-      const occurredOn=date(v.occurredOn||today);
+      const occurredOn=date(v.occurredOn||defaults!.today);
       if(occurredOn<old.occurredOn)throw new HttpError(400,'冲销日期早于原始费用');
       const link=await tx.expenseEntry.create({data:{
         actorId:user.id,workspaceId,occurredOn,currency:old.currency,amount:old.amount,category:old.category,
@@ -261,6 +261,7 @@ export async function confirmExpensePlan(input:unknown,user:Actor){
   requireAdmin(user);
   const v=confirmPlanInput.parse(input);
   return operation(user,v.requestId,'CONFIRM_PLAN',v,async tx=>{
+    await tx.$queryRaw`SELECT id FROM ExpensePlan WHERE id=${v.planId} AND workspaceId=${workspaceId} FOR UPDATE`;
     const plan=await tx.expensePlan.findFirst({where:{id:v.planId,workspaceId,kind:'SUBSCRIPTION',enabled:true}});
     if(!plan || plan.version!==v.version || v.occurredOn.slice(0,7)!==v.month || v.occurredOn < metricKey(plan.startsOn))throw conflict();
     const entry=await tx.expenseEntry.create({data:{workspaceId,actorId:user.id,occurredOn:date(v.occurredOn),currency:plan.currency,

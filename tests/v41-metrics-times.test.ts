@@ -1,3 +1,5 @@
+import { adIdentityChain } from '../services/identity-chain-service';
+import { recomputeAdvertisingFeedback } from '../services/advertising-feedback-service';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -6,7 +8,8 @@ import { HttpError } from '../lib/auth';
 import { confirmedZone } from '../lib/sales-window';
 import { contactTurns,conversion,HOUR,timing,type Moment,type ContactMessage,type ContactRoom } from '../lib/contact-turns';
 import { aggregateContacts,contactFilters,nextWindow,trialSlot,type Fact,type ContactPerson } from '../lib/contact-report';
-import { contactWindowReport } from '../services/contact-window-service';
+import { conversationAnalytics,identityDataQuality } from '../services/identity-analytics-service';
+import { contactWindowReport,loadContactEvents } from '../services/contact-window-service';
 
 const noon=new Date('2026-05-01T00:00:00Z');
 const later=(h:number,at=noon)=>new Date(+at+h*HOUR);
@@ -102,4 +105,75 @@ test('V4.1 X16 · 隔离库首联跨月读取、权限、首联时段与工作�
   assert.match(report.list[0].reply!,/2026-05-01/);
   assert.equal((await contactWindowReport(admin,{...q,segment:'qualified'},later(100))).customers,0);
   assert.equal(JSON.stringify(report).includes('Good morning'),false);
+});
+
+test('V4.1 X16 · 业务号撤权后只保留可见来信，未关联和规范会话均按账号过滤',async t=>{
+  const admin=await db.user.findFirstOrThrow({where:{role:'ADMIN',isActive:true}});
+  const key=()=>randomUUID().replaceAll('-','').repeat(2);
+  const source='whatsapp_web',blocked=randomUUID(),active=randomUUID();
+  const rule=key(),product=randomUUID();
+  const q={preset:'custom',product,from:'2026-04-28',to:'2026-05-02'};
+  const c=await db.customer.create({data:{name:'隔离撤权分析',ownerId:admin.id,productInterest:product,inquiryAt:later(-48)}});
+  const customerId=c.id;
+  const unmatched:string[]=[];
+  t.after(async()=>{
+    await db.advertisingFeedback.deleteMany({where:{customerId}});
+    await db.customerLeadAttribution.deleteMany({where:{customerId}});
+    await db.whatsAppUnmatchedMessage.deleteMany({where:{id:{in:unmatched}}});
+    await db.inboxBusinessPolicy.deleteMany({where:{key:rule}});
+    await db.whatsAppMessage.deleteMany({where:{customerId}});
+    await db.whatsAppConversation.deleteMany({where:{contact:{customerId}}});
+    await db.whatsAppContact.deleteMany({where:{customerId}});
+    await db.customer.delete({where:{id:customerId}});
+  });
+  const before=await identityDataQuality(q,admin);
+  for(const [index,id] of [blocked,active].entries()){
+    const accountId=id;
+    const contact=await db.whatsAppContact.create({data:{customerId,provider:source,accountId,peerId:customerId,identityKey:key()}});
+    const room=await db.whatsAppConversation.create({data:{contactId:contact.id,identityKey:key(),externalId:randomUUID()}});
+    const message={customerId,raw:'{}',waId:customerId,direction:'INBOUND',status:'RECEIVED',sentAt:later(index)};
+    await db.whatsAppMessage.create({data:{...message,conversationId:room.id,
+      source:'legacy',providerAccountId:null,content:'room-'+accountId}});
+    await db.whatsAppMessage.create({data:{...message,source,providerAccountId:accountId,content:'raw-'+accountId}});
+    const pending=await db.whatsAppUnmatchedMessage.create({data:{
+      userId:admin.id,provider:source,providerAccountId:accountId,accountPhone:'',conversationId:room.externalId,
+      sourceKey:key(),sourceMessageId:key(),sentAt:later(index),direction:'INBOUND',attachments:'[]',
+      reason:'AMBIGUOUS',content:'pending-'+accountId,
+    }});
+    unmatched.push(pending.id);
+  }
+  assert.equal((await conversationAnalytics(q,admin)).total,2);
+  await db.inboxBusinessPolicy.create({data:{key:rule,provider:source,accountId:blocked,
+    brand:'隔离',alias:'撤权',mode:'REVOKED',updatedBy:admin.id}});
+  const after=await identityDataQuality(q,admin);
+  assert.equal(after.ambiguousMessages,before.ambiguousMessages+1);
+  assert.equal(after.pendingMessages,before.pendingMessages+1);
+  assert.equal(after.missingConversations,before.missingConversations+1);
+  const conversation=await conversationAnalytics(q,admin);
+  assert.equal(conversation.total,1);
+  assert.deepEqual(conversation.counts.map(c=>c._count._all),[1]);
+  const allowed=(await loadContactEvents(admin,[customerId],later(10)))(customerId);
+  assert.deepEqual(allowed.rooms.flatMap(r=>r.messages.map(m=>m.content)).sort(),['raw-'+active,'room-'+active]);
+  assert.equal(await db.whatsAppMessage.count({where:{customerId}}),4);
+  const sent={customerId,source,raw:'{}',waId:customerId,direction:'OUTBOUND',status:'SENT',content:'隔离验收'};
+  await db.whatsAppMessage.createMany({data:[
+    {...sent,providerAccountId:blocked,sentAt:later(-20)},
+    {...sent,providerAccountId:active,sentAt:later(-19),countsContact:false},
+    {...sent,providerAccountId:active,sentAt:later(-18),status:'FAILED'},
+  ]});
+  const none=await recomputeAdvertisingFeedback({customerId},admin);
+  assert.equal(none.filter(e=>e.eventName==='Contacted').length,0);
+  const leadKey=randomUUID();
+  await db.customerLeadAttribution.create({data:{leadKey,adId:leadKey,source:'WEBHOOK',customerId,status:'MATCHED',occurredAt:later(-16)}});
+  await db.whatsAppMessage.create({data:{...sent,providerAccountId:active,sentAt:later(-12)}});
+  const available=await recomputeAdvertisingFeedback({customerId},admin);
+  const event=available.find(e=>e.eventName==='Contacted')!;
+  assert.equal(+event.eventTime,+later(-12));
+  assert.equal(event.leadKey,leadKey);
+  const origin=await adIdentityChain({adId:leadKey},admin);
+  assert.equal(origin.leads[0].customer?._count.whatsappMessages,5);
+  assert.equal(origin.leads[0].customer?.whatsappContacts.length,1);
+  await db.inboxBusinessPolicy.update({where:{key:rule},data:{mode:'READ_ONLY'}});
+  const restored=await recomputeAdvertisingFeedback({customerId},admin);
+  assert.deepEqual(restored.filter(e=>e.eventName==='Contacted').map(e=>[e.id,+e.eventTime,e.leadKey]),[[event.id,+later(-12),leadKey]]);
 });

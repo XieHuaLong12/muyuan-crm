@@ -5,8 +5,8 @@ import { Button,Card,Table,Badge } from '@/components/ui/bos';
 import { api,dateTimeText } from '@/lib/client';
 import type { AdvertisingAccounts } from '@/services/meta-ad-history-service';
 
-type Props={accounts:AdvertisingAccounts;active:string;tab:string;zone:string};
-export function AdAccounts({accounts,active,tab,zone}:Props){
+type Props={ledger?:Record<string,string>;accounts:AdvertisingAccounts;active:string;tab:string;zone:string};
+export function AdAccounts({accounts,active,tab,zone,ledger}:Props){
   const router=useRouter();
   const [busy,setBusy]=useState(''),[error,setError]=useState('');
   async function check(id:string){
@@ -19,7 +19,7 @@ export function AdAccounts({accounts,active,tab,zone}:Props){
     finally{setBusy('');}
   }
   function select(accountId:string,from?:string,to?:string){
-    const params=new URLSearchParams({accountId,tab});
+    const params=new URLSearchParams({...ledger,accountId,tab});
     if(from&&to){params.set('from',from);params.set('to',to);params.set('tab','history');}
     router.push('/analytics/ads/reconcile?'+params,{scroll:false});
   }
@@ -32,7 +32,9 @@ export function AdAccounts({accounts,active,tab,zone}:Props){
         <td>{a.timezone||'时区待核实'}<small>{a.currency||'币种待核实'}</small></td>
         <td><Badge tone={!a.configured||!a.authorizedAt||a.resumeFrom?'warning':'neutral'}>{a.state}</Badge>
           <small>{a.configured?'已配置凭据':'仅查看已同步资料'}{a.authorizedAt&&' · '+dateTimeText(a.authorizedAt,zone)}</small></td>
-        <td>{a.lastSuccessAt?dateTimeText(a.lastSuccessAt,zone):'暂无成功记录'}</td>
+        <td>{a.lastSuccessAt?dateTimeText(a.lastSuccessAt,zone):'暂无成功记录'}
+          {a.trustedThrough&&<small>最近可信日 {a.trustedThrough}</small>}
+          {a.failureAt&&<small>待复核 {a.failureDay} · 失败或不完整于 {dateTimeText(a.failureAt,zone)}</small>}</td>
         <td>{a.coverage?<details><summary>{a.coverage.confirmed}/{a.coverage.total} 天已核实</summary>
           {a.coverage.gaps.map(g=><Button key={g.from} variant="ghost" onClick={()=>select(a.accountId,g.from,g.to)}>{g.from} – {g.to} · {g.status==='FAILED'?'失败':g.status==='PARTIAL'?'部分':'缺失'}</Button>)}
           {!a.coverage.gaps.length&&<small>本期无缺口</small>}</details>:'待核实时区'}</td>

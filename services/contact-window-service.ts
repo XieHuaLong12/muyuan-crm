@@ -1,3 +1,5 @@
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import { socialEvidence } from './crm-touch-service';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
@@ -23,21 +25,26 @@ const customerFields={
   owner:{select:{name:true}},...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},
 } as const;
 
-export function assetGaps(asset:{evidence:unknown;gapSince:Date|null},now:Date){
-  const raw=(asset.evidence as {gaps?:unknown}|null)?.gaps;
+export function assetGaps(asset:{evidence:unknown;gapSince:Date|null},now:Date,kind:'DM'|'COMMENT'='DM'){
+  const evidence=asset.evidence as {gaps?:unknown;readGaps?:Record<string,unknown>}|null;
+  const raw=evidence?.gaps;
   const gaps:{from:Date;to:Date}[]=[];
   if(Array.isArray(raw))for(const gap of raw){
+    if(gap?.kind&&gap.kind!==kind)continue;
     const from=new Date(gap?.from),to=new Date(gap?.to);
     if(Number.isFinite(+from)&&Number.isFinite(+to)&&from<to)gaps.push({from,to});
   }
+  const open=evidence?.readGaps?.[kind];
+  if(typeof open==='string'&&Number.isFinite(Date.parse(open)))gaps.push({from:new Date(open),to:now});
   if(asset.gapSince)gaps.push({from:asset.gapSince,to:now});
   return gaps;
 }
 
 export async function loadContactEvents(user:Actor,ids:string[],now:Date){
+  const [allowed,history]=await Promise.all([allowedWaMessages(),visibleWaHistory()]);
   const [wa,reviews,social,forms]=await Promise.all([
     db.whatsAppMessage.findMany({
-      where:{customerId:{in:ids},sentAt:{lte:now},direction:{in:['INBOUND','OUTBOUND']}},
+      where:{...allowed,customerId:{in:ids},sentAt:{lte:now},direction:{in:['INBOUND','OUTBOUND']}},
       select:{
         id:true,customerId:true,sentAt:true,direction:true,content:true,messageType:true,requestId:true,sentById:true,
         countsContact:true,countsReply:true,status:true,waMessageId:true,providerMessageId:true,
@@ -47,7 +54,7 @@ export async function loadContactEvents(user:Actor,ids:string[],now:Date){
       orderBy:[{customerId:'asc'},{sentAt:'asc'},{id:'asc'}],
     }),
     db.outreachReply.findMany({
-      where:{customerId:{in:ids},receivedAt:{lte:now}},
+      where:{customerId:{in:ids},customer:history,receivedAt:{lte:now}},
       select:{groupKey:true,quality:true,judgeStatus:true,judgedBy:true,needsHuman:true,humanEdited:true},
     }),
     db.socialThread.findMany({

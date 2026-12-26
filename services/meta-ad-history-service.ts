@@ -7,6 +7,7 @@ import { dayKey } from '@/lib/time';
 import { randomUUID } from 'node:crypto';
 import { accountCoverage } from '@/lib/ad-quality';
 import { adsEnv, configuredAdIds, accountPath, normalizeAccountId, syncAds } from './meta-ads-service';
+import { adAttempt,metricKey,closedAdDay } from './ad-spend-service';
 import { META_SYNC_DAYS } from './meta-sync-rows';
 
 const grains = ['AD', 'PLATFORM', 'COUNTRY', 'HOURLY'] as const;
@@ -46,7 +47,7 @@ export async function adHistoryCoverage(input: unknown, user: Actor, requestedId
   });
   const byDay = new Map(grains.flatMap(grain =>
     [...latestChecks(recordings.filter(r => r.grain === grain)).values()]
-      .map(row => [row.metricDate.toISOString().slice(0, 10) + grain, row] as const)));
+      .map(row => [metricKey(row.metricDate) + grain, adAttempt(row,request.timezone,request.today)] as const)));
   const days = Array.from({ length: adDayCount(from, to) }, (_, i) => {
     const date = shiftAdDate(from, i);
     const results = grains.map(grain => {
@@ -101,28 +102,47 @@ export async function advertisingAccounts(user:Actor, now=new Date()) {
   const ids=[...new Set([...keys,...stored.map(a=>normalizeAccountId(a.externalId)),...owners.map(row=>normalizeAccountId(row.accountId))])];
   const accountMap=new Map(stored.map(row=>[normalizeAccountId(row.externalId),row]));
   const checkpointMap=new Map(checkpoints.map(row=>[row.accountId,row]));
-  const checks=await db.metaAdCoverage.findMany({
-    where:{grain:'AD',metricDate:{gte:new Date(+now-34*86400000)}},select:{accountId:true,metricDate:true,syncedAt:true,status:true},
-  });
+  const [checks,retained]=await Promise.all([
+    db.metaAdCoverage.findMany({
+      where:{grain:'AD'},select:{accountId:true,metricDate:true,syncedAt:true,status:true},
+    }),
+    db.adVerifiedDay.findMany({select:{accountId:true,metricDate:true,syncedAt:true}}),
+  ]);
   const byAccount=new Map<string,typeof checks>();
-  for(const check of checks){
+  const retainedByAccount=new Map<string,typeof retained>();
+  for(const check of latestChecks(checks).values()){
     const accountId=normalizeAccountId(check.accountId);
     const list=byAccount.get(accountId)??[];
     list.push({...check,accountId});byAccount.set(accountId,list);
+  }
+  for(const row of retained){
+    const accountId=normalizeAccountId(row.accountId);
+    const list=retainedByAccount.get(accountId)??[];
+    list.push(row);retainedByAccount.set(accountId,list);
   }
   return ids.map(accountId=>{
     const a=accountMap.get(accountId),cp=checkpointMap.get(accountId);
     const configured=!!adsEnv(accountId).token;
     let today='';
     if(a?.timezone)try{today=dayKey(now,a.timezone);}catch{today='';}
-    const history=byAccount.get(accountId)??[];
+    const bound=today||closedAdDay(undefined,now);
+    const history=(byAccount.get(accountId)??[]).map(row=>adAttempt(row,a?.timezone,bound));
     const coverage=today?accountCoverage([accountId],history,shiftAdDate(today,-30),30)[0]:null;
-    const last=history.filter(v=>v.status==='COMPLETE'||v.status==='OK').map(v=>v.syncedAt).sort((a,b)=>+b-+a)[0];
-    const lastSuccess=cp?.lastSuccessAt&&(!last||cp.lastSuccessAt>last)?cp.lastSuccessAt:last;
+    const attempts=new Map(history.map(row=>[metricKey(row.metricDate),row]));
+    const prior=(retainedByAccount.get(accountId)||[]).filter(row=>{
+      const current=attempts.get(metricKey(row.metricDate));
+      return current&&['FAILED','PARTIAL'].includes(current.status)&&row.syncedAt<=current.syncedAt
+        &&metricKey(row.metricDate)<closedAdDay(a?.timezone,row.syncedAt);
+    });
+    const trusted=[...history.filter(v=>v.status==='COMPLETE'||v.status==='OK'),...prior];
+    const lastSuccess=trusted.map(v=>v.syncedAt).sort((a,b)=>+b-+a)[0];
+    const trustedThrough=trusted.map(v=>metricKey(v.metricDate)).sort().at(-1);
+    const failed=history.filter(row=>['FAILED','PARTIAL'].includes(row.status)).sort((a,b)=>+b.syncedAt-+a.syncedAt)[0];
     const expiredLease=cp?.status==='RUNNING'&&cp.leaseUntil&&cp.leaseUntil<now;
     return {accountId,name:a?.name||'',currency:a?.currency||'',timezone:a?.timezone||'',today,configured,
       authorizedAt:a?.syncedAt?.toISOString()??null,accountStatus:a?.status??null,
-      lastSuccessAt:lastSuccess?.toISOString()??null,coverage,
+      lastSuccessAt:lastSuccess?.toISOString()??null,trustedThrough:trustedThrough??null,coverage,
+      failureAt:failed?.syncedAt.toISOString()??null,failureDay:failed?metricKey(failed.metricDate):null,
       state:!configured?'未配置凭据':!a?.syncedAt?'待核验':!today?'需核对时区':expiredLease?'已中断':cp?.status==='RUNNING'?'补拉中':
         cp?.status==='FAILED'||cp?.status==='PARTIAL'?cp.error||'需重试':lastSuccess?'已核实过消耗':'已核实账户，未核实消耗',
       resumeFrom:cp?.nextFrom?.toISOString().slice(0,10)||'',resumeTo:cp?.requestedTo?.toISOString().slice(0,10)||'',

@@ -66,14 +66,20 @@ export function ExpenseWorkbench({data}:{data:ExpenseReport}) {
   const gaps=data.coverage.filter(a=>a.confirmed<a.total);
   const title=modal?.mode==='PLAN'?(modal.plan?'修改提醒':'新建预算或固定费用'):modal?.mode==='PAY'?'确认固定费用':
     modal?.mode==='CREATE'?'记一笔':modal?.mode==='DETAIL'?'凭证与历史':modal?expenseActions[modal.mode]:'';
+  const trail={ledgerMonth:q.month,...(q.currency?{ledgerCurrency:q.currency}:{})};
   function actions(row:MoneyRow){
-    if(row.kind==='MEDIA')return <Link href={'/analytics/ads/'+encodeURIComponent(row.adId)+'?accountId='+encodeURIComponent(row.adAccountId)}>查看广告</Link>;
+    const adOrigin={...trail,accountId:row.adAccountId,from:row.date,to:row.date};
+    const proof=row.adId&&row.adAccountId?<Link href={'/analytics/ads/reconcile?'+new URLSearchParams({...adOrigin,adId:row.adId,tab:'daily'})}>逐日核对</Link>:null;
+    if(row.kind==='MEDIA')return <div className="em-row-actions">
+      <Link href={'/analytics/ads/'+encodeURIComponent(row.adId)+'?'+new URLSearchParams({...adOrigin,from:data.defaults.from,to:data.defaults.to})}>查看广告</Link>{proof}
+    </div>;
     const button=(mode:Action,label:string)=><Button variant="ghost" onClick={()=>show({mode,row})}>{label}</Button>;
     const free=!row.refundOf&&!row.planId&&['CONFIRMED','PENDING'].includes(row.status)&&row.kind!=='REVERSAL';
     return <div className="em-row-actions">
       {row.status==='PENDING'&&(row.adAccountId?button('MATCH','核对'):button('UPDATE','绑定账户'))}
       {button('DETAIL','凭证与历史')}
       <details><summary>更多</summary><div>
+        {proof}
         {free&&row.matched==='0.00'&&button('UPDATE','修改')}
         {row.status==='CONFIRMED'&&row.kind==='EXPENSE'&&<>{button('REFUND','登记退款')}{button('REVERSE','冲销')}</>}
         {row.matched!=='0.00'&&button('UNMATCH','撤销核销')}
@@ -130,7 +136,7 @@ export function ExpenseWorkbench({data}:{data:ExpenseReport}) {
     {!!gaps.length&&<details className="em-warning">
       <summary>{gaps.length} 个账户的已结束日期存在缺口，投流仅列核实小计。{data.skippedMedia>0&&'另有 '+data.skippedMedia+' 条未核实或未结束的广告记录未计入。'}</summary>
       {gaps.map(g=><p key={g.accountId}>{g.accountId} · {g.timezone||'时区待核对'} · 已核实 {g.confirmed}/{g.total} 天　
-        <Link href={`/analytics/ads/reconcile?tab=history&accountId=${encodeURIComponent(g.accountId)}&from=${data.defaults.from}&to=${g.last}`}>核对缺口</Link>
+        <Link href={'/analytics/ads/reconcile?'+new URLSearchParams({...trail,tab:'history',accountId:g.accountId,from:data.defaults.from,to:g.last})}>核对缺口</Link>
         {g.issues.map(r=><small key={r.day} style={{display:'block'}}>{r.day} · {r.status==='FAILED'?'重拉失败':'数据未齐'} {dateTimeText(r.attempt,'Asia/Shanghai')} · {r.retainedAt?'保留上次核实小计 '+dateTimeText(r.retainedAt,'Asia/Shanghai'):'无可用核实记录'}（北京时间）</small>)}
       </p>)}
     </details>}

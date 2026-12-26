@@ -1,3 +1,4 @@
+import { restrictedWaHistory } from './wa-metric-visibility';
 import { choiceText } from '@/lib/lead-presentation';
 import { adAccountKey } from '@/lib/ad-account';
 import { advertisingAccounts } from './meta-ad-history-service';
@@ -120,11 +121,13 @@ export async function profileStats(user:Actor,input:unknown={},now=new Date()){
     const people=batch.filter(keep);
     if(!people.length)continue;
     const ids=people.map(c=>c.id);
-    const [work,messages]=await Promise.all([
+    const [work,messages,restricted]=await Promise.all([
       workRows(base,ids,now,settings,queue,user),
-      loadContactEvents(user,ids,now),
+      loadContactEvents(user,ids,now),restrictedWaHistory(ids),
     ]);
-    for(const c of people){
+    for(const record of people){
+      const mixed=restricted.has(record.id);
+      const c=mixed?{...record,firstContactAt:null,contactedAt:null,lastOutboundAt:null}:record;
       const inquiry=inquiryDate(c),w=work.get(c.id),first=c.leadAttributions[0];
       const turns=contactTurns({...messages(c.id),manualAt:c.manualContactAt},opt);
       const contactAt=firstEvent(inquiry,now,[turns.first?.at,c.firstContactAt,c.contactedAt,c.manualContactAt]);
@@ -140,11 +143,11 @@ export async function profileStats(user:Actor,input:unknown={},now=new Date()){
       };
       const buyerGroup=confirmedBuyer(c);
       const qualified=isQualified(c);
-      const fresh=w?.contact&&!contactAt&&!c.lastOutboundAt&&!c.lastFollowUpAt&&!c.nextFollowUpAt&&
+      const fresh=!mixed&&w?.contact&&!contactAt&&!c.lastOutboundAt&&!c.lastFollowUpAt&&!c.nextFollowUpAt&&
         !c.tasks.length&&!c.tagLinks.length&&!c.crmChannels.length&&c.bestReplyQuality!=='REJECT'&&
         c.whatsappOptInStatus!=='OPTED_OUT'&&!c.whatsappOptOutAt&&c.outreachState!=='STOPPED';
       const high=fresh&&(c.leadGrade==='A'||isGoodGrade(c.leadGrade)&&buyerGroup==='WHOLESALE');
-      const visit=!w?.reply?revisit.get(c.id):undefined;
+      const visit=!mixed&&!w?.reply?revisit.get(c.id):undefined;
       const action=visit?{kind:visit.group==='quote'?'quote':'revisit',reason:visit.basis,at:visit.at,task:visit.action}:
         high?{kind:'first',reason:c.leadGrade==='A'?'A 级新客尚无首联记录':'B 级且已人工核实批发，尚无首联记录',
           at:inquiry.toISOString(),task:'核对联系人、当地时间与授权后准备首联。'}:null;

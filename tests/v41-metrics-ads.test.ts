@@ -4,6 +4,8 @@ import test from 'node:test';
 import { db } from '../lib/db';
 import { HttpError } from '../lib/auth';
 import { adsEnv,verifyAdvertisingAccount } from '../services/meta-ads-service';
+import { adReconciliation } from '../services/ad-reconciliation-service';
+import { readMediaFacts } from '../services/ad-spend-service';
 import { adHistoryCoverage,advertisingAccounts,syncAdHistory } from '../services/meta-ad-history-service';
 import { creativeOverview,refreshCreative,trustedCreativePreview } from '../services/ad-creative-service';
 import { adsAnalytics,adFactDetail } from '../services/identity-analytics-service';
@@ -155,6 +157,11 @@ test('V4.1 X14/X15 · 账户凭据与零日隔离、重拉失败保留可信值�
     assert.equal(report.summaries[0].roas,null);
     assert.equal(report.summaries[0].verifiedSpend,'100.00');
     assert.ok(report.retainedDays.length>0);
+    const last=(await advertisingAccounts(admin)).find(x=>x.accountId===second);
+    assert.ok(last?.lastSuccessAt&&last.failureAt&&last.trustedThrough);
+    const compare=await adReconciliation(range,admin,second);
+    assert.deepEqual(compare.rows.map(r=>r.spend).sort(),['30.00','70.00']);
+    assert.ok(compare.rows.every(r=>r.purchaseDelta===null&&r.leadDelta===null));
     assert.equal((await getExpenses({month:'2022-04',adAccountId:second},admin)).balances[0].total,'100.00');
     assert.equal((await db.adSyncCheckpoint.findUniqueOrThrow({where:{accountId:second}})).nextFrom?.toISOString().slice(0,10),range.from);
   }
@@ -166,4 +173,47 @@ test('V4.1 X14/X15 · 账户凭据与零日隔离、重拉失败保留可信值�
   assert.equal((await db.orderAttribution.findUniqueOrThrow({where:{orderId:order.id}})).lastLeadKey,frozen.lastLeadKey);
   await db.adSyncCheckpoint.update({where:{accountId:second},data:{leaseId:uid(),leaseUntil:new Date(Date.now()+600000)}});
   await assert.rejects(request(),/已有补拉任务/);
+});
+
+test('V4.1 X14 · 账户日未结束、历史半日抓取、断行、待归档旧账户及广告筛选的校验一致',async t=>{
+  const admin=await db.user.findFirstOrThrow({where:{role:'ADMIN',isActive:true}});
+  const accountId=String(BigInt('0x'+uid().slice(0,8))+60000000000n),adId=uid();
+  const day='2024-02-29',metricDate=new Date(day);
+  const range={from:day,to:day};
+  const original={accountId,metricDate,grain:'AD'};
+  const customerDay=new Date(day+'T12:52:00Z'); // 23:52 Sydney
+  const finished=new Date(day+'T13:06:00Z');
+  const query={...range,adId,adAccountId:accountId,currency:'USD'};
+  t.after(async()=>{
+    await db.adDailyMetric.deleteMany({where:{accountId}});
+    await db.metaAdCoverage.deleteMany({where:{accountId}});
+    await db.metaAdAccount.deleteMany({where:{externalId:accountId}});
+  });
+  await db.metaAdAccount.create({data:{externalId:accountId,name:uid(),currency:'USD',timezone:'Australia/Sydney',syncedAt:customerDay}});
+  await db.adDailyMetric.create({data:{...original,adId,spend:'10',currency:'USD'}});
+  const check=await db.metaAdCoverage.create({data:{...original,status:'OK',rowCount:1,syncedAt:customerDay,runId:uid()}});
+  const partial=await readMediaFacts(query,db,customerDay);
+  assert.equal(partial.scopedChecks[0].status,'OPEN');
+  assert.deepEqual(partial.facts,[]);
+  const elapsed=await readMediaFacts(query,db,finished);
+  assert.equal(elapsed.scopedChecks[0].status,'PARTIAL');
+  assert.deepEqual(elapsed.facts,[]);
+  const coverage=await adHistoryCoverage(range,admin,accountId);
+  assert.equal(coverage.days[0].results.find(g=>g.grain==='AD')?.status,'PARTIAL');
+  const report=await adReconciliation({...range,adId},admin,accountId);
+  assert.equal(report.rows[0].coverage,'PARTIAL');
+  assert.equal(report.rows[0].leadDelta,null);
+  const unverified=(await advertisingAccounts(admin,finished)).find(row=>row.accountId===accountId);
+  assert.equal(unverified?.lastSuccessAt,null);
+  assert.ok(unverified?.failureAt);
+  await db.metaAdCoverage.update({where:{id:check.id},data:{syncedAt:finished,rowCount:2}});
+  assert.deepEqual((await readMediaFacts(query,db,finished)).facts,[]);
+  assert.equal((await adReconciliation({...range,adId},admin,accountId)).rows[0].coverage,'PARTIAL');
+  await db.adDailyMetric.create({data:{...original,adId:uid(),spend:'28',currency:'USD'}});
+  const filtered=await readMediaFacts(query,db,finished);
+  assert.equal(filtered.scopedChecks[0].status,'OK');
+  assert.deepEqual(filtered.facts.map(f=>f.amount),['10.00']);
+  const oldAccount=(await advertisingAccounts(admin,new Date('2025-04-03'))).find(row=>row.accountId===accountId);
+  assert.equal(oldAccount?.lastSuccessAt,finished.toISOString());
+  assert.equal(oldAccount?.trustedThrough,day);
 });
