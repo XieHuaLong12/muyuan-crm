@@ -130,6 +130,12 @@ async function run(b, role, w) {
           const sizes = textNodes.map((el) => parseFloat(getComputedStyle(el).fontSize));
           textNodes.forEach((el, i) => (el.style.fontSize = sizes[i] * factor + 'px'));
         }, textScale);
+      // Measure the rendered result after a synthetic font change. A synchronous
+      // layout read in the mutating task precedes ResizeObserver and paint.
+      if (textScale !== 1)
+        await p.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
       const body = await p.evaluate(() => {
         const $ = (sel) => document.querySelector(sel),
           all = (sel) => [...document.querySelectorAll(sel)];
@@ -331,7 +337,7 @@ async function run(b, role, w) {
         reportIssue('侧栏宽度或折叠状态错误');
       if (body.navCut) reportIssue('可见导航操作被裁切');
       if (body.overlaps.length) reportIssue('触控操作遮挡');
-      if (body.pageEdges.some((edges) => edges.some((n) => n < -2))) reportIssue('报价纸张预览超出可视框');
+      if (body.pageEdges.some((edges) => edges.some((n) => n < 0))) reportIssue('报价纸张预览超出可视框');
       if (body.dayEdges.some((edges) => edges.some((n) => n < -1))) reportIssue('复盘日历超出屏幕或未显示全周');
       if (body.cut.some((label) => label.startsWith('div.my-day-'))) reportIssue('今日队列横向裁切');
       if (body.doc[0] > body.doc[1] + 1) reportIssue('页面横滚');

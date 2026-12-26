@@ -1,34 +1,40 @@
 'use client';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-/** 报价单固定 1000px 宽（导出图片清晰、版面稳定），预览时按容器宽度等比缩小，手机上也能看全。 */
+/** 报价单按原宽度导出。只在预览框里等比缩小，打印样式仍以原始纸张为准。 */
 export const QUOTE_DOC_WIDTH = 1000;
 
 export function ScaledPreview({ children, label }: { children: ReactNode; label: string }) {
   const outer = useRef<HTMLDivElement>(null);
+  const available = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  const [height, setHeight] = useState<number>();
 
-  useEffect(() => {
-    const o = outer.current;
-    const i = inner.current;
-    if (!o || !i) return;
+  useLayoutEffect(() => {
+    const frame = outer.current;
+    const width = available.current;
+    const paper = inner.current;
+    if (!frame || !width || !paper) return;
     const update = () => {
-      const next = Math.min(1, o.clientWidth / QUOTE_DOC_WIDTH);
-      setScale(next);
-      setHeight(Math.ceil(i.offsetHeight * next));
+      if (!width.clientWidth || !paper.offsetHeight) return;
+      const scale = Math.min(1, width.clientWidth / QUOTE_DOC_WIDTH);
+      const border = frame.offsetHeight - frame.clientHeight;
+      // Apply both dimensions in the same pre-paint callback. React state updates
+      // from ResizeObserver can arrive a frame after fonts or line items reflow.
+      paper.style.transform = `scale(${scale})`;
+      frame.style.height = `${Math.ceil((paper.offsetHeight + 0.5) * scale) + border}px`;
     };
     const observer = new ResizeObserver(update);
-    observer.observe(o);
-    observer.observe(i);
+    // The zero-height width gauge does not resize when we update frame height.
+    observer.observe(width);
+    observer.observe(paper);
     update();
     return () => observer.disconnect();
   }, []);
 
   return (
-    <div ref={outer} className="bos-quote-scale" style={{ height }} role="region" aria-label={label}>
-      <div ref={inner} className="bos-quote-scale-inner" style={{ width: QUOTE_DOC_WIDTH, transform: `scale(${scale})` }}>
+    <div ref={outer} className="bos-quote-scale" role="region" aria-label={label}>
+      <div ref={available} aria-hidden="true" style={{ height: 0 }} />
+      <div ref={inner} className="bos-quote-scale-inner" style={{ width: QUOTE_DOC_WIDTH }}>
         {children}
       </div>
     </div>
