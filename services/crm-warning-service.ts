@@ -1,4 +1,4 @@
-import { pendingReplies } from './crm-pending-reply-service';
+import { authorizedReplies } from './crm-queue-service';
 import { db } from '@/lib/db';
 import { scope, type Actor } from '@/lib/auth';
 import { identityKey } from '@/lib/contact-identity';
@@ -9,7 +9,7 @@ function warning(id: string, owner: string, w?: Work) {
   if (!w?.timing?.level || !w.since || !(w.contact || w.reply)) return;
   const kind = (w.reply ? 'CRM_REPLY_' : 'CRM_START_') + w.timing.level;
   return {
-    id: identityKey('crm', id, owner, kind, w.since.toISOString(), w.conversationId || '').slice(0, 36),
+    id: identityKey('crm', id, owner, kind, w.since.toISOString(), w.replyHref || w.conversationId || '').slice(0, 36),
     kind,
   };
 }
@@ -17,7 +17,7 @@ function warning(id: string, owner: string, w?: Work) {
 export async function syncWarnings(user: Actor, now = new Date()) {
   const setting = await db.setting.findUniqueOrThrow({ where: { id: 'system' } });
   const base = { ...scope(user), pendingAssignment: false };
-  const replies = await pendingReplies(base);
+  const replies = await authorizedReplies(user,base);
   const { contact, reply } = await workFilters(setting.timezone, [], now, base, replies);
   let cursor = '',
     added = 0;
@@ -55,7 +55,7 @@ export async function activeWarnings(user: Actor, now: Date, since: Date) {
   const work = await workRows(
     base,
     rows.map((r) => r.customerId),
-    now,
+    now, undefined, await authorizedReplies(user,{...base,id:{in:rows.map(r=>r.customerId)}}),
   );
   return rows.flatMap((a) => {
     const w = work.get(a.customerId),
@@ -71,7 +71,7 @@ export async function activeWarnings(user: Actor, now: Date, since: Date) {
             title: (w.reply ? '待回复' : '未联系') + ' · ' + w.timing!.level + ' 级预警',
             body: a.customer.name + ' · 工作时间 ' + w.timing!.working + ' 分钟',
             href: w.reply
-              ? '/messages?customer=' + encodeURIComponent(a.customerId) + (w.conversationId ? '&conversation=' + encodeURIComponent(w.conversationId) : '')
+              ? w.replyHref || '/messages?customer=' + encodeURIComponent(a.customerId) + (w.conversationId ? '&conversation=' + encodeURIComponent(w.conversationId) : '')
               : '/customers/' + a.customerId,
           },
         ]

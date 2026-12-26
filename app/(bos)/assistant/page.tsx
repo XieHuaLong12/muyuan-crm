@@ -6,5 +6,5 @@ export const dynamic='force-dynamic';
 export default async function Page(){
   const {boot}=await workspacePage();
   if(!assistantFlags().enabled)notFound();
-  return <BOSShell boot={boot}><span className="bos-sr-only">木远智能工作助手</span></BOSShell>;
+  return <BOSShell boot={boot}><h1 className="bos-sr-only">木远智能助手</h1></BOSShell>;
 }

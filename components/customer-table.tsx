@@ -4,6 +4,7 @@ import { useEffect,useState,type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpDown,Check,ChevronDown,Copy,MessageCircle,MessageSquare,PanelRightOpen } from 'lucide-react';
 import { Customer } from '@/lib/types';
+import { revisitGroups } from '@/lib/sales-revisit';
 import { stages,sources,invalidReasons,stageQualifies } from '@/lib/constants';
 import { KANBAN_REASON_STAGES,KANBAN_STAGES,type KanbanStage } from '@/lib/bos-kanban';
 import { api,money,dateText,dateTimeText } from '@/lib/client';
@@ -13,7 +14,7 @@ import { ReasonDialog } from './forms';
 import { LEAD_GRADES,isLeadGrade } from '@/lib/lead-grade';
 import { CUSTOMER_COLUMNS,DEFAULT_CUSTOMER_COLUMNS,type CustomerColumnKey } from '@/lib/customer-columns';
 /** The ad-form grade, with what it was based on as a tooltip. */
-export function GradeChip({grade,reason,source}:{grade?:string;reason?:string;source?:string}){if(!grade||!isLeadGrade(grade))return null;return <span className={`grade-chip grade-${grade.toLowerCase()}`} title={`${LEAD_GRADES[grade].label}${reason?`：${reason}`:''}${source==='AI'?'（AI 评级）':source==='RULE'?'（按表单规则）':''}`} aria-label={`表单等级 ${LEAD_GRADES[grade].label}`}>{grade}</span>;}
+export function GradeChip({grade,reason,source}:{grade?:string;reason?:string;source?:string}){if(!grade||!isLeadGrade(grade))return null;return <span className={`grade-chip grade-${grade.toLowerCase()}`} title={`${LEAD_GRADES[grade].label}${reason?`：${reason}`:''}${source==='AI'?'（AI 评级）':source==='RULE'?'（按表单规则）':''}`} role="img" aria-label={`表单等级 ${LEAD_GRADES[grade].label}`}>{grade}</span>;}
 export function Badge({stage}:{stage:string}){return <span className={`badge badge-${stage.toLowerCase()}`}>{stages[stage as keyof typeof stages]??stage}</span>;}
 export function Due({date,tz}:{date:string|null;tz:string}){if(!date)return <span className="muted">未安排</span>;const key=dayKey(date,tz),today=dayKey(new Date(),tz),days=Math.round((Date.parse(today)-Date.parse(key))/86400000);return <span className={days>0?'overdue':days===0?'due-today':'muted'}>{days>0?`已超时 ${days} 天`:days===0?'今日跟进':dateText(date,tz)}</span>;}
 /** Minutes or hours a pooled lead has been waiting for an owner. */
@@ -151,7 +152,10 @@ export function initials(name:string){return name.trim().split(/\s+/).map(v=>v[0
 const CELLS:Record<Exclude<CustomerColumnKey,'name'>,(c:Customer,ctx:CellContext)=>ReactNode>={
  companyName:c=><Clamp value={c.companyName}/>,
  work:c=><WorkTags work={c.work}/>,wait:c=>waiting(c.work),
- latest:c=><span className="v-source" title={c.work?.ad}>{c.work?.latest||c.sourceDetail||c.source||'—'}</span>,
+ demand:c=><span className="sales-cell"><Clamp value={[choiceText(c.productInterest),c.productModel,c.quantity].filter(Boolean).join(' · ')}/><small>{purchaseLabel(c)}</small></span>,
+ lastCommunicationAt:(c,{tz})=>dateTimeText(c.lastCommunicationAt,tz),
+ earliestPlan:(c,{tz})=><span className="sales-cell">{dateTimeText(c.earliestPlan,tz)}{c.earliestPlan&&dayKey(c.earliestPlan,tz)<=dayKey(new Date(),tz)&&<Due date={c.earliestPlan} tz={tz}/>}</span>,
+ latest:c=><span className="sales-cell sales-channel"><Clamp value={c.work?.ad||c.sourceDetail||''}/><small>{c.work?.latest||sources[c.source as keyof typeof sources]||'未知'}</small></span>,
  country:c=>text(c.country),
  city:c=>text(c.city),
  language:c=>text(c.language),
@@ -185,11 +189,25 @@ const CELLS:Record<Exclude<CustomerColumnKey,'name'>,(c:Customer,ctx:CellContext
  owner:c=>c.pendingAssignment?<span className="badge" title="进入待分配池的时间起算">待分配 · 已等 {waited(c.createdAt)}</span>:c.owner?.name,
 };
 
-/** The name opens the customer's profile; anywhere else in this cell (or the preview button) opens the side preview. */
+function Name({c,onPreview}:{c:Customer;onPreview?:(c:Customer,fromKeyboard?:boolean)=>void}){
+ return onPreview?<button type="button" data-row-id={c.id} className="customer-name" onClick={e=>onPreview(c,!e.detail)}>{c.remarkName||c.name}</button>
+   :<Link className="customer-name" href={'/customers/'+c.id}>{c.remarkName||c.name}</Link>;
+}
+export function RevisitReason({customer:c}:{customer:Customer}){
+ const r=c.revisit;
+ if(!r)return null;
+ return <span className="sales-revisit">
+   <strong>{revisitGroups[r.group].name}</strong>
+   <small>{r.basis} · {r.at.slice(0,10)}</small>
+   <small>最后承诺　{r.lastPromise||'暂无'}</small>
+   <span>{r.action}</span>
+ </span>;
+}
+/** The same named button opens the single profile from cards and rows. */
 function CustomerCell({c,onPreview}:{c:Customer;onPreview?:(c:Customer,fromKeyboard?:boolean)=>void}){
  return <div className="customer-link">
   <span className="avatar" aria-hidden>{initials(c.name)}</span>
-  <span><strong><Link className="customer-name" href={`/customers/${c.id}`}>{c.remarkName||c.name}</Link>{c.work?.fresh&&<em className="v-new">NEW</em>}<GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong><small>{c.companyName||'未填写公司'}</small></span>
+  <span><strong><Name c={c} onPreview={onPreview}/>{c.work?.fresh&&<em className="v-new">NEW</em>}<GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong><small>{[c.companyName,c.country].filter(Boolean).join(' · ')||'资料待补充'}</small></span>
   {onPreview&&<button type="button" className="customer-preview-button" title="预览" aria-label={`预览 ${c.name}`} onClick={e=>onPreview(c,e.detail===0)}><PanelRightOpen size={14} aria-hidden/></button>}
  </div>;
 }
@@ -201,18 +219,24 @@ export function CustomerTable({rows,tz,hours=DEFAULT_WORK_HOURS,columns=DEFAULT_
  const ctx:CellContext={tz,hours,onChanged};
  // Clicks on the name link, the preview button or the checkbox keep their own meaning.
  const previewFromCell=(c:Customer)=>(e:React.MouseEvent)=>{if(!(e.target as HTMLElement).closest('a,button,input,select,label'))onPreview?.(c);};
- return <div className="table-scroll"><table>
+ const revisit=rows.some(c=>!!c.revisit);
+ return <div className="table-scroll sales-table"><table>
   <thead><tr>
-   {selection&&<th className="selection-cell">{selection.header}</th>}
+   {selection&&<th className="selection-cell"><label>{selection.header}</label></th>}
    {columns.map(key=>{const {label,sortable}=CUSTOMER_COLUMNS[key];return <th key={key} scope="col">{onSort&&sortable?<button className="sort" onClick={()=>onSort(key)}>{label}<ArrowUpDown size={12}/></button>:label}</th>;})}
+   {revisit&&<th scope="col">待唤醒原因与建议</th>}
    <th scope="col">操作</th>
   </tr></thead>
   <tbody>{rows.map(c=><tr key={c.id} className={previewId===c.id?'is-previewing':undefined}>
-   {selection&&<td className="selection-cell">{selection.cell(c)}</td>}
+   {selection&&<td className="selection-cell"><label>{selection.cell(c)}</label></td>}
    {columns.map(key=>key==='name'
     ?<td key={key} className={onPreview?'customer-cell':undefined} onClick={onPreview?previewFromCell(c):undefined}><CustomerCell c={c} onPreview={onPreview}/></td>
     :<td key={key} onClick={onPreview?previewFromCell(c):undefined}>{CELLS[key](c,ctx)}</td>)}
-   <td><button className="text-button" onClick={()=>onFollow(c)}><MessageSquare size={14}/>跟进</button></td>
+   {revisit&&<td><RevisitReason customer={c}/></td>}
+   <td><span className="sales-actions">
+     <Link href={c.work?.replyHref||'/messages?customer='+encodeURIComponent(c.id)} aria-label={'打开会话 '+c.name}><MessageCircle size={15}/></Link>
+     <button className="text-button" onClick={()=>onFollow(c)}><MessageSquare size={14}/>跟进</button>
+   </span></td>
   </tr>)}</tbody>
  </table>{!rows.length&&<div className="empty">暂无数据，试试调整筛选或新建客户。</div>}</div>;
 }
@@ -237,15 +261,16 @@ export function CustomerCards({rows,tz,hours=DEFAULT_WORK_HOURS,onFollow,onChang
     {selection&&<label className="customer-card-select">{selection.cell(c)}</label>}
     <span className="avatar" aria-hidden>{initials(c.name)}</span>
     <div className="customer-card-main">
-     <strong><Link className="customer-name" href={`/customers/${c.id}`}>{c.remarkName||c.name}</Link>{c.work?.fresh&&<em className="v-new">NEW</em>}<GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong>
+     <strong><Name c={c} onPreview={onPreview}/>{c.work?.fresh&&<em className="v-new">NEW</em>}<GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong>
      <small>{[c.companyName||'未填写公司',c.country].filter(Boolean).join(' · ')}</small>
      <div className="customer-card-facts"><StageCell c={c} onChanged={onChanged}/><span>{c.pendingAssignment?`待分配 · 已等 ${waited(c.createdAt)}`:c.owner?.name}</span></div>
-     <small className="customer-card-times">进线 {entryLabel(entry.at,tz,entry.exact)}{off&&<em className="entry-off">工作时间外</em>} · 下次跟进 <Due date={c.nextFollowUpAt} tz={tz}/></small>
-    <div><WorkTags work={c.work}/> {waiting(c.work)}</div></div>
+     <RevisitReason customer={c}/>
+     <small className="customer-card-times">进线 {entryLabel(entry.at,tz,entry.exact)}{off&&<em className="entry-off">工作时间外</em>} · 下次跟进 <Due date={c.earliestPlan||c.nextFollowUpAt} tz={tz}/></small>
+    {(c.work?.contact||c.work?.reply||c.work?.follow)?<div className="sales-board-work"><WorkTags work={c.work}/> {c.work?.timing&&waiting(c.work)}</div>:null}</div>
     <div className="customer-card-actions">
      {c.pendingAssignment&&onAssign
       ?<button type="button" className="primary" onClick={()=>onAssign(c)}>分配</button>
-      :<Link className="customer-card-chat" href={`/messages?customer=${encodeURIComponent(c.id)}`} aria-label={`打开与 ${c.name} 的聊天`}><MessageCircle size={18} aria-hidden/></Link>}
+      :<Link className="customer-card-chat" href={c.work?.replyHref||`/messages?customer=${encodeURIComponent(c.id)}`} aria-label={`打开与 ${c.name} 的聊天`}><MessageCircle size={18} aria-hidden/></Link>}
      <button type="button" className="text-button" onClick={()=>onFollow(c)}><MessageSquare size={14} aria-hidden/>跟进</button>
     </div>
    </li>;})}

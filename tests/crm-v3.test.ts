@@ -1,3 +1,4 @@
+import {registerWa} from './support/wa-integration';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -35,6 +36,7 @@ const cloud = (p: string, id: string, referral?: object, account = 'qa', at = Da
   ],
 });
 test('T03 Cloud 无广告证据待确认，广告凭据唯一建档', async (t) => {
+  await registerWa(t,'qa');
   const p = phone(),
     ad = phone(),
     marker = randomUUID();
@@ -133,6 +135,7 @@ async function fixture(t: TestContext) {
   return { user, c, act, p };
 }
 test('T01 T02 concurrent webhooks, three touches and replayed lead', async (t) => {
+  await registerWa(t,'qa');
   const p = phone(),
     id = marker(),
     formId = id + 'f',
@@ -208,6 +211,10 @@ test('T01 T02 concurrent webhooks, three touches and replayed lead', async (t) =
   assert.equal(new Set(subs.map((s) => s.raw)).size, 2);
 });
 test('T03 T04 queue, concurrent claim, reject and replay', async (t) => {
+  await registerWa(t,'qa');
+  const previousSource=process.env.GUPSHUP_SOURCE_NUMBER;
+  process.env.GUPSHUP_SOURCE_NUMBER='+19195550101';
+  t.after(()=>{if(previousSource)process.env.GUPSHUP_SOURCE_NUMBER=previousSource;else delete process.env.GUPSHUP_SOURCE_NUMBER;});
   const { user, c, p } = await fixture(t),
     id = marker(),
     n = phone();
@@ -281,6 +288,7 @@ test('T05 enrichment preserves manual clear and nonempty values', async (t) => {
   assert.equal(await db.crmConflict.count({ where: { customerId: c.id } }), 2);
 });
 test('T06 T15 T16 manual contact, correction, reschedule, stale rows and note', async (t) => {
+  await registerWa(t,'qa');
   const { c, user, p, act } = await fixture(t);
   const ok = async (v: unknown) => {
     const r = await act(v);
@@ -310,6 +318,7 @@ test('T06 T15 T16 manual contact, correction, reschedule, stale rows and note', 
   assert.equal(stale.results[0].ok, false);
 });
 test('T08 T09 T10 T11 T12 bound outbound covers only its conversation and pre-send batch', async (t) => {
+  await registerWa(t,'qa','other');
   const { user, c, p } = await fixture(t);
   const id = c.id,
     now = Date.now(),
@@ -847,6 +856,7 @@ test('T14 deterministic in-app warnings and resolution without push', async (t) 
   assert.equal((await open()).length, 0);
 });
 test('T07 T13 message evidence, disabled automation, repeated and unknown sends', async (t) => {
+  await registerWa(t,'qa');
   const { user, c, p } = await fixture(t);
   await ingestWhatsAppWebhook(cloud(p, marker()));
   const room = await db.crmInbound.findFirstOrThrow({ where: { customerId: c.id } });
@@ -1137,4 +1147,63 @@ test('T19 same-day historical sale, unknown customer and recovered live form rem
   assert.equal(+old.inquiryAt!, +original);
   assert.equal(Number((await db.order.findUniqueOrThrow({ where: { id: paid.id } })).amountRMB), 1700);
   assert.equal(await db.leadAlert.count({ where: { customerId: { in: [c.id, unknown.id] } } }), 0);
+});
+
+test('V4.1 X06 X07 X08 · Friday inbound through Monday receipt keeps the plan, clock, stage and later message', async t => {
+  const business = 'clock-' + marker();
+  await registerWa(t, business);
+  const { user, c, p } = await fixture(t);
+  // Fixed wall-clock times. This case must not depend on the CI runner's local day.
+  const at = (day: number, time: string) => new Date('2026-12-' + day + 'T' + time + ':00+08:00');
+  const settings = { crmPolicy: null, timezone: 'Asia/Shanghai', workStartHour: 9, workEndHour: 18 };
+  const start = at(18, '17:50');
+  const before = at(18, '17:45');
+  const monday = at(21, '09:10');
+  t.mock.timers.enable({ apis: ['Date'], now: +monday });
+  await db.customer.update({
+    where: { id: c.id }, data: { createdAt: before, inquiryAt: before, stage: 'QUOTED', stageSource: 'HUMAN' },
+  });
+  const plan = await db.task.create({
+    data: { customerId: c.id, dueDate: at(21, '09:00'), createdBy: user.id, type: 'FOLLOW_UP', title: 'Freight', description: 'Check postcode' },
+  });
+  const row = async (now: Date) => (await workRows({id: c.id}, [c.id], now, settings, undefined, user)).get(c.id)!;
+  const initial = await row(before);
+  assert.deepEqual([initial.contact, initial.reply, initial.fresh], [true, 0, true]);
+  const incoming = (time: Date, id = marker()) => ingestWhatsAppWebhook(cloud(p, id, undefined, business, +time));
+  for (const time of [start, at(18, '17:59'), at(19, '08:00'), at(19, '11:00'), at(20, '15:00')])
+    await incoming(time);
+  const weekend = await row(at(20, '16:00'));
+  assert.deepEqual([weekend.contact, weekend.reply, weekend.incoming], [false, 1, 5]);
+  assert.equal(+weekend.since!, +start);
+  assert.deepEqual(weekend.timing, {actual: 2770, working: 10, level: 0});
+  const back = await row(monday);
+  assert.deepEqual(back.timing, {actual: 3800, working: 20, level: 1});
+  assert.equal(elapsed(start, monday, policyFor(settings).contact).level, 0);
+  assert.equal(back.follow, 1);
+  const req = randomUUID();
+  const sent = await bindSend(user, {
+    customerId: c.id, waId: p.slice(1), status: 'PENDING', source: 'cloud_api', providerAccountId: business,
+    requestId: req, direction: 'OUTBOUND', sentById: user.id, content: 'Checking your postcode.', raw: '{}', sentAt: monday,
+  }, 'manual', back.conversationId);
+  const later = at(21, '09:11'), event = marker();
+  t.mock.timers.setTime(+later);
+  await incoming(later, event);
+  await incoming(later, event);
+  assert.equal((await row(later)).incoming, 6);
+  const providerMessageId = marker();
+  await recordAcceptedOutbound({
+    messageId: sent.id, customerId: c.id, provider: 'cloud_api', providerAccountId: business,
+    destination: p.slice(1), providerMessageId, user,
+  });
+  for(const status of ['DELIVERED','SENT','DELIVERED','READ','SENT']){
+    await recordWhatsAppReceipt({provider:'cloud_api',accountId:business,id:providerMessageId,status,occurredAt:at(21, '09:12')});
+  }
+  const after = await row(at(21, '09:16'));
+  assert.deepEqual([after.reply, after.incoming, after.follow, after.contact, after.fresh], [1, 1, 1, false, false]);
+  assert.equal(+after.since!,+later);
+  assert.deepEqual(after.timing,{actual:5,working:5,level:0});
+  assert.equal((await get(c.id)).stage,'QUOTED');
+  assert.equal((await db.task.findUniqueOrThrow({where:{id:plan.id}})).status,plan.status);
+  const outbound=await db.whatsAppMessage.findMany({where:{customerId:c.id,direction:'OUTBOUND'}});
+  assert.deepEqual(outbound.map(r=>[r.requestId,r.status]),[[req,'READ']]);
 });

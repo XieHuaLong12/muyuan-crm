@@ -1,0 +1,783 @@
+/* The customer workspace is shared by inbox, activity lists, analytics and customer detail. */
+.sales-profile {
+  min-width: 0;
+  max-width: 100%;
+}
+.sales-profile .v-tabs.sales-profile-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  background: #f5f6fa;
+  border-radius: 10px;
+  padding: 4px;
+}
+.sales-profile .sales-profile-tabs button {
+  min-width: 0;
+  padding: 7px 4px;
+  justify-content: center;
+  border: none;
+  background: transparent;
+}
+.sales-profile .sales-profile-tabs button[aria-pressed='true'] {
+  color: var(--accent, #594ec8);
+  background: white;
+  box-shadow: 0 2px 6px #2222530f;
+  font-weight: 650;
+}
+.sales-profile-grid,
+.sales-profile-group,
+.crm-demand,
+.crm-story {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+}
+.sales-profile-group > details {
+  border-block-start: 1px solid var(--line, #e8e9ee);
+}
+.sales-profile details > summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sales-profile-group > details[open] > * + * {
+  margin-top: 8px;
+}
+.sales-profile :is(.v-line, .v-person, .bos-chat-section-title) {
+  flex-wrap: wrap;
+}
+.sales-profile :is(input, textarea, select, .v-kv > div, .bos-chat-stage) {
+  min-width: 0;
+  max-width: 100%;
+}
+.sales-profile :is(.v-kv, .bos-chat-stage-foot) {
+  gap: 12px;
+}
+.sales-profile .v-kv > div {
+  overflow-wrap: anywhere;
+}
+.sales-profile .crm-demand-field > div {
+  text-align: left;
+  flex: 1;
+}
+.sales-profile .crm-demand-field > span {
+  width: 76px;
+}
+.sales-profile .crm-demand-field strong {
+  flex: 1;
+}
+.sales-profile .crm-demand-field blockquote {
+  border-inline-start: 2px solid #d8d3fa;
+  padding-inline-start: 8px;
+  margin: 5px 0;
+  color: #606677;
+}
+.sales-profile .crm-demand-field form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sales-profile .crm-demand-field input {
+  width: 100%;
+}
+.sales-profile .v-event,
+.sales-profile .v-event p {
+  text-align: left;
+  white-space: pre-wrap;
+}
+.sales-profile .v-event {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sales-profile .v-event > * {
+  max-width: 100%;
+}
+.v-panel.sales-profile-full {
+  font-size: 14px;
+  padding: 0;
+  margin: 12px 0 32px;
+}
+.sales-profile-full .sales-profile-tabs {
+  width: min(100%, 500px);
+}
+.sales-profile-full .v-person strong {
+  font-size: 20px;
+}
+.sales-profile-full :is(.sales-profile-group, .crm-story, .crm-demand) {
+  border: 1px solid #e7e8ef;
+  border-radius: 14px;
+  padding: 18px;
+  background: #fff;
+}
+.sales-profile-full .sales-profile-grid {
+  align-items: start;
+  gap: 18px;
+}
+.sales-profile-full .v-kv > div {
+  flex: 1;
+}
+.sales-profile-full .v-event p,
+.sales-profile-full h4 {
+  font-size: 14px;
+}
+.sales-profile-full :is(.card, .bos-card) {
+  border: none;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+.sales-profile .bos-chat-steps {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.sales-profile .bos-chat-steps button {
+  border: none;
+  background: none;
+  min-width: 0;
+  padding: 6px 0;
+  display: grid;
+  justify-items: center;
+}
+.sales-profile .bos-chat-steps button small {
+  font-size: 11px;
+  white-space: normal;
+}
+.sales-profile .bos-chat-steps button.is-current small {
+  color: #564bc7;
+  font-weight: 700;
+}
+.sales-profile .bos-chat-steps button.is-done > span {
+  background: #6156d5;
+}
+.sales-profile :is(.bos-chat-label, .bos-chat-stage-foot, .bos-chat-section-title) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+}
+.sales-profile .bos-chat-label {
+  width: fit-content;
+  max-width: 100%;
+}
+.sales-profile .bos-quote-panel {
+  min-width: 0;
+  overflow-x: auto;
+}
+.sales-profile .bos-quote-panel-list li {
+  flex-wrap: wrap;
+}
+.sales-profile .bos-quote-panel-list a {
+  min-width: 0;
+}
+@media (min-width: 1120px) {
+  .sales-profile-full .sales-profile-grid {
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 570px) {
+  .sales-profile-full :is(.sales-profile-group, .crm-story, .crm-demand) {
+    padding: 12px;
+  }
+  .sales-profile.v-panel {
+    padding-inline: 12px;
+  }
+}
+.sales-customers .customer-name {
+  overflow: hidden;
+  max-width: 190px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crm-v3 .sales-customers button.customer-name {
+  display: inline-block;
+  padding: 0;
+  border: none;
+  background: none;
+  min-height: 0;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: #252738;
+}
+.sales-customers .sales-cell,
+.sales-revisit {
+  display: grid;
+  gap: 2px;
+  max-width: 190px;
+  min-width: 76px;
+}
+.sales-actions,
+.sales-revisit-tools,
+.sales-board-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sales-actions a {
+  color: #6055c7;
+  display: flex;
+  padding: 6px;
+}
+.sales-board-nav {
+  justify-content: space-between;
+}
+.sales-board-nav button {
+  min-width: 28px;
+}
+.sales-customers .v-board section {
+  width: 236px;
+  min-width: 236px;
+}
+.sales-customers .v-board article {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sales-customers .v-board article button {
+  min-width: 0;
+  white-space: normal;
+  max-width: 100%;
+}
+.sales-revisit-tools {
+  padding: 8px 16px;
+}
+.sales-revisit-tools button[aria-pressed='true'] {
+  color: #5142bd;
+  background: #f0eeff;
+}
+.sales-revisit-tools small {
+  flex-basis: 100%;
+  color: #606675;
+}
+.sales-revisit {
+  white-space: normal;
+  min-width: 180px;
+}
+.sales-profile .bos-quote-panel-list a strong {
+  overflow-wrap: anywhere;
+}
+.sales-profile .bos-quote-panel-list .bos-badge {
+  white-space: nowrap;
+}
+.sales-customers .sales-table td:last-child,
+.sales-customers .sales-table th:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  box-shadow: -3px 0 6px #0c1e4408;
+}
+.sales-customers .sales-table th:last-child {
+  z-index: 5;
+}
+@media (min-width: 940px) {
+  .sales-customers .sales-table td.customer-cell,
+  .sales-customers .sales-table th:nth-child(2) {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    box-shadow: 3px 0 6px #0c1e4408;
+  }
+  .sales-customers .sales-table th:nth-child(2) {
+    z-index: 5;
+  }
+}
+@media (max-width: 880px) {
+  .sales-customers .v-tools {
+    flex-wrap: wrap;
+  }
+  .sales-customers .v-tools .search {
+    flex-basis: 100%;
+  }
+  .sales-customers .v-tools select {
+    max-width: 118px;
+  }
+}
+.sales-customers .sales-board-summary {
+  display: block;
+  padding: 12px 18px 2px;
+  color: #62687a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.sales-customers .v-board {
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 18px 18px;
+  scroll-snap-type: x proximity;
+}
+.sales-customers .v-board > section {
+  width: 250px;
+  min-width: 0;
+  background: #f6f7fb;
+  padding: 0 10px 10px;
+  scrollbar-width: thin;
+  scroll-snap-align: start;
+}
+.sales-customers .v-board > section > h4 {
+  padding: 12px 2px 6px;
+  font-weight: 620;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #363b4f;
+  position: sticky;
+  top: 0;
+  background: #f6f7fb;
+  z-index: 1;
+}
+.sales-customers .v-board h4 > span {
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 17px;
+  border-radius: 5px;
+  background: #e7e9f4;
+  color: #565b71;
+}
+.sales-customers .v-board > section > small {
+  display: block;
+  padding: 13px 2px;
+  text-align: center;
+  border: 1px dashed #d9dceb;
+  border-radius: 8px;
+  margin-top: 8px;
+  color: var(--mu-subtle, #606675);
+}
+.sales-customers .v-board article {
+  gap: 8px;
+  border: 1px solid #e4e6f0;
+  border-radius: 10px;
+  box-shadow: 0 2px 4px #222a5a04;
+  cursor: grab;
+  overflow-wrap: anywhere;
+}
+.sales-customers .v-board article:hover {
+  border-color: #c6c1ef;
+}
+.sales-customers .v-board article:active {
+  cursor: grabbing;
+}
+.crm-v3 .v3-legacy .sales-customers .v-board button.sales-board-person {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  color: #252738;
+  border: none;
+  background: none;
+  font-size: 13px;
+}
+.sales-customers .sales-board-person span {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  border-radius: 50%;
+  background: #eeeafd;
+  color: #5c50c8;
+  width: 28px;
+  height: 28px;
+}
+.sales-customers .sales-board-person svg {
+  margin-left: auto;
+  color: #696f82;
+  flex-shrink: 0;
+}
+.sales-customers .sales-board-person:hover strong {
+  color: #594ec8;
+}
+.sales-customers .v-board article p {
+  margin: 0;
+  color: #3d4357;
+  font-size: 12px;
+}
+.sales-customers .v-board article small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #656b7d;
+}
+.sales-board-work,
+.sales-board-foot {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.sales-board-work {
+  font-size: 12px;
+}
+.sales-customers .sales-board-foot {
+  border-top: 1px solid #eeeff6;
+  padding-top: 8px;
+  margin-top: 3px;
+}
+.sales-customers .sales-board-foot select.stage-select {
+  min-width: 0;
+  width: 115px;
+  font-size: 12px;
+}
+.sales-customers :is(.sales-table, .customer-cards, .v-board) .stage-badge {
+  padding-inline: 6px;
+  flex-shrink: 1;
+  max-width: 100%;
+}
+.sales-customers :is(.sales-table, .customer-cards, .v-board) .stage-select {
+  font-size: 12px;
+  line-height: 1.5;
+  max-width: 100%;
+}
+.sales-customers .customer-cards-all,
+.sales-customers :is(.sales-cell, .customer-card-main) small,
+.sales-customers .customer-card-facts {
+  color: #5b6274;
+}
+.sales-customers .customer-cards li {
+  border-color: #e9ebf3;
+}
+.sales-customers .customer-cards :is(.customer-card-chat, .avatar) {
+  background: #efedff;
+  color: #574bc4;
+}
+.sales-customers .customer-card-times :is(.overdue, .due-today, .muted) {
+  white-space: nowrap;
+}
+.sales-return {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  color: #5c6072;
+  font-size: 13px;
+}
+.sales-profile-full.v-panel {
+  margin-top: 8px;
+  gap: 14px;
+}
+.sales-profile-full .v-person > span,
+.sales-profile.v-panel .v-person > span {
+  background-color: #edeafd;
+  color: #584dc3;
+}
+.sales-profile.v-panel .bos-chat-stage {
+  background: #f7f7fc;
+  border-radius: 10px;
+  padding: 12px;
+  color: #2b3045;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-section-title,
+.sales-profile.v-panel .bos-chat-stage .bos-chat-hint,
+.sales-profile.v-panel .bos-chat-stage-foot,
+.sales-profile.v-panel .bos-chat-section-title {
+  color: #5d6479;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-section-title strong {
+  color: #564bc7;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps {
+  gap: 0;
+  margin: 6px 0 0;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 40px;
+  line-height: 1.4;
+  opacity: 1;
+  color: #62677a;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button > span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #dcdfed;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  z-index: 1;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button::before,
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  height: 2px;
+  background: #dcdfed;
+  left: 0;
+  width: 50%;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button::after {
+  left: 50%;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button:first-child::before,
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button:last-child::after {
+  display: none;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button.is-done > span,
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button.is-done::before,
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button.is-done:not(.is-current)::after {
+  background: #7469d6;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button.is-current > span {
+  background: #fff;
+  box-shadow: 0 0 0 3px #5b4fc4;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button:hover:not(:disabled) small {
+  color: #584dc3;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button small {
+  color: inherit;
+}
+.sales-profile.v-panel .bos-chat-stage .bos-chat-steps button.is-current small {
+  color: #574bc3;
+}
+.sales-person-actions > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 9px;
+  color: #564ac5;
+  border: 1px solid #dfdff0;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 530;
+}
+.sales-profile-full .sales-profile-group > details:first-child {
+  border-top: 0;
+}
+.sales-profile-full .sales-profile-group > details:first-child > summary {
+  padding-top: 0;
+}
+@media (min-width: 940px) {
+  .sales-profile-full.v-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .sales-profile-full.v-panel > * {
+    grid-column: 1/-1;
+  }
+  .sales-profile-full.v-panel > .v-person {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sales-profile-full.v-panel > .sales-person-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 760px) {
+  .sales-customers .sales-board-summary {
+    padding: 10px 12px 0;
+  }
+  .sales-customers .v-board {
+    padding-inline: 12px;
+  }
+  .sales-customers .v-board > section {
+    width: min(80vw, 276px);
+  }
+  .sales-customers .v-board button {
+    min-height: 36px;
+  }
+  .sales-customers .customer-card-actions .text-button {
+    min-height: 34px;
+    color: #5146be;
+  }
+  .sales-profile.v-panel.sales-profile-full {
+    padding: 0 10px 24px;
+  }
+  .sales-profile.v-panel .sales-person-actions {
+    gap: 8px;
+  }
+  .sales-profile.v-panel .sales-person-actions :is(button, a) {
+    min-height: 36px;
+  }
+  .sales-profile.v-panel .bos-chat-stage {
+    padding: 10px 8px;
+  }
+}
+
+/* Scoped to the customer list and the reusable profile, including phone landscape. */
+@media (max-width: 767px), (max-width: 940px) and (max-height: 480px) {
+  .bos.muyuan.crm-v3 .v3-legacy:has(.sales-customers) > .bos-page-header {
+    padding: 6px 12px;
+    gap: 5px;
+    margin: 0;
+  }
+  .bos.muyuan.crm-v3 .v3-legacy:has(.sales-customers) > .bos-page-header .bos-actions button,
+  .bos.muyuan.crm-v3
+    .v3-legacy
+    .sales-customers
+    :is(button, select, summary, a[href], input:not([type='checkbox']):not([type='hidden'])),
+  .bos.muyuan.crm-v3
+    .sales-profile.v-panel
+    :is(button, select, summary, a[href], input:not([type='checkbox']):not([type='hidden'])),
+  .dialog-content.sales-form-dialog :is(button, select, summary, a[href], input:not([type='checkbox']):not([type='hidden'])),
+  .bos.muyuan.crm-v3 .sales-return {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .dialog-content.sales-form-dialog :is(a[href], label:has(input[type='checkbox'])) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+  }
+  .bos.muyuan.crm-v3 .sales-profile.v-panel a:not(.v-open) {
+    display: inline-flex;
+    align-items: center;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .sales-actions a {
+    align-items: center;
+    justify-content: center;
+  }
+  .bos.muyuan.crm-v3 .sales-customers :is(.customer-cards-all, .customer-card-select, .selection-cell label) {
+    min-height: 44px;
+    min-width: 44px;
+    cursor: pointer;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .sales-table {
+    scroll-padding-inline-end: 110px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .sales-table :is(th, td) {
+    padding-inline: 6px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .sales-table .selection-cell {
+    padding-inline: 0;
+  }
+  .sales-customers .selection-cell label {
+    display: grid;
+    place-items: center;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .customer-card-row {
+    padding: 6px 9px 9px;
+    gap: 5px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .customer-card-select {
+    margin-left: -8px;
+  }
+  .sales-customers .customer-card-row .avatar {
+    margin-block-start: 3px;
+  }
+  .sales-customers .customer-card-main > strong {
+    gap: 2px;
+  }
+  .sales-customers .customer-card-main .customer-name {
+    text-align: left;
+  }
+  .sales-customers .customer-card-row .customer-card-main {
+    gap: 3px;
+  }
+  .sales-customers .customer-card-row .customer-card-times {
+    white-space: normal;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .v-tools .search {
+    min-height: 46px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .v-tools {
+    padding-block: 4px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .v-tools > button {
+    min-height: 46px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .batch-toolbar {
+    padding-block: 2px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .pagination {
+    gap: 4px;
+    padding-block: 4px;
+  }
+  .bos.muyuan.crm-v3 .v-drawer:has(> .sales-profile) {
+    position: fixed;
+    inset: 0 0 0 auto;
+    max-width: 100vw;
+    z-index: 200;
+  }
+  .bos.muyuan.crm-v3 .v-drawer .sales-profile {
+    padding: 0 12px calc(16px + env(safe-area-inset-bottom));
+  }
+  .bos.muyuan.crm-v3 .v-drawer .sales-profile > header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: white;
+    gap: 3px;
+    padding-block: 2px;
+    border-bottom: 1px solid #eeeff4;
+  }
+  .sales-profile.v-panel .v-person {
+    gap: 5px;
+  }
+  .sales-profile.v-panel .v-person > div {
+    min-width: 0;
+  }
+  .sales-profile.v-panel .v-kv:has(:is(a, button)) {
+    padding-block: 2px;
+    align-items: center;
+  }
+  .sales-profile.v-panel .bos-chat-stage {
+    container-type: inline-size;
+  }
+  .sales-profile.v-panel .bos-chat-stage .bos-chat-steps {
+    grid-template-columns: repeat(7, minmax(44px, 1fr));
+  }
+  @container (max-width:307px) {
+    .sales-profile.v-panel .bos-chat-stage .bos-chat-steps {
+      grid-template-columns: repeat(4, minmax(44px, 1fr));
+      row-gap: 6px;
+    }
+    .sales-profile.v-panel .bos-chat-stage .bos-chat-steps button:nth-child(4)::after,
+    .sales-profile.v-panel .bos-chat-stage .bos-chat-steps button:nth-child(5)::before {
+      display: none;
+    }
+  }
+}
+@media (max-width: 390px) {
+  .bos.muyuan.crm-v3 .v-drawer:has(> .sales-profile) {
+    width: 100%;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .pagination > span {
+    font-size: 11px;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .pagination > div {
+    gap: 5px;
+  }
+}
+@media (max-width: 940px) and (max-height: 720px) {
+  /* Scroll the whole page on short screens so the controls cannot squeeze out the results. */
+  .bos.muyuan.crm-v3 .v3-shell.bos-embed .v3-content .v3-legacy:has(.sales-customers) {
+    overflow: auto;
+  }
+  .bos.muyuan.crm-v3 .v3-legacy .sales-customers {
+    overflow: visible;
+    flex: none;
+  }
+  .bos.muyuan.crm-v3 .v3-legacy .sales-customers > [aria-busy],
+  .bos.muyuan.crm-v3 .sales-customers .table-scroll {
+    flex: none;
+    overflow: auto;
+    height: auto;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .table-scroll {
+    overscroll-behavior: initial;
+  }
+  .bos.muyuan.crm-v3 .sales-customers .v-board {
+    flex: none;
+    height: max(240px, calc(100dvh - 124px));
+  }
+}

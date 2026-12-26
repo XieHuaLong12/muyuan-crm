@@ -1,5 +1,13 @@
-import { pendingReplies } from './crm-pending-reply-service';
-import {workFilters,workKeys,workRows,workSummary,preferences} from './crm-work-service';
+import {visibleLegacyFollowUps,visibleLegacyTaskSource} from './wa-legacy-visibility';
+import {customerRedactions,legacyCustomerView,visibleLegacyLeads} from './legacy-customer-service';
+import { authorizedReplies } from './crm-queue-service';
+import { KANBAN_STAGES } from '@/lib/bos-kanban';
+import { effectivePurchase } from '@/lib/lead-presentation';
+import { purchases } from '@/lib/constants';
+import { confirmedZone } from '@/lib/sales-window';
+import type { RevisitItem } from '@/lib/sales-revisit';
+import { lastSocial,revisitCandidates } from './crm-revisit-service';
+import {followWhere,workFilters,workKeys,workRows,workSummary,preferences} from './crm-work-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -7,8 +15,8 @@ import { Actor, HttpError, scope } from '@/lib/auth';
 import { dayKey, localDate, periodRange, type Period } from '@/lib/time';
 import { CUSTOMER_SORT_KEYS, defaultCustomerSortDirection } from '@/lib/customer-columns';
 import { customerGroupWhere } from '@/lib/customer-group';
-import { customerZone, entryOf, inWorkHours, workHoursOf } from '@/lib/entry-time';
-import { contactNumber, countryCodeOf } from '@/lib/phone-country';
+import { entryOf, inWorkHours, workHoursOf } from '@/lib/entry-time';
+import { contactNumber } from '@/lib/phone-country';
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')).default('');
 export const customerListQuery = z.object({
@@ -16,6 +24,8 @@ export const customerListQuery = z.object({
   // `all` is for pickers that search every customer, such as starting a chat.
   group: z.enum(['current', 'legacy', 'all']).default('current'),
   work:z.enum(workKeys).default('all'),
+  buyer:z.string().trim().max(32).refine(v=>!v||Object.hasOwn(purchases,v),'请选择已有客户身份').default(''),
+  revisit:z.enum(['','all','quote','sample','stock','repeat']).default(''),
   ad:z.string().trim().max(100).default(''),
   q: z.string().trim().max(100).default(''),
   stage: z.string().trim().max(32).default(''),
@@ -56,7 +66,7 @@ function inquiryWindow(range: Prisma.DateTimeFilter): Prisma.CustomerWhereInput 
 
 const groupWhere = (group: CustomerListQuery['group']): Prisma.CustomerWhereInput => group === 'all' ? {} : customerGroupWhere(group);
 /** Filters that narrow the list (not the page, sort or group): links from dashboards set them. */
-const NARROWING = ['ad', 'q', 'stage', 'country', 'source', 'owner', 'product', 'from', 'to', 'wonFrom', 'wonTo', 'qualified', 'behavior', 'period', 'assign', 'grade', 'entry'] as const;
+const NARROWING = ['buyer','revisit','ad', 'q', 'stage', 'country', 'source', 'owner', 'product', 'from', 'to', 'wonFrom', 'wonTo', 'qualified', 'behavior', 'period', 'assign', 'grade', 'entry'] as const;
 
 function listWhere(user: Actor, q: CustomerListQuery, timezone: string): Prisma.CustomerWhereInput {
   const and: Prisma.CustomerWhereInput[] = [scope(user), groupWhere(q.group)];
@@ -64,7 +74,7 @@ function listWhere(user: Actor, q: CustomerListQuery, timezone: string): Prisma.
   if (q.stage === 'pending') and.push({ nextFollowUpAt: { lt: localDate(`${nextDay(today)}T00:00`, timezone) } });
   else if (q.stage) and.push({ stage: q.stage });
   if (q.country) and.push({ country: q.country });
-  if(q.ad)and.push({leadAttributions:{some:{OR:[{adId:q.ad},{adName:{contains:q.ad}},{campaignName:{contains:q.ad}}]}}});
+  if(q.buyer && !['OTHER','PERSONAL'].includes(q.buyer)) and.push({purchaseType:q.buyer});
   if (q.source) and.push({ source: q.source });
   if (q.owner) and.push({ ownerId: q.owner });
   if (q.assign === 'pending') and.push({ pendingAssignment: true });
@@ -101,14 +111,38 @@ const include = { owner: { select: { name: true } }, deals: { select: { id: true
 export const GRADE_TABS = ['A', 'B', 'C'] as const;
 
 /** Paged customer list. Filtering and sorting happen in the database; only the requested page is loaded. */
-function entryFilter(q:CustomerListQuery,settings:{timezone:string;workStartHour:number;workEndHour:number}) {
+function entryFilter(q:CustomerListQuery,settings:{timezone:string;workStartHour:number;workEndHour:number},user:Actor,
+  revisits=new Map<string,RevisitItem>()) {
   const timezone = settings.timezone;
-  const byEntry = async (base: Prisma.CustomerWhereInput): Promise<Prisma.CustomerWhereInput> => {
-    if (!q.entry) return base;
-    const hours = workHoursOf(settings);
-    const keys = await db.customer.findMany({ where: base, select: { id: true, inquiryAt: true, createdAt: true } });
-    const ids = keys.filter(c => { const entry = entryOf(c, timezone); return entry.exact && inWorkHours(entry.at, timezone, hours) === (q.entry === 'in'); }).map(c => c.id);
-    return { AND: [base, { id: { in: ids } }] };
+  const byEntry = async (initial: Prisma.CustomerWhereInput): Promise<Prisma.CustomerWhereInput> => {
+    let base=initial;
+    if(q.ad){
+      const permitted=await visibleLegacyLeads(user);
+      base={AND:[base,{leadAttributions:{some:{AND:[permitted,{OR:[
+        {adId:q.ad},{adName:{contains:q.ad}},{campaignName:{contains:q.ad}},
+      ]}]}}}]};
+    }
+    if(['OTHER','PERSONAL'].includes(q.buyer)){
+      // A historic personal-buyer answer can refine a blank or generic value only until manually corrected.
+      const rows=await db.customer.findMany({where:{AND:[base,{purchaseType:{in:['','OTHER','PERSONAL']}}]},
+        select:{id:true,purchaseType:true,manualFields:true,notes:true}});
+      base={AND:[base,{id:{in:rows.filter(c=>effectivePurchase(c)===q.buyer).map(c=>c.id)}}]};
+    }
+    if(q.entry){
+      const hours = workHoursOf(settings);
+      const keys = await db.customer.findMany({ where: base, select: { id: true, inquiryAt: true, createdAt: true } });
+      const ids = keys.filter(c => { const entry = entryOf(c, timezone); return entry.exact && inWorkHours(entry.at, timezone, hours) === (q.entry === 'in'); }).map(c => c.id);
+      base={AND:[base,{id:{in:ids}}]};
+    }
+    if(q.revisit){
+      const [matching,waiting]=await Promise.all([revisitCandidates(user,base,timezone),authorizedReplies(user,base)]);
+      const ids:string[]=[];
+      for(const [id,value] of matching)if(!waiting.has(id)&&(q.revisit==='all'||q.revisit===value.group)){
+        revisits.set(id,value);ids.push(id);
+      }
+      base={AND:[base,{id:{in:ids}}]};
+    }
+    return base;
   };
   return byEntry;
 }
@@ -117,20 +151,28 @@ function entryFilter(q:CustomerListQuery,settings:{timezone:string;workStartHour
 export async function customerFilterForSnapshot(user:Actor, input:unknown) {
   const q = customerListQuery.strict().parse(input);
   const settings = await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true,workStartHour:true,workEndHour:true}});
-  const base=await entryFilter(q,settings)(listWhere(user,q,settings.timezone));
-  return q.work==='all'?base:{AND:[base,(await workFilters(settings.timezone,(await preferences(user)).stars,new Date(),base))[q.work]]};
+  const base=await entryFilter(q,settings,user)(listWhere(user,q,settings.timezone));
+  return q.work==='all'?base:{AND:[base,(await workFilters(settings.timezone,(await preferences(user)).stars,new Date(),base,await authorizedReplies(user,base)))[q.work]]};
 }
 
-export async function customerList(user: Actor, input: unknown) {
+const boardPages=z.record(z.string().regex(/^[A-Z0-9_]{1,32}$/),z.coerce.number().int().min(1).max(100000));
+const workspaceQuery=z.object({filter:customerListQuery,columns:boardPages.optional()}).strict();
+export async function customerWorkspace(user:Actor,input:unknown){
+  const {filter,columns}=workspaceQuery.parse(input);
+  return customerList(user,filter,columns);
+}
+
+export async function customerList(user: Actor, input: unknown, columnPages?:Record<string,number>) {
   const q = customerListQuery.parse(input);
   const dir = q.dir ?? defaultCustomerSortDirection(q.sort);
   const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true, workStartHour: true, workEndHour: true, crmPolicy:true } });
   const timezone = settings.timezone;
   // The hour of day is read in the company's time zone, which the database cannot do portably: narrow by id.
-  const byEntry = entryFilter(q,settings);
+  const revisits=new Map<string,RevisitItem>();
+  const byEntry = entryFilter(q,settings,user,revisits);
   const base = await byEntry(listWhere(user, q, timezone));
   const now = new Date();
-  const [prefs, replies] = await Promise.all([preferences(user), pendingReplies(base)]);
+  const [prefs, replies] = await Promise.all([preferences(user), authorizedReplies(user,base)]);
   const work=(await workFilters(timezone,prefs.stars,now,base,replies))[q.work];
   const where:Prisma.CustomerWhereInput={AND:[base,work]};
   const skip = (q.page - 1) * q.pageSize;
@@ -143,7 +185,7 @@ export async function customerList(user: Actor, input: unknown) {
     // A link to the other group preserves the selected work tab as well as search filters.
     // Never use this group's scoped IDs to filter the opposite group.
     const otherWork = ['reply', 'todo', 'contact'].includes(q.work)
-      ? (await workFilters(timezone, prefs.stars, now, otherBase))[q.work]
+      ? (await workFilters(timezone, prefs.stars, now, otherBase,await authorizedReplies(user,otherBase)))[q.work]
       : work;
     return db.customer.count({ where: { AND: [otherBase, otherWork] } });
   };
@@ -156,9 +198,16 @@ export async function customerList(user: Actor, input: unknown) {
     workSummary(base,timezone,prefs,now,replies),
   ]);
   let rows;
-  if (q.sort === 'priority' || q.sort === 'inquiryAt') {
-    // Both orders depend on derived values (due bucket, inquiry fallback); rank the light keys, then load one page.
-    const keys = await db.customer.findMany({ where, select: { id: true, nextFollowUpAt: true, inquiryAt: true, createdAt: true } });
+  type Column={key:string;label:string;page:number;pages:number;total:number};
+  const columns:Column[]=[];
+  const size=10;
+  const derived=q.sort==='priority'||q.sort==='inquiryAt';
+  const orderBy:Prisma.CustomerOrderByWithRelationInput=q.sort==='owner'?{owner:{name:dir}}:
+    q.sort==='deals'?{deals:{_count:dir}}:{[q.sort]:dir};
+  if(derived||columnPages){
+    // Every matching customer participates in grouping. Only visible ids load the profile fields.
+    const keys=await db.customer.findMany({where,select:{id:true,stage:true,nextFollowUpAt:true,inquiryAt:true,createdAt:true},
+      ...(!derived?{orderBy:[orderBy,{id:'asc' as const}]}:{})});
     const today = dayKey(new Date(), timezone);
     const bucket = (c: (typeof keys)[number]) => {
       if (!c.nextFollowUpAt) return 2;
@@ -167,22 +216,47 @@ export async function customerList(user: Actor, input: unknown) {
     };
     const inquiry = (c: (typeof keys)[number]) => (c.inquiryAt ?? c.createdAt).getTime();
     const sign = dir === 'asc' ? 1 : -1;
-    keys.sort((a, b) => q.sort === 'priority'
+    if(derived)keys.sort((a, b) => q.sort === 'priority'
       ? bucket(a) - bucket(b) || inquiry(b) - inquiry(a) || a.id.localeCompare(b.id)
       : (inquiry(a) - inquiry(b)) * sign || a.id.localeCompare(b.id));
-    const ids = keys.slice(skip, skip + q.pageSize).map(c => c.id);
-    const page = await db.customer.findMany({ where: { ...scope(user),id: { in: ids } }, include });
-    rows = ids.map(id => page.find(c => c.id === id)!).filter(Boolean);
-  } else {
-    const orderBy: Prisma.CustomerOrderByWithRelationInput = q.sort === 'owner' ? { owner: { name: dir } }
-      : q.sort === 'deals' ? { deals: { _count: dir } }
-        : { [q.sort]: dir };
-    rows = await db.customer.findMany({ where, include, orderBy: [orderBy, { id: 'asc' }], skip, take: q.pageSize });
+    let ids:string[];
+    if(columnPages){
+      const groups=new Map<string,string[]>(KANBAN_STAGES.map(c=>[c.key,[]]));
+      for(const k of keys){
+        if(!groups.has(k.stage)) groups.set(k.stage,[]);
+        groups.get(k.stage)!.push(k.id);
+      }
+      ids=[];
+      for(const [key,people] of groups){
+        const total=people.length;
+        const pages=Math.max(1,Math.ceil(total/size));
+        const page=Math.max(1,Math.min(pages,Object.hasOwn(columnPages,key)?columnPages[key]:1));
+        columns.push({key,label:KANBAN_STAGES.find(s=>s.key===key)?.label||key||'未分阶段',total,page,pages});
+        ids.push(...people.slice((page-1)*size,page*size));
+      }
+    }else ids=keys.slice(skip,skip+q.pageSize).map(c=>c.id);
+    const page=await db.customer.findMany({where:{AND:[where,{id:{in:ids}}]},include});
+    const people=new Map(page.map(c=>[c.id,c]));
+    rows=ids.map(id=>people.get(id)!).filter(Boolean);
+  }else{
+    rows=await db.customer.findMany({where,include,orderBy:[orderBy,{id:'asc'}],skip,take:q.pageSize});
   }
   const total=summary[q.work];
-  const facts=await workRows(scope(user),rows.map(c=>c.id),now,settings,replies);
-  return {summary,prefs,
-    rows: rows.map(c => ({ ...c,work:facts.get(c.id), contact: contactNumber(c), entryZone: customerZone(countryCodeOf(c)) })), total, otherTotal, page: q.page, pageSize: q.pageSize, countries: countries.map(c => c.country), pool,
+  const ids=rows.map(c=>c.id);
+  const [facts,due,active,restricted]=await Promise.all([
+    workRows(scope(user),ids,now,settings,replies,user),
+    db.task.groupBy({by:['customerId'],where:{customerId:{in:ids},customer:scope(user),AND:await visibleLegacyTaskSource(),...followWhere},_min:{dueDate:true}}),
+    lastSocial(user,ids),customerRedactions(user,ids),
+  ]);
+  const earliest=new Map(due.map(t=>[t.customerId,t._min.dueDate]));
+  return {summary,prefs,board:columnPages?{columns,size}:null,
+    rows: rows.map(row => {
+      const c=legacyCustomerView(row,restricted);
+      const last=[active.get(c.id),c.lastWhatsAppAt,c.lastInboundAt,c.lastOutboundAt].filter((d):d is Date=>!!d).sort((a,b)=>+b-+a)[0];
+      const next=[earliest.get(c.id),c.nextFollowUpAt].filter((d):d is Date=>!!d).sort((a,b)=>+a-+b)[0];
+      return {...c,revisit:revisits.get(c.id),work:facts.get(c.id),contact:contactNumber(c),entryZone:confirmedZone(c).timezone,
+        lastCommunicationAt:last||null,earliestPlan:next||null};
+    }), total, otherTotal, page: q.page, pageSize: q.pageSize, countries: countries.map(c => c.country), pool,
     grades: Object.fromEntries(GRADE_TABS.map(grade => [grade, grades.find(g => g.leadGrade === grade)?._count._all ?? 0])) as Record<(typeof GRADE_TABS)[number], number>,
   };
 }
@@ -193,16 +267,17 @@ export async function customerList(user: Actor, input: unknown) {
  */
 export async function customerPreview(id: unknown, user: Actor) {
   const customerId = z.string().trim().min(1).max(191).parse(id);
+  const [visibility,restricted] = await Promise.all([visibleLegacyFollowUps(user),customerRedactions(user,[customerId])]);
   const c = await db.customer.findFirst({
     where: { id: customerId, ...scope(user) },
     include: {
       owner: { select: { name: true } },
       deals: { select: { id: true, dealAmount: true, currency: true, dealDate: true }, orderBy: { dealDate: 'desc' } },
-      followUps: { select: { id: true, type: true, content: true, followUpAt: true, nextFollowUpAt: true }, orderBy: { followUpAt: 'desc' }, take: 3 },
-      _count: { select: { followUps: true, submissions: true } },
+      followUps: { where:visibility, select: { id: true, type: true, content: true, followUpAt: true, nextFollowUpAt: true }, orderBy: { followUpAt: 'desc' }, take: 3 },
+      _count: { select: { followUps: {where:visibility}, submissions: true } },
     },
   });
   if (!c) throw new HttpError(404, '客户不存在或无访问权限');
-  const { _count, ...customer } = c;
-  return { ...customer, contact: contactNumber(c), followUpCount: _count.followUps, submissionCount: _count.submissions };
+  const { _count, ...customer } = legacyCustomerView(c,restricted);
+  return { ...customer, contact: contactNumber(customer), followUpCount: _count.followUps, submissionCount: _count.submissions };
 }

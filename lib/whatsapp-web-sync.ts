@@ -8,6 +8,13 @@ export function e164(value: string | null | undefined): string | null {
 }
 export function storedE164(value: string | null | undefined): string | null { return canonicalPhone(value,undefined,true); }
 
+// Current devices use +E.164. Earlier local imports may retain the international
+// digits or the 00 prefix. Keep this equivalence limited to the Web bridge.
+export function webAccountForms(value:string):string[] {
+  const number=storedE164(value);
+  return number?[...new Set([value,number,number.slice(1),'00'+number.slice(1)])]:[value];
+}
+
 const attachment = z.object({
   kind: z.enum(['image', 'video', 'audio', 'document', 'sticker']),
   fileName: z.string().max(255).refine(v => !/^(?:https?:|blob:|data:|file:)/i.test(v.trim()), '附件名不能是链接').optional(),

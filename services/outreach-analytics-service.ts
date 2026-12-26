@@ -1,3 +1,5 @@
+import { visibleWaHistory } from './wa-metric-visibility';
+import { outreachExperiment } from './outreach-experiment-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -6,8 +8,8 @@ import { dayKey, periodRange } from '@/lib/time';
 import { currentCustomers } from '@/lib/customer-group';
 import { liveTouches } from './outreach-script-service';
 import {
-  COUNTED_MATCHES, DAY, DELETED_SCRIPT, GRADES, POSITION_LABELS, SCRIPT_STATUSES, SUGGESTIONS, isEffective, judgeArms, percent, positionEnum, readConfig,
-  type ArmResult, type OutreachConfig, type Suggestion,
+  COUNTED_MATCHES, DAY, DELETED_SCRIPT, GRADES, POSITION_LABELS, SCRIPT_STATUSES, SUGGESTIONS, isEffective, percent, positionEnum, readConfig,
+  type OutreachConfig, type Suggestion,
 } from '@/lib/outreach';
 
 /**
@@ -22,6 +24,7 @@ export const dashboardQuery = z.object({
   language: z.enum(['ALL', 'en', 'fr', 'ar']).default('ALL'),
   range: z.enum(['30', '90', '180', 'all']).default('30'),
   channel: z.enum(['ALL', 'TEMPLATE', 'MANUAL']).default('ALL'),
+  observe: z.enum(['7','30','60']).default('7'),
 });
 export type DashboardQuery = z.infer<typeof dashboardQuery>;
 
@@ -36,11 +39,11 @@ function tally(rows: TouchRow[]): Tally {
   return rows.reduce((sum, t) => ({ sent: sum.sent + 1, matured: sum.matured + (matured(t) ? 1 : 0), replied: sum.replied + (t.replied24h ? 1 : 0),
     effective: sum.effective + (t.replied24h && isEffective(t.replyQuality) ? 1 : 0), late: sum.late + (t.lateReply ? 1 : 0) }), { sent: 0, matured: 0, replied: 0, effective: 0, late: 0 });
 }
-const arm = (t: Tally) => ({ replied: t.replied, sent: t.matured });
 
-function touchWhere(query: DashboardQuery, since: Date | null, until?: Date): Prisma.OutreachTouchWhereInput {
+
+async function touchWhere(query: DashboardQuery, since: Date | null, until?: Date, user?: Actor): Promise<Prisma.OutreachTouchWhereInput> {
   // Script numbers count 新客户 only (lib/customer-group): 旧客户 records made before the split stay but are left out.
-  return { code: query.position, judgeStatus: { not: 'VOID' }, customer: { AND: [{ deletedAt: null }, currentCustomers] }, AND: [liveTouches],
+  return { code: query.position, judgeStatus: { not: 'VOID' }, customer: { AND: [user?scope(user):{deletedAt:null}, currentCustomers,{historyState:null},await visibleWaHistory()] }, AND: [liveTouches],
     ...(since || until ? { sentAt: { ...(since ? { gte: since } : {}), ...(until ? { lt: until } : {}) } } : {}),
     ...(query.language !== 'ALL' ? { language: query.language } : {}),
     ...(query.channel === 'TEMPLATE' ? { channel: 'BOS_TEMPLATE' } : query.channel === 'MANUAL' ? { channel: { in: ['BOS_FREE', 'PHONE'] } } : {}) };
@@ -48,29 +51,19 @@ function touchWhere(query: DashboardQuery, since: Date | null, until?: Date): Pr
 
 type Script = { id: string; code: string; status: string; content: string; versionNote: string; grades: string; language: string };
 
-/**
- * Per grade, the script to use: the one most likely best among scripts past the sample threshold. A grade without
- * enough data borrows the A+B merged data, labelled as such.
- */
-function recommend(scripts: Script[], rows: TouchRow[], config: OutreachConfig) {
-  const countedRows = rows.filter(counted);
-  const per = (grades: readonly string[]) => scripts.map(s => tally(countedRows.filter(t => t.scriptId === s.id && grades.includes(t.grade))));
-  const pick = (tallies: Tally[]) => {
-    const results = judgeArms(tallies.map(arm), config);
-    let best = -1;
-    results.forEach((r, i) => { if (r.probability !== null && (best < 0 || r.probability > results[best].probability!)) best = i; });
-    return { results, best };
-  };
-  return GRADES.map(grade => {
-    const tallies = per([grade]);
-    const own = pick(tallies);
-    const merged = own.best < 0 ? pick(per(['A', 'B'])) : null;
-    const best = own.best >= 0 ? own.best : merged?.best ?? -1;
-    return { grade, cells: scripts.map((s, i) => ({ scriptId: s.id, ...tallies[i], rate: percent(tallies[i].replied, tallies[i].matured),
-      enough: tallies[i].matured >= config.minSample, probability: own.results[i].probability, suggestion: own.results[i].suggestion })),
-      recommended: best >= 0 ? scripts[best].id : null, merged: own.best < 0 && best >= 0,
-      mergedProbability: own.best < 0 && merged && best >= 0 ? merged.results[best].probability : null };
-  });
+// A reply-only probability is not an experiment result. Keep the diagnostic matrix, without
+// borrowing samples across grades, retiring a script, or picking a winner on this proxy.
+function diagnostics(scripts:Script[],rows:TouchRow[],config:OutreachConfig){
+  const accepted=rows.filter(counted);
+  return GRADES.map(grade=>({
+    grade,merged:false,recommended:null,mergedProbability:null,
+    cells:scripts.map(s=>{
+      const stats=tally(accepted.filter(t=>t.grade===grade&&t.scriptId===s.id));
+      const enough=stats.matured>=config.minSample;
+      return {scriptId:s.id,...stats,rate:percent(stats.replied,stats.matured),enough,
+        probability:null,suggestion:enough?'CONTINUE':'INSUFFICIENT'};
+    }),
+  }));
 }
 
 async function setup() {
@@ -79,15 +72,15 @@ async function setup() {
 }
 
 export async function outreachDashboard(user: Actor, input: unknown = {}, now = new Date()) {
-  void user;
   const query = dashboardQuery.parse(input);
   const { config, timezone, startedAt } = await setup();
   const since = query.range === 'all' ? null : new Date(now.getTime() - Number(query.range) * DAY);
-  const [rows, scripts, report] = await Promise.all([
-    db.outreachTouch.findMany({ where: touchWhere(query, since), select: touchSelect }),
+  const [rows, scripts, report,experiment] = await Promise.all([
+    db.outreachTouch.findMany({ where: await touchWhere(query, since,now,user), select: touchSelect }),
     db.outreachScript.findMany({ where: { position: query.position, status: { not: DELETED_SCRIPT }, ...(query.language !== 'ALL' ? { language: query.language } : {}) },
       select: { id: true, code: true, status: true, content: true, versionNote: true, grades: true, language: true }, orderBy: { code: 'asc' } }),
-    db.outreachReport.findFirst({ orderBy: { weekStart: 'desc' } }),
+    user.role==='ADMIN'&&!Object.keys(await visibleWaHistory()).length?db.outreachReport.findFirst({ orderBy: { weekStart: 'desc' } }):null,
+    query.position==='T0'?outreachExperiment(user,query,now):null,
   ]);
   const inGrade = (t: TouchRow) => query.grade === 'ALL' || t.grade === query.grade;
   const filtered = rows.filter(inGrade);
@@ -95,32 +88,33 @@ export async function outreachDashboard(user: Actor, input: unknown = {}, now = 
   // Scripts shown: those active, plus retired ones that still have touches in the period.
   const shown = scripts.filter(s => s.status !== 'RETIRED' || countedRows.some(t => t.scriptId === s.id));
   const tallies = shown.map(s => tally(countedRows.filter(t => t.scriptId === s.id)));
-  const results: ArmResult[] = judgeArms(tallies.map(arm), config);
+  const results=tallies.map(t=>({suggestion:(t.matured>=config.minSample?'CONTINUE':'INSUFFICIENT') as Suggestion}));
   const nonStandard = tally(filtered.filter(t => !counted(t) && t.judgeStatus === 'DONE'));
   const all = tally(filtered);
-  const matrix = recommend(shown, rows, config).filter(g => query.grade === 'ALL' || g.grade === query.grade);
+  const matrix = diagnostics(shown, rows, config).filter(g => query.grade === 'ALL' || g.grade === query.grade);
   return {
-    query, generatedAt: now, timezone, startedAt, positionLabel: POSITION_LABELS[query.position], minSample: config.minSample,
+    query, experiment, generatedAt: now, timezone, startedAt, positionLabel: POSITION_LABELS[query.position], minSample: config.minSample,
     cards: { sent: all.sent, replyRate: percent(all.replied, all.matured), effectiveRate: percent(all.effective, all.matured), pending: all.sent - all.matured,
       late: all.late, testing: scripts.filter(s => s.status === 'TESTING').length, waiting: filtered.filter(t => t.judgeStatus !== 'DONE').length },
     ranking: shown.map((s, i) => ({ id: s.id, code: s.code, status: s.status, statusLabel: SCRIPT_STATUSES[s.status as keyof typeof SCRIPT_STATUSES] ?? s.status,
       content: s.content, versionNote: s.versionNote, language: s.language, ...tallies[i],
       replyRate: percent(tallies[i].replied, tallies[i].matured), effectiveRate: percent(tallies[i].effective, tallies[i].matured),
-      probability: results[i].probability, suggestion: results[i].suggestion, suggestionLabel: SUGGESTIONS[results[i].suggestion] }))
-      .sort((a, b) => (b.probability ?? -1) - (a.probability ?? -1) || (b.replyRate ?? -1) - (a.replyRate ?? -1) || a.code.localeCompare(b.code)),
+      probability: null, suggestion: results[i].suggestion, suggestionLabel: SUGGESTIONS[results[i].suggestion] }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
     nonStandard: { ...nonStandard, replyRate: percent(nonStandard.replied, nonStandard.matured) },
     matrix: matrix.map(g => ({ ...g, cells: g.cells.map(c => ({ ...c, code: shown.find(s => s.id === c.scriptId)!.code })) })),
-    report: report ? { weekStart: report.weekStart, lines: report.lines as ReportLine[], generatedAt: report.generatedAt, live: false }
-      : { weekStart: weekStartKey(now, timezone), lines: await conclusionLines(now, config), generatedAt: now, live: true },
+    report: report && Array.isArray(report.lines) && (report.lines as ReportLine[]).every(line=>line?.scriptCode===null)
+      ? { weekStart: report.weekStart, lines: report.lines as ReportLine[], generatedAt: report.generatedAt, live: false }
+      : { weekStart: weekStartKey(now, timezone), lines: await conclusionLines(now,config,user), generatedAt: now, live: true },
     quality: await qualityChecks(user, now, config, timezone),
   };
 }
 export type OutreachDashboard = Awaited<ReturnType<typeof outreachDashboard>>;
 
 /** Per salesperson, the share of their judged touches that were not a library script as written or lightly edited. */
-export async function nonStandardShares(since: Date, until = new Date()) {
+export async function nonStandardShares(since: Date, until = new Date(),user?:Actor) {
   const [judged, users] = await Promise.all([
-    db.outreachTouch.findMany({ where: { sentAt: { gte: since, lt: until }, judgeStatus: 'DONE', matchType: { not: '' }, customer: { AND: [{ deletedAt: null }, currentCustomers] }, AND: [liveTouches] },
+    db.outreachTouch.findMany({ where: { sentAt: { gte: since, lt: until }, judgeStatus: 'DONE', matchType: { not: '' }, customer: { AND: [user?scope(user):{deletedAt:null}, currentCustomers,{historyState:null},await visibleWaHistory()] }, AND: [liveTouches] },
       select: { senderId: true, matchType: true, scriptId: true } }),
     db.user.findMany({ select: { id: true, name: true } }),
   ]);
@@ -137,13 +131,14 @@ export async function nonStandardShares(since: Date, until = new Date()) {
 
 /** Who sends their own words instead of the library, and how often a person had to correct DeepSeek this month. */
 async function qualityChecks(user: Actor, now: Date, config: OutreachConfig, timezone: string) {
+  const allowed={AND:[scope(user),currentCustomers,{historyState:null},await visibleWaHistory()]};
   const month = periodRange('MONTH', dayKey(now, timezone), timezone);
   const [shares, overrides, aiTouches, aiReplies] = await Promise.all([
-    nonStandardShares(new Date(now.getTime() - 7 * DAY), now),
+    nonStandardShares(new Date(now.getTime() - 7 * DAY), now,user),
     db.outreachOverride.findMany({ where: { createdAt: { gte: month.start, lt: month.end }, aiOriginal: true, reason: { not: 'VOICE_IMAGE' },
-      OR: [{ touch: { AND: [{ customer: currentCustomers }, liveTouches] } }, { reply: { customer: currentCustomers } }] }, select: { touchId: true, replyId: true } }),
-    db.outreachTouch.count({ where: { judgedAt: { gte: month.start, lt: month.end }, customer: currentCustomers, AND: [liveTouches], OR: [{ judgedBy: 'AI' }, { overrides: { some: { aiOriginal: true } } }] } }),
-    db.outreachReply.count({ where: { judgedAt: { gte: month.start, lt: month.end }, customer: currentCustomers, OR: [{ judgedBy: 'AI' }, { overrides: { some: { aiOriginal: true } } }] } }),
+      OR: [{ touch: { AND: [{ customer: allowed }, liveTouches] } }, { reply: { customer: allowed } }] }, select: { touchId: true, replyId: true } }),
+    db.outreachTouch.count({ where: { judgedAt: { gte: month.start, lt: month.end }, customer: allowed, AND: [liveTouches], OR: [{ judgedBy: 'AI' }, { overrides: { some: { aiOriginal: true } } }] } }),
+    db.outreachReply.count({ where: { judgedAt: { gte: month.start, lt: month.end }, customer: allowed, OR: [{ judgedBy: 'AI' }, { overrides: { some: { aiOriginal: true } } }] } }),
   ]);
   const people = shares.map(p => ({ ...p, alert: p.total > 0 && p.share > config.nonStandardShare }))
     .filter(p => user.role === 'ADMIN' || p.id === user.id).sort((a, b) => b.share - a.share);
@@ -162,7 +157,7 @@ export async function scriptTouches(scriptId: string, user: Actor, input: unknow
   const script = await db.outreachScript.findUnique({ where: { id: scriptId }, select: { id: true, code: true, content: true, versionNote: true, status: true, position: true, language: true, grades: true } });
   if (!script || script.status === DELETED_SCRIPT) throw new HttpError(404, '话术不存在');
   const since = query.range === 'all' ? null : new Date(Date.now() - Number(query.range) * DAY);
-  const touches = await db.outreachTouch.findMany({ where: { scriptId, judgeStatus: { not: 'VOID' }, customer: { AND: [scope(user), currentCustomers] }, ...(since ? { sentAt: { gte: since } } : {}),
+  const touches = await db.outreachTouch.findMany({ where: { ...await touchWhere({...query,position:script.position as DashboardQuery['position']},since,new Date(),user),scriptId,
     ...(query.grade !== 'ALL' ? { grade: query.grade } : {}) }, orderBy: { sentAt: 'desc' }, take: 200,
     select: { id: true, code: true, sentAt: true, channel: true, matchType: true, grade: true, replied24h: true, lateReply: true, replyQuality: true, repliedAt: true, senderId: true,
       customer: { select: { id: true, name: true, country: true } } } });
@@ -176,39 +171,21 @@ export async function scriptTouches(scriptId: string, user: Actor, input: unknow
 export type ReportLine = { grade: string; text: string; scriptCode: string | null; suggestion: Suggestion | null; merged: boolean };
 const weekStartKey = (now: Date, timezone: string) => dayKey(periodRange('WEEK', dayKey(now, timezone), timezone).start, timezone);
 
-/**
- * One sentence per grade for every position with scripts under test, from all data before `until`, e.g. "A类：T0-A2
- * 回复率 38%（发送 34 条），胜出概率 93%，建议设为胜出。" The system only suggests; operations change the status.
- */
-async function conclusionLines(until: Date, config: OutreachConfig): Promise<ReportLine[]> {
-  const testing = await db.outreachScript.groupBy({ by: ['position'], where: { status: { in: ['TESTING', 'WINNER'] } }, _count: { _all: true } });
-  const positions = testing.filter(p => p._count._all >= 2).map(p => p.position).sort();
-  const lines: ReportLine[] = [];
-  for (const position of positions) {
-    const query = dashboardQuery.parse({ position, range: 'all' });
-    const [rows, scripts] = await Promise.all([
-      db.outreachTouch.findMany({ where: touchWhere(query, null, until), select: touchSelect }),
-      db.outreachScript.findMany({ where: { position, status: { in: ['TESTING', 'WINNER'] } }, select: { id: true, code: true, status: true, content: true, versionNote: true, grades: true, language: true }, orderBy: { code: 'asc' } }),
-    ]);
-    for (const g of recommend(scripts, rows, config)) {
-      const label = `${g.grade}类`;
-      const best = g.recommended ? g.cells.find(c => c.scriptId === g.recommended)! : null;
-      const code = (id: string) => scripts.find(s => s.id === id)!.code;
-      if (!best) {
-        const most = [...g.cells].sort((a, b) => b.matured - a.matured)[0];
-        lines.push({ grade: g.grade, scriptCode: null, suggestion: 'INSUFFICIENT', merged: false,
-          text: `${label}：${position} 数据不足${most ? `（最多的 ${code(most.scriptId)} 已满 24 小时 ${most.matured} 条，需 ${config.minSample} 条）` : ''}，继续轮换。` });
-        continue;
-      }
-      if (g.merged) {
-        lines.push({ grade: g.grade, scriptCode: code(best.scriptId), suggestion: null, merged: true,
-          text: `${label}：本等级数据不足，参考 A+B 合并数据，${code(best.scriptId)} 领先，胜出概率 ${Math.round((g.mergedProbability ?? 0) * 100)}%（合并数据）。` });
-        continue;
-      }
-      const verdict = best.suggestion === 'WIN' ? '建议设为胜出' : '继续测试';
-      const retire = g.cells.filter(c => c.suggestion === 'RETIRE').map(c => `${code(c.scriptId)} 胜出概率 ${Math.round((c.probability ?? 0) * 100)}%，建议停用`);
-      lines.push({ grade: g.grade, scriptCode: code(best.scriptId), suggestion: best.suggestion, merged: false,
-        text: `${label}：${code(best.scriptId)} 回复率 ${best.rate ?? 0}%（发送 ${best.matured} 条），胜出概率 ${Math.round((best.probability ?? 0) * 100)}%，${verdict}。${retire.length ? `${retire.join('；')}。` : ''}` });
+// The weekly snapshot describes engagement only. Existing historical recommendations remain
+// in storage, but are not presented as decisions for a new, differently scoped user or period.
+async function conclusionLines(until:Date,config:OutreachConfig,user?:Actor):Promise<ReportLine[]>{
+  const testing=await db.outreachScript.groupBy({by:['position'],where:{status:{in:['TESTING','WINNER']}},_count:{_all:true}});
+  const positions=testing.filter(p=>p._count._all>=2).map(p=>p.position).sort();
+  const lines:ReportLine[]=[];
+  for(const position of positions){
+    const query=dashboardQuery.parse({position,range:'all'});
+    const rows=await db.outreachTouch.findMany({where:await touchWhere(query,null,until,user),select:touchSelect});
+    for(const grade of GRADES){
+      const facts=rows.filter(t=>t.grade===grade&&counted(t)&&+t.sentAt+DAY<=+until);
+      if(!facts.length)continue;
+      const count=facts.filter(t=>t.replied24h).length;
+      lines.push({grade,scriptCode:null,suggestion:facts.length<config.minSample?'INSUFFICIENT':'CONTINUE',merged:false,
+        text:`${position} · ${grade} 级已满 24 小时 ${facts.length} 次，其中 ${count} 次收到回复。${facts.length<config.minSample?'样本不足。':''}`});
     }
   }
   return lines;
@@ -238,7 +215,7 @@ export async function scopedTouchResults(user:Actor, input:unknown, now=new Date
   const q=dashboardQuery.extend({country:z.string().trim().max(100).optional()}).strict().parse(input);
   const since=q.range==='all'?null:new Date(+now-Number(q.range)*DAY);
   const rows=await db.outreachTouch.findMany({
-    where:{AND:[touchWhere(q,since,now),{customer:{...scope(user),...(q.country?{country:q.country}:{})}},
+    where:{AND:[await touchWhere(q,since,now),{customer:{...scope(user),...(q.country?{country:q.country}:{})}},
       ...(q.grade==='ALL'?[]:[{grade:q.grade}])]},
     select:{...touchSelect, customerId:true,script:{select:{code:true}},customer:{select:{country:true,
       quotations:{where:{status:'SENT',sentAt:{lte:now}},select:{sentAt:true}},

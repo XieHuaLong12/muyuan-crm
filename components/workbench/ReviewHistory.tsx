@@ -62,7 +62,7 @@ export function ReviewHistory({ data }: { data: Data }) {
               if (d.future || !d.inMonth) return <span key={d.key} className={`${className} is-future`} aria-hidden={!d.inMonth || undefined}>{body}</span>;
               const hasEntry = data.journal.some(j => j.date === d.key);
               const href = hasEntry ? `#day-${d.key}` : d.key >= backfillFrom ? `/workbench/review?date=${d.key}` : undefined;
-              return href ? <Link key={d.key} href={href} className={className} aria-label={label}>{body}</Link> : <span key={d.key} className={className} aria-label={label}>{body}</span>;
+              return href ? <Link key={d.key} href={href} className={className} aria-label={label}>{body}</Link> : <span key={d.key} className={className} role="group" aria-label={label}>{body}</span>;
             })}
           </div>
           <small className="bos-wb-muted">周末也计入完成率；标为休息的日子不计入，也不打断连续复盘。点一天查看那天的复盘，没复盘的 30 天内可以补写。</small>

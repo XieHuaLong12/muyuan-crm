@@ -46,7 +46,7 @@ export async function whatsappConnectionStatus(): Promise<WhatsAppConnectionStat
     appId: process.env.META_APP_ID?.trim() || '',
     configurationId: process.env.META_EMBEDDED_SIGNUP_CONFIG_ID?.trim() || '',
     graphVersion: graphVersion(),
-    webhookUrl: 'https://avenlee.online/api/whatsapp/webhook',
+    webhookUrl: (process.env.PUBLIC_APP_URL?.replace(/\/$/,'')||'')+'/api/whatsapp/webhook',
     connection: row
       ? {
           status: row.status,
@@ -60,7 +60,7 @@ export async function whatsappConnectionStatus(): Promise<WhatsAppConnectionStat
           subscribedAt: row.subscribedAt?.toISOString() ?? null,
           connectedAt: row.connectedAt?.toISOString() ?? null,
           lastVerifiedAt: row.lastVerifiedAt?.toISOString() ?? null,
-          lastError: row.lastError,
+          lastError: row.lastError?'最近一次连接失败，请核对授权并重试。':'',
         }
       : null,
   };
@@ -117,7 +117,7 @@ async function phoneMetadata(phoneNumberId: string, accessToken: string): Promis
     signal: AbortSignal.timeout(10000),
     redirect: 'error',
   });
-  if (!response.ok) return { id: phoneNumberId, displayPhoneNumber: '', verifiedName: '' };
+  if (!response.ok) throw new HttpError(403,'无法核实该 WhatsApp 业务号，请核对接入权限');
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   return {
     id: phoneNumberId,
@@ -141,6 +141,8 @@ async function discoverPhoneNumber(wabaId: string, accessToken: string): Promise
     displayPhoneNumber: typeof row.display_phone_number === 'string' ? row.display_phone_number : '',
     verifiedName: typeof row.verified_name === 'string' ? row.verified_name : '',
   })).filter((row) => row.id);
+  const wanted=process.env.WHATSAPP_PREFERRED_PHONE_NUMBER_ID?.trim();
+  if(wanted&&rows.some(r=>r.id===wanted))return rows.find(r=>r.id===wanted)!;
   if (rows.length === 1) return rows[0];
   if (!rows.length) throw new HttpError(409, 'Meta 没有返回可用的 WhatsApp 电话号码');
   throw new HttpError(409, `这个 WABA 有 ${rows.length} 个电话号码。请在 Hostinger 设置 WHATSAPP_PREFERRED_PHONE_NUMBER_ID 后重试。`);
@@ -151,61 +153,33 @@ export async function completeWhatsAppEmbeddedSignup(input: unknown) {
   if (!process.env.META_EMBEDDED_SIGNUP_CONFIG_ID?.trim()) throw new HttpError(503, 'Embedded Signup Configuration ID 尚未配置');
   const configuredPhoneId = process.env.WHATSAPP_PREFERRED_PHONE_NUMBER_ID?.trim();
   const initialPhoneId = value.phoneNumberId || configuredPhoneId || '';
+  if(process.env.CRM_BLOCK_EXTERNAL==='1')throw new HttpError(409,'隔离体验环境不连接真实业务号');
   const now = new Date();
-  await db.whatsAppIntegration.upsert({
-    where: { id: 'primary' },
-    create: {
-      id: 'primary',
-      status: 'CONNECTING',
-      connectionMode: 'COEXISTENCE',
-      businessId: value.businessId,
-      wabaId: value.wabaId,
-      phoneNumberId: initialPhoneId,
-      encryptedAccessToken: '',
-      scopes: '',
-      lastError: '',
-    },
-    update: {
-      status: 'CONNECTING',
-      businessId: value.businessId,
-      wabaId: value.wabaId,
-      phoneNumberId: initialPhoneId,
-      lastError: '',
-    },
-  });
-
-  try {
-    const token = await exchangeCode(value.code);
-    await subscribeWaba(value.wabaId, token.accessToken);
-    const meta = initialPhoneId
-      ? await phoneMetadata(initialPhoneId, token.accessToken)
-      : await discoverPhoneNumber(value.wabaId, token.accessToken);
-    const expiresAt = token.expiresIn ? new Date(Date.now() + token.expiresIn * 1000) : null;
-    await db.whatsAppIntegration.update({
-      where: { id: 'primary' },
-      data: {
-        status: 'CONNECTED',
-        connectionMode: 'COEXISTENCE',
-        businessId: value.businessId,
-        wabaId: value.wabaId,
-        phoneNumberId: meta.id,
-        displayPhoneNumber: meta.displayPhoneNumber,
-        verifiedName: meta.verifiedName,
-        encryptedAccessToken: sealSecret(token.accessToken),
-        tokenExpiresAt: expiresAt,
-        subscribedAt: now,
-        connectedAt: now,
-        lastVerifiedAt: now,
-        lastError: '',
-      },
-    });
-    return whatsappConnectionStatus();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'WhatsApp 连接失败';
-    await db.whatsAppIntegration.update({
-      where: { id: 'primary' },
-      data: { status: 'ERROR', lastError: message },
-    });
-    throw error;
+  // Validate first. A cancelled/failed login must never unbind or overwrite a working credential.
+  const token=await exchangeCode(value.code).catch(()=>{throw new HttpError(502,'Meta 授权未完成，请重新授权');});
+  const meta=await (initialPhoneId?phoneMetadata(initialPhoneId,token.accessToken):discoverPhoneNumber(value.wabaId,token.accessToken))
+    .catch(error=>{throw new HttpError(409,error instanceof HttpError&&error.status===409?error.message:'无法核实官方号码，请检查授权范围');});
+  if(!/^\d{1,48}$/.test(meta.id)||!meta.displayPhoneNumber)throw new HttpError(409,'平台未返回可核对的业务号码');
+  if(initialPhoneId){
+    const url=new URL(graphBase()+'/'+value.wabaId+'/phone_numbers');
+    url.searchParams.set('fields','id');url.searchParams.set('limit','100');
+    const check=await fetch(url,{headers:{Authorization:'Bearer '+token.accessToken},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)}).catch(()=>null);
+    const result=await check?.json().catch(()=>null) as {data?:Array<{id:string}>}|null;
+    if(!check?.ok||!result?.data?.some(r=>r.id===meta.id))throw new HttpError(409,'该号码与选定 WABA 的归属无法确认，原连接已保留');
   }
+  await subscribeWaba(value.wabaId,token.accessToken).catch(()=>{throw new HttpError(502,'Webhook 订阅失败，请核对管理权限');});
+  const expiresAt=token.expiresIn?new Date(Date.now()+token.expiresIn*1000):null;
+  const data={status:'CONNECTED',connectionMode:'COEXISTENCE',businessId:value.businessId,wabaId:value.wabaId,
+    phoneNumberId:meta.id,displayPhoneNumber:meta.displayPhoneNumber,verifiedName:meta.verifiedName,encryptedAccessToken:sealSecret(token.accessToken),
+    tokenExpiresAt:expiresAt,subscribedAt:now,connectedAt:now,lastVerifiedAt:now,lastError:''};
+  const rowId=await db.$transaction(async tx=>{
+    // Serialize assignment of the historical primary id across concurrent signup tabs.
+    await tx.$queryRaw`SELECT id FROM Setting WHERE id='system' FOR UPDATE`;
+    const previous=await tx.whatsAppIntegration.findUnique({where:{id:'primary'},select:{phoneNumberId:true}});
+    const id=!previous?.phoneNumberId||previous.phoneNumberId===meta.id?'primary':'phone:'+meta.id;
+    await tx.whatsAppIntegration.upsert({where:{id},create:{id,...data,scopes:''},update:data});
+    return id;
+  });
+  const result=await whatsappConnectionStatus();
+  return {...result,authorizedNumber:meta.displayPhoneNumber.replace(/.(?=.{4})/g,'•'),additional:rowId!=='primary'};
 }

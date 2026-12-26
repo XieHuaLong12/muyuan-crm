@@ -74,7 +74,7 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
   );
   const owners = boot.users.filter(u => u.isActive !== false || u.id === customer?.ownerId);
   return (
-    <Dialog inline={inline} open onClose={onClose} title={customer ? '编辑客户' : '新建客户'}>
+    <Dialog inline={inline} open className="sales-form-dialog" onClose={onClose} title={customer ? '编辑客户' : '新建客户'}>
       <form onSubmit={submit}>
         {!customer&&<div className="v-tabs"><button type="button" aria-pressed={quick} onClick={()=>setQuick(true)}>快速新增</button><button type="button" aria-pressed={!quick} onClick={()=>setQuick(false)}>完整新增</button></div>}
         <Field label="询盘日期 *">
@@ -99,9 +99,9 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
         </div>
         <h3>销售资料</h3>
         <div className="form-grid">
-          <Field label="客户阶段">
-            <select {...register('stage')}><Options items={Object.fromEntries(Object.entries(stages).filter(([k]) => k !== 'WON' || customer?.deals.length))} /></select>
-          </Field>
+          {!customer && <Field label="客户阶段">
+            <select {...register('stage')}><Options items={Object.fromEntries(Object.entries(stages).filter(([k]) => k !== 'WON'))} /></select>
+          </Field>}
           <Field label={customer && admin ? '负责人（修改即转交）' : '负责人'}>
             <select {...register('ownerId')}>
               {owners.map(u => <option key={u.id} value={u.id}>{u.name}{u.role === 'ADMIN' ? '（管理员）' : ''}{u.isActive === false ? '（已停用）' : ''}</option>)}
@@ -119,7 +119,7 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
             <input list="invalid-reasons" {...register('invalidReason')} />
             <datalist id="invalid-reasons">{invalidReasons.map(r => <option key={r}>{r}</option>)}</datalist>
           </Field>
-          {text('quotedAmount', '报价金额', 'number')}{text('nextFollowUpAt', '下次跟进时间', 'datetime-local')}
+          {text('quotedAmount', '报价金额', 'number')}{!customer && text('nextFollowUpAt', '下次跟进时间', 'datetime-local')}
         </div>
         <Field label="客户备注"><textarea rows={3} {...register('notes')} /></Field></div>
         <p className="error" role={error ? 'alert' : undefined}>{errorText(error, errors)}</p>
@@ -148,7 +148,7 @@ export function FollowForm({ customer, timezone, onClose, onSaved, inline = fals
     defaultValues: { type: 'WHATSAPP', followUpAt: formatInTimeZone(new Date(), timezone, "yyyy-MM-dd'T'HH:mm"), nextFollowUpAt: '' },
   });
   return (
-    <Dialog inline={inline} open onClose={onClose} title={`记录跟进 · ${customer.name}`}>
+    <Dialog inline={inline} open className="sales-form-dialog" onClose={onClose} title={`记录跟进 · ${customer.name}`}>
       <form onSubmit={handleSubmit(async v => {
         try { await api(`customers/${customer.id}/followups`, 'POST', v); onSaved(); } catch (e) { setError((e as Error).message); }
       })}>
@@ -158,7 +158,7 @@ export function FollowForm({ customer, timezone, onClose, onSaved, inline = fals
         </div>
         <Field label="跟进内容 *"><textarea rows={5} {...register('content')} placeholder="记录客户反馈、采购需求和下一步行动…" /></Field>
         <Field label="下次跟进时间（留空则结束待办）"><input type="datetime-local" {...register('nextFollowUpAt')} /></Field>
-        <p className="muted">在手机或其他工具里回复了客户，也请在这里登记：系统会把客户移出「待回复」。</p>
+        <p className="muted">这里保存跟进经过和下次联系时间。待回复按原会话的实际回复更新。</p>
         <p className="error">{errorText(error, errors)}</p>
         <div className="form-actions">
           <button type="button" onClick={onClose}>取消</button>
@@ -187,7 +187,7 @@ export function DealForm({ customer, deal, timezone, onClose, onSaved, inline = 
   });
   const amount = Number(watch('dealAmount') || 0), cost = Number(watch('productCost') || 0);
   return (
-    <Dialog inline={inline} open onClose={onClose} title={`${deal ? '修改成交' : '新增成交订单'} · ${customer.name}`}>
+    <Dialog inline={inline} open className="sales-form-dialog" onClose={onClose} title={`${deal ? '修改成交' : '新增成交订单'} · ${customer.name}`}>
       <form onSubmit={handleSubmit(async v => {
         try {
           if (deal) await api(`customers/${customer.id}/deals/${deal.id}`, 'PATCH', {
@@ -229,7 +229,7 @@ export function ReasonDialog({ title, description, label = '原因', confirmText
 }) {
   const [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   return (
-    <Dialog open onClose={() => { if (!busy) onClose(); }} title={title}>
+    <Dialog open className="sales-form-dialog" onClose={() => { if (!busy) onClose(); }} title={title}>
       <form onSubmit={async e => {
         e.preventDefault();
         if (reason.trim().length < 2) { setError('请填写原因（至少 2 个字）'); return; }
@@ -242,7 +242,7 @@ export function ReasonDialog({ title, description, label = '原因', confirmText
             {suggestions.map(s => <button key={s} type="button" aria-pressed={reason === s} onClick={() => setReason(s)}>{s}</button>)}
           </div>
         )}
-        <Field label={`${label} *`}><textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} maxLength={190} autoFocus /></Field>
+        <Field label={`${label} *`}><textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} maxLength={190} data-dialog-focus="" /></Field>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="form-actions">
           <button type="button" disabled={busy} onClick={onClose}>取消</button>
@@ -262,7 +262,7 @@ export function AssignDialog({ boot, customers, onClose, onAssigned }: {
   const [ownerId, setOwnerId] = useState((sales[0] ?? people[0])?.id ?? ''), [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   return (
-    <Dialog open onClose={() => { if (!busy) onClose(); }} title={customers.length === 1 ? `分配 / 转交 · ${customers[0].name}` : `分配 / 转交 ${customers.length} 位客户`}>
+    <Dialog open className="sales-form-dialog" onClose={() => { if (!busy) onClose(); }} title={customers.length === 1 ? `分配 / 转交 · ${customers[0].name}` : `分配 / 转交 ${customers.length} 位客户`}>
       <form onSubmit={async e => {
         e.preventDefault();
         setBusy(true); setError('');

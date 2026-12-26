@@ -2,121 +2,171 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-const AssistantHost=dynamic(()=>import('@/components/assistant/assistant-host').then(m=>m.AssistantHost),{ssr:false});
 import { usePathname, useSearchParams } from 'next/navigation';
 import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
 import { activeWorkspace } from '@/lib/role-workspace';
+import { loginHref } from '@/lib/workspace-return';
+import { SalesHistory } from '@/components/sales-history';
 import { Sidebar } from '@/components/ui/Sidebar';
+import { WorkspaceToolbar } from '@/components/ui/workspace-toolbar';
 import { MobileNav } from '@/components/ui/MobileNav';
-import { QuickCapture } from '@/components/ideas/QuickCapture';
-import { Search } from '@/components/ui/bos';
-import { LiveNotifications, NotificationControls } from '@/components/live-notifications';
-import { InstallAppBanner } from '@/components/pwa';
-
-// New leads must reach someone within minutes, so the feed refreshes every 20 seconds (every minute while the
-// tab is in the background, where desktop notifications still fire). The full task sync is only a safety net
-// (business events sync their own customer), so the browser asks for it at most every 15 minutes.
-const VISIBLE_POLL_MS = 20_000, HIDDEN_POLL_MS = 60_000, SYNC_EVERY_MS = 15 * 60_000;
-let lastSyncRequest = 0;
-
-const minutesSince = (iso: string | null) => iso ? Math.floor((Date.now() - Date.parse(iso)) / 60_000) : 0;
-
-const PERIOD_PARAMS = ['range', 'startDate', 'endDate'];
-
-/** Pages that belong together (e.g. list and kanban of the same customers) share one sidebar entry and these tabs. */
-function SectionTabs({ path, role }: { path: string; role: string }) {
-  const params = useSearchParams();
-  const active = activeWorkspace(path, role);
+import { LiveNotifications } from '@/components/live-notifications';
+const AssistantHost = dynamic(() => import('@/components/assistant/assistant-host').then((m) => m.AssistantHost), {
+  ssr: false,
+});
+const PERIOD_PARAMS = ['range', 'startDate', 'endDate', 'timezone', 'tz', 'period', 'window', 'from', 'to'];
+function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
+  const params = useSearchParams(),
+    active = activeWorkspace(path, boot.user.role);
   const current = active?.tab?.href;
-  const nav = useRef<HTMLElement>(null);
-  // On a phone the tabs are one row that scrolls sideways: bring the open one into view without moving the page.
+  const ref = useRef<HTMLElement>(null);
   useEffect(() => {
-    const row = nav.current, tab = row?.querySelector<HTMLElement>('[aria-current=page]');
-    if (row && tab && row.scrollWidth > row.clientWidth) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+    const row = ref.current,
+      tab = row?.querySelector<HTMLElement>('[aria-current=page]');
+    if (row && tab && row.scrollWidth > row.clientWidth)
+      row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
   }, [current]);
-  if (!active?.section.tabs) return null;
-  // Analysis pages share one period, so moving between them keeps the selected range.
-  const period = new URLSearchParams(active.section.keepPeriod ? PERIOD_PARAMS.flatMap(key => params.get(key) ? [[key, params.get(key)!]] : []) : []).toString();
+  if (!active || !['analytics', 'settings'].includes(active.section.icon)) return null;
+  const tabs =
+    active.section.tabs?.filter((tab) => !tab.hidden && (tab.href !== '/settings/ai' || boot.aiManagement)) ?? [];
+  if (tabs.length < 2) return null;
+  const period = new URLSearchParams(
+    active.section.keepPeriod ? PERIOD_PARAMS.flatMap((k) => (params.get(k) ? [[k, params.get(k)!]] : [])) : [],
+  ).toString();
   return (
-    <nav ref={nav} className="bos-section-tabs" aria-label={`${active.section.label}页面`}>
-      {active.section.tabs.map(tab => (
-        <Link key={tab.href} href={period ? `${tab.href}?${period}` : tab.href} aria-current={active.tab?.href === tab.href ? 'page' : undefined}>{tab.label}</Link>
+    <nav ref={ref} className="bos-section-tabs" aria-label={active.section.label + '页面'}>
+      {tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          prefetch={false}
+          href={tab.href + (period ? '?' + period : '')}
+          aria-current={
+            current === tab.href || (active.tab?.hidden && path.startsWith(tab.href + '/')) ? 'page' : undefined
+          }
+        >
+          {tab.label}
+        </Link>
       ))}
     </nav>
   );
 }
 
 export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
+  return (
+    <SessionShell key={boot.user.id + ':' + boot.user.role} boot={boot}>
+      {children}
+    </SessionShell>
+  );
+}
+
+function SessionShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
   const path = usePathname();
-  const page = ({'/workbench':'今日工作台','/customers':'客户管理','/customers/legacy':'旧客户','/analytics/ads':'广告分析','/command-center/customers':'客户分析','/messages':'聊天中心'} as Record<string,string>)[path];
+  const [panel, setPanel] = useState('');
   const [feed, setFeed] = useState<NotificationFeed>();
   const [error, setError] = useState('');
-  const admin = boot.user.role === 'ADMIN';
+  const actor = boot.user.id;
   useEffect(() => {
-    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let current: AbortController | undefined;
     async function refresh() {
+      clearTimeout(timer);
+      current?.abort();
+      if (document.hidden) return;
+      const controller = new AbortController();
+      current = controller;
       try {
-        const response = await fetch('/api/notifications', { cache: 'no-store', signal: controller.signal });
-        const body = await response.json();
-        if (!body.success) throw new Error('提醒暂时不可用');
-        if (!controller.signal.aborted) { setFeed(body.data); setError(''); }
-        if (!document.hidden && Date.now() - lastSyncRequest >= SYNC_EVERY_MS) {
-          lastSyncRequest = Date.now();
-          const sync = await fetch('/api/workflows/sync', { method: 'POST', signal: controller.signal });
-          if (!sync.ok) throw new Error('自动任务同步暂时不可用');
+        const res = await fetch('/api/notifications', { cache: 'no-store', signal: controller.signal });
+        if (res.status === 401) {
+          window.location.replace(loginHref(location.pathname + location.search));
+          return;
         }
-      } catch (e) {
-        if (!controller.signal.aborted) setError((e as Error).message);
+        const body = await res.json();
+        if (!body.success || !body.data?.viewerId || !body.data.viewerRole) throw Error();
+        if (controller.signal.aborted) return;
+        if (body.data.viewerId !== actor || body.data.viewerRole !== boot.user.role) {
+          setFeed(undefined);
+          window.location.reload();
+          return;
+        }
+        if (!controller.signal.aborted) {
+          setFeed(body.data);
+          setError('');
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setFeed(undefined);
+          setError('提醒暂时不可用，稍后将重试');
+        }
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 20000);
       }
-      if (!controller.signal.aborted) timer = setTimeout(refresh, document.hidden ? HIDDEN_POLL_MS : VISIBLE_POLL_MS);
     }
-    const wake = () => { if (!document.hidden) { clearTimeout(timer); void refresh(); } };
-    document.addEventListener('visibilitychange', wake);
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('muyuan-auth') : null;
+    if (channel) channel.onmessage = () => window.location.replace('/login');
+    // The logout action redirects this document. Only the other tabs should also redirect.
+    const stop = () => {
+      current?.abort();
+      clearTimeout(timer);
+      channel?.close();
+    };
+    window.addEventListener('crm:signed-out', stop);
+    const restore = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', restore);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('crm:work-changed', refresh);
     void refresh();
-    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', wake); };
-  }, []);
+    return () => {
+      stop();
+      window.removeEventListener('crm:signed-out', stop);
+      window.removeEventListener('pageshow', restore);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('crm:work-changed', refresh);
+    };
+  }, [actor, boot.user.role]);
   const counts = feed?.counts;
-  const poolWait = minutesSince(counts?.poolOldestAt ?? null);
-  const poolLate = !!counts?.pool && !!feed && poolWait >= feed.adLeadMinutes;
-  const messages = counts ? { count: counts.unreadConversations, urgent: false } : undefined;
-  const badges = admin
-    ? { pool: counts ? { count: counts.pool, urgent: poolLate } : undefined, messages }
-    : { today: counts ? { count: counts.today, urgent: counts.todayOverdue > 0 } : undefined, messages };
+  const badges = counts
+    ? {
+        messages: { count: counts.unreadConversations, urgent: false },
+        today: { count: counts.today, urgent: counts.todayOverdue > 0 },
+      }
+    : {};
+  const active = activeWorkspace(path, boot.user.role);
   return (
-    <div className={'bos bos-v2'+(page?' crm-v3':'')} data-screen={page}>
-      <a className="bos-skip" href="#bos-main">跳到主要内容</a>
+    <div
+      className="bos bos-v2 crm-v3 muyuan"
+      data-section={active?.section.icon}
+      data-screen={active?.tab?.label || active?.section.label}
+    >
+      <a className="bos-skip" href="#bos-main">
+        跳到主要内容
+      </a>
+      <SalesHistory actor={actor} />
       <Sidebar name={boot.user.name} role={boot.user.role} badges={badges} />
       <div className="bos-main-frame">
-        <div className="bos-topbar">
-          <span className="bos-topbar-label">LVANJU　/　{page&&<><strong>{page}</strong>　<small>V3.1</small></>} <span>{!page&&(admin ? '管理员 · 团队经营' : '销售 · 我的工作空间')}</span></span>
-          {!page&&<form action="/customers"><Search name="q" label={admin ? '搜索团队客户' : '搜索我的客户'} placeholder="搜索客户、公司或联系方式" /></form>}
-          {admin && !!counts?.pool && (
-            <Link href="/customers?assign=pending" className={`bos-lead-notice${poolLate ? ' is-urgent' : ''}`} title={poolLate ? `最早的线索已等待 ${poolWait} 分钟` : undefined}>
-              待分配 {counts.pool}{poolLate && <span className="bos-lead-notice-detail"> · 已等 {poolWait} 分钟</span>}
-            </Link>
-          )}
-          {!page && admin && !!counts?.pendingFirstContact && (
-            <Link href="/sales?queue=new" className={`bos-lead-notice${counts.overdueFirstContact ? ' is-urgent' : ''}`}>
-              待首联 {counts.pendingFirstContact}{!!counts.overdueFirstContact && <span className="bos-lead-notice-detail"> · 超时 {counts.overdueFirstContact}</span>}
-            </Link>
-          )}
-          {!page && !admin && !!counts?.today && (
-            <Link href="/sales" className={`bos-lead-notice${counts.todayOverdue ? ' is-urgent' : ''}`} title="今日工作：待首联、到期跟进和到期待办的客户">
-              今日待办 {counts.today}{!!counts.todayOverdue && <span className="bos-lead-notice-detail"> · 超时 {counts.todayOverdue}</span>}
-            </Link>
-          )}
-          {page&&<QuickCapture path={path} role={boot.user.role} />}
-          <NotificationControls />
+        <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error} onAssistant={() => setPanel(path)} />
+        <SectionTabs path={path} boot={boot} />
+        <div className="bos-live-tray">
+          <LiveNotifications userId={actor} items={feed?.items} />
         </div>
-        {error && <p className="bos-sync-error" role="status">{error}，将在后台重试。</p>}
-        <main id="bos-main" className="bos-main"><InstallAppBanner />{page? <details className="v-menu"><summary>更多页面</summary><SectionTabs path={path} role={boot.user.role} /></details>:<SectionTabs path={path} role={boot.user.role} />}{children}</main>
+        <main id="bos-main" className="bos-main" tabIndex={-1}>
+          {children}
+          {boot.assistant?.enabled && path === '/assistant' && <AssistantHost key={actor} boot={boot} />}
+        </main>
       </div>
       <MobileNav name={boot.user.name} role={boot.user.role} badges={badges} />
-      <LiveNotifications userId={boot.user.id} items={feed?.items} />
-      {!page&&<QuickCapture path={path} role={boot.user.role} />}
-      {boot.assistant?.enabled && !/\/(?:login|print|share|export)(?:\/|$)/.test(path) && <AssistantHost key={boot.user.id} boot={boot}/>}
+      {boot.assistant?.enabled && panel === path && path !== '/assistant' && (
+        <AssistantHost
+          key={actor}
+          boot={boot}
+          onDismiss={() => {
+            setPanel('');
+            document.querySelector<HTMLButtonElement>('.mu-command-trigger')?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

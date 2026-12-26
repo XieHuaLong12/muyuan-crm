@@ -13,13 +13,13 @@ export type OutreachView = Jsonify<OutreachNextView>;
  * The customer's outreach as the engine sees it: conversation state, the next touch and the script the rotation
  * assigned. Opening a chat is a POST because it may assign that script; `reload` runs after every send.
  */
-export function useOutreach(customerId: string) {
+export function useOutreach(customerId: string,active=true) {
   const [view, setView] = useState<OutreachView>();
   const reload = useCallback(async () => {
     try { setView(await api<OutreachView>('outreach/next', 'POST', { customerId })); }
     catch { setView(undefined); }
   }, [customerId]);
-  useEffect(() => { setView(undefined); void reload(); }, [reload]);
+  useEffect(() => {setView(undefined); if(active)void reload();}, [reload,active]);
   return { outreach: view, reloadOutreach: reload };
 }
 
@@ -37,7 +37,7 @@ export function OutreachBar({ view, timezone, canTemplate, onUseTemplate }: { vi
     if (!view?.script) return;
     try { await navigator.clipboard.writeText(view.script.rendered); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { setCopied(false); }
   }
-  if (view.state === 'STOPPED') return <div className="bos-chat-notice bos-outreach-bar"><MessageSquareQuote size={16} aria-hidden="true" /><span><strong>客户已要求停止联系。</strong>会话状态为「停止联系」，BOS 不再发送主动消息。</span></div>;
+  if (view.state === 'STOPPED') return <div className="bos-chat-notice bos-outreach-bar"><MessageSquareQuote size={16} aria-hidden="true" /><span><strong>客户已要求停止联系。</strong>会话状态为「停止联系」，木远 CRM 不再发送主动消息。</span></div>;
   return <div className="bos-outreach-bar" role="status">
     <div className="bos-outreach-bar-head">
       <MessageSquareQuote size={16} aria-hidden="true" />

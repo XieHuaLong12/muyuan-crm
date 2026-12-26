@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma, type AdvertisingFeedback, type Deal } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
+import { allowedWaMessages } from './wa-visibility';
 import { Actor, HttpError, scope, requireAdmin } from '@/lib/auth';
 import { graphVersion } from '@/lib/meta-graph';
 import { canonicalPhone, canonicalEmail } from '@/lib/contact-identity';
@@ -141,7 +142,12 @@ export async function recomputeAdvertisingFeedback(input: unknown, user: Actor) 
     const leads=await tx.customerLeadAttribution.findMany({where:{customerId,status:'MATCHED'},orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],
       select:{customerId:true,leadKey:true,status:true,occurredAt:true}});
     for(const source of leads)await leadFeedback(tx,source);
-    const firstOutbound=await tx.whatsAppMessage.findFirst({where:{customerId,direction:'OUTBOUND',status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']}},orderBy:[{sentAt:'asc'},{id:'asc'}],select:{sentAt:true}});
+    // Keep an existing event and its locked lead, even when its source number is no longer readable.
+    const firstOutbound=await tx.whatsAppMessage.findFirst({
+      where:{...await allowedWaMessages(tx),customerId,direction:'OUTBOUND',
+        OR:[{countsContact:true},{countsContact:null}],status:{notIn:['FAILED','PENDING','UNKNOWN','ENQUEUED','DELETED']}},
+      orderBy:[{sentAt:'asc'},{id:'asc'}],select:{sentAt:true},
+    });
     if(firstOutbound)await contactedFeedback(tx,customerId,firstOutbound.sentAt);
     const touchAt = (at: Date) => leads.find(lead => lead.occurredAt && lead.occurredAt <= at)?.leadKey;
     if (c.isQualified === true) await enqueueFeedback(tx, { eventId: `qualified:${customerId}:v1`, eventName: 'LeadQualified', customerId, leadKey: touchAt(c.updatedAt), eventTime: c.updatedAt });

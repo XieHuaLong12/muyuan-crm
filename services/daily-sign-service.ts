@@ -1,3 +1,4 @@
+import {allowedWaMessages} from './wa-visibility';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -174,7 +175,7 @@ async function dayCheck(user: Actor, topic: SignTopic, today: string, timezone: 
       return `今天往想法墙贴了 ${added} 张，挪动了 ${moved} 张旧纸条`;
     }
     default: {
-      const sent = await db.whatsAppMessage.findMany({ where: { sentById: user.id, direction: 'OUTBOUND', sentAt: within }, select: { customerId: true } });
+      const sent = await db.whatsAppMessage.findMany({ where: { ...await allowedWaMessages(),sentById: user.id, direction: 'OUTBOUND', sentAt: within }, select: { customerId: true } });
       return `今天在 BOS 里发了 ${sent.length} 条消息，回了 ${new Set(sent.map(m => m.customerId)).size} 位客户`;
     }
   }

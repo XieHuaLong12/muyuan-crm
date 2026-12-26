@@ -1,0 +1,765 @@
+{
+  "date": "2026-12-26",
+  "method": "service calls, local MySQL 9.2, isolated fixtures",
+  "additional": {
+    "customers": 1200,
+    "conversations": 1440,
+    "messages": 43200
+  },
+  "samples": {
+    "aggregateBefore": [
+      {
+        "label": "ADMIN-pending",
+        "ms": 261
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 1874
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 2360
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 502
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 534
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 1138
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 2437
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 2752
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 517
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 587
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 1000
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 2187
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 3294
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 601
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 886
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 1181
+      },
+      {
+        "label": "SALES-pending",
+        "ms": 101
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 942
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 1150
+      },
+      {
+        "label": "SALES-today",
+        "ms": 400
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 408
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 791
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 789
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 865
+      },
+      {
+        "label": "SALES-today",
+        "ms": 391
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 395
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 771
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 760
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 877
+      },
+      {
+        "label": "SALES-today",
+        "ms": 398
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 424
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 931
+      }
+    ],
+    "aggregateAfter": [
+      {
+        "label": "ADMIN-pending",
+        "ms": 190
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 659
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 573
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 474
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 511
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 402
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 640
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 582
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 491
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 594
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 396
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 633
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 543
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 463
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 485
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 381
+      },
+      {
+        "label": "SALES-pending",
+        "ms": 94
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 354
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 296
+      },
+      {
+        "label": "SALES-today",
+        "ms": 396
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 407
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 392
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 325
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 268
+      },
+      {
+        "label": "SALES-today",
+        "ms": 382
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 389
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 379
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 323
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 274
+      },
+      {
+        "label": "SALES-today",
+        "ms": 382
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 405
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 395
+      }
+    ],
+    "workCountBefore": [
+      {
+        "label": "ADMIN-pending",
+        "ms": 195
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 499
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 430
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 577
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 585
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 352
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 502
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 424
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 560
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 587
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 342
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 507
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 416
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 571
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 591
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 340
+      },
+      {
+        "label": "SALES-pending",
+        "ms": 133
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 287
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 230
+      },
+      {
+        "label": "SALES-today",
+        "ms": 429
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 438
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 2405
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 282
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 228
+      },
+      {
+        "label": "SALES-today",
+        "ms": 431
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 448
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 2388
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 275
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 224
+      },
+      {
+        "label": "SALES-today",
+        "ms": 435
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 454
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 2379
+      }
+    ],
+    "workCountAfter": [
+      {
+        "label": "ADMIN-pending",
+        "ms": 265
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 526
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 434
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 582
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 590
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 356
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 493
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 443
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 570
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 583
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 358
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 504
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 512
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 569
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 601
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 372
+      },
+      {
+        "label": "SALES-pending",
+        "ms": 139
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 284
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 239
+      },
+      {
+        "label": "SALES-today",
+        "ms": 441
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 478
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 370
+      },
+      {
+        "label": "SALES-queue",
+        "ms": 190
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 287
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 240
+      },
+      {
+        "label": "SALES-today",
+        "ms": 439
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 463
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 364
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 284
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 252
+      },
+      {
+        "label": "SALES-today",
+        "ms": 437
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 465
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 370
+      }
+    ],
+    "unreadSnapshot": [
+      {
+        "label": "ADMIN-pending",
+        "ms": 378
+      },
+      {
+        "label": "ADMIN-unread-full",
+        "ms": 587
+      },
+      {
+        "label": "ADMIN-unread-optimized",
+        "ms": 177
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 642
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 571
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 728
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 786
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 321
+      },
+      {
+        "label": "ADMIN-unread-full",
+        "ms": 583
+      },
+      {
+        "label": "ADMIN-unread-optimized",
+        "ms": 180
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 641
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 565
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 728
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 766
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 315
+      },
+      {
+        "label": "ADMIN-unread-full",
+        "ms": 592
+      },
+      {
+        "label": "ADMIN-unread-optimized",
+        "ms": 255
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 650
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 569
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 734
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 787
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 317
+      },
+      {
+        "label": "SALES-pending",
+        "ms": 102
+      },
+      {
+        "label": "SALES-unread-full",
+        "ms": 318
+      },
+      {
+        "label": "SALES-unread-optimized",
+        "ms": 158
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 357
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 289
+      },
+      {
+        "label": "SALES-today",
+        "ms": 665
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 696
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 281
+      },
+      {
+        "label": "SALES-queue",
+        "ms": 155
+      },
+      {
+        "label": "SALES-unread-full",
+        "ms": 309
+      },
+      {
+        "label": "SALES-unread-optimized",
+        "ms": 157
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 347
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 288
+      },
+      {
+        "label": "SALES-today",
+        "ms": 634
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 678
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 276
+      },
+      {
+        "label": "SALES-unread-full",
+        "ms": 326
+      },
+      {
+        "label": "SALES-unread-optimized",
+        "ms": 162
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 347
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 299
+      },
+      {
+        "label": "SALES-today",
+        "ms": 651
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 819
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 270
+      }
+    ]
+  },
+  "unreadComparison": {
+    "runtime": "24ef0a9",
+    "sameRecords": true,
+    "runs": [
+      {
+        "role": "ADMIN",
+        "round": 1,
+        "whatsapp": 362,
+        "inbox": 369,
+        "badge": 369
+      },
+      {
+        "role": "ADMIN",
+        "round": 2,
+        "whatsapp": 362,
+        "inbox": 369,
+        "badge": 369
+      },
+      {
+        "role": "ADMIN",
+        "round": 3,
+        "whatsapp": 362,
+        "inbox": 369,
+        "badge": 369
+      },
+      {
+        "role": "SALES",
+        "round": 1,
+        "whatsapp": 182,
+        "inbox": 188,
+        "badge": 188
+      },
+      {
+        "role": "SALES",
+        "round": 2,
+        "whatsapp": 182,
+        "inbox": 188,
+        "badge": 188
+      },
+      {
+        "role": "SALES",
+        "round": 3,
+        "whatsapp": 182,
+        "inbox": 188,
+        "badge": 188
+      }
+    ]
+  }
+}

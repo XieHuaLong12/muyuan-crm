@@ -46,13 +46,13 @@
 .bos-chat-code{padding:0 5px;border-radius:5px;background:#f1f4ef;color:#4b6455;font-weight:600;font-size:10px;line-height:16px}
 .bos-chat-tag{padding:1px 6px;border-radius:6px;background:#f1f4ef;color:#4b6455;font-size:10px;line-height:14px;white-space:nowrap}
 .bos-chat-tag.is-green{background:#edf4ef;color:#164b3a}.bos-chat-tag.is-warning{background:#faf1e6;color:#85521b}
-.bos-chat-tag.is-danger{background:#fbe9e4;color:#a44b36}.bos-chat-tag.is-muted{background:#f1f1f3;color:#6e6e73}
+.bos-chat-tag.is-danger{background:#fbe9e4;color:#a44b36}.bos-chat-tag.is-muted{background:#f1f1f3;color:var(--mu-subtle, #606675)}
 .bos-chat-preview{display:flex;align-items:center;gap:4px;min-width:0;font-size:12px;color:#6b7d70}
 .bos-chat-preview span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bos-chat-preview.is-unread{color:#2c4535;font-weight:500}
 .bos-chat-count{flex:none;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:999px;background:#174b3b;color:#fff;font-size:11px;line-height:20px;text-align:center;font-weight:600}
 .bos-chat-more{display:block;margin:12px auto;border:1px solid var(--bos-border);border-radius:10px;background:#fff;padding:8px 14px;font-size:12px;color:#2c4535}
-.bos-chat-list-empty{padding:40px 22px;text-align:center;color:#86868b;font-size:13px;line-height:1.8}
+.bos-chat-list-empty{padding:40px 22px;text-align:center;color:var(--mu-subtle, #606675);font-size:13px;line-height:1.8}
 .bos-chat-list-empty strong{display:block;color:#4f4f54;font-size:14px;margin-bottom:4px}
 .bos-chat-tick{flex:none;color:#8a968d}.bos-chat-tick.is-read{color:#2b6cb0}.bos-chat-tick.is-failed{color:#a44b36}
 
@@ -66,7 +66,7 @@
 .bos-chat-thread-actions{display:flex;gap:2px}
 .bos-chat-back{display:none}
 .bos-chat-window{display:inline-flex;align-items:center;gap:4px;flex:none;border-radius:7px;padding:2px 8px;font-size:11px;background:#f1f4ef;color:#3a674b;white-space:nowrap}
-.bos-chat-window.is-warning{background:#faf1e6;color:#85521b}.bos-chat-window.is-closed{background:#f1f1f3;color:#6e6e73}
+.bos-chat-window.is-warning{background:#faf1e6;color:#85521b}.bos-chat-window.is-closed{background:#f1f1f3;color:var(--mu-subtle, #606675)}
 .bos-chat-log{flex:1;overflow:auto;padding:10px 22px 16px}
 .bos-chat-log-inner{display:flex;flex-direction:column;gap:6px;min-height:100%}
 .bos-chat-day{align-self:center;margin:14px 0 6px;padding:4px 12px;border-radius:8px;background:#fff;color:#6b7d70;font-size:11px;box-shadow:0 1px 1px rgba(27,49,40,.05)}
@@ -109,7 +109,7 @@ audio.bos-chat-media{width:280px;max-width:100%;height:40px}
 .bos-chat-input{display:flex;align-items:flex-end;gap:10px}
 .bos-chat-input textarea{flex:1;min-width:0;resize:none;border:1px solid #e2e9e1;border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;line-height:1.5;color:#1d3328;background:#fafbf8;max-height:160px}
 .bos-chat-input textarea:focus-visible{outline:2px solid #498b73;outline-offset:1px}
-.bos-chat-input textarea:disabled{background:#f3f4f1;color:#86868b}
+.bos-chat-input textarea:disabled{background:#f3f4f1;color:var(--mu-subtle, #606675)}
 .bos-chat-send{width:46px;height:46px;border-radius:13px}
 .bos-chat-hint{margin-top:6px;font-size:11px;color:#96a49a}
 .bos-chat-error{margin-top:6px;font-size:12px;color:#a44b36}

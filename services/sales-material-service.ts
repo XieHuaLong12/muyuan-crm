@@ -3,11 +3,14 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { Actor, HttpError, requireAdmin } from '@/lib/auth';
+import { Actor, HttpError, requireAdmin, scope } from '@/lib/auth';
 import { FIRST_TOUCH_PRODUCT_LINES } from '@/lib/constants';
 import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { MATERIAL_CATEGORIES, MATERIAL_LANGUAGES, languageRank } from '@/lib/sales-materials';
+import {attachmentTarget,parseUpload} from './inbox-file-service';
+import {allowedWaMessages} from './wa-visibility';
+import {assertWaMediaReadable,revokedWaMessages} from './wa-business-service';
 import { accessible } from './customer-service';
 import { MEDIA_TYPES_ALLOWED, mediaStorageDir, storeMedia } from './whatsapp-media-service';
 import { PRODUCT_IMAGE } from './product-admin-service';
@@ -95,10 +98,11 @@ export async function deleteMaterial(user: Actor, materialId: string) {
 }
 
 /** Opens a library file (any signed-in user), for a look before sending. */
-export async function materialFile(materialId: string) {
+export async function materialFile(materialId: string,version?:string) {
   id.parse(materialId);
-  const material = await db.salesMaterial.findFirst({ where: { id: materialId, deletedAt: null }, select: { fileName: true, mimeType: true, storageKey: true } });
+  const material = await db.salesMaterial.findFirst({ where: { id: materialId, deletedAt: null }, select: { fileName: true, mimeType: true, storageKey: true, updatedAt:true } });
   if (!material) throw new HttpError(404, '资料不存在');
+  if(version&&material.updatedAt.toISOString()!==version)throw new HttpError(409,'资料版本已经变化，请重新预览再选择');
   return { ...material, buffer: await readMaterial(material.storageKey) };
 }
 
@@ -108,7 +112,7 @@ async function customerLanguage(customerId: string) {
   return customerScriptLanguage(c.language, countryCodeOf(c));
 }
 
-const pickerQuery = z.object({ customerId: id, q: z.string().trim().max(60).default('') });
+const pickerQuery = z.object({ customerId: id, category:id.optional(),language:z.string().max(10).optional(),productLine:z.string().max(128).optional(),versionDate:z.string().datetime().optional(), q: z.string().trim().max(60).default('') });
 
 /** The chat's 产品资料 panel: library files, product photos and recently sent files, in one request. */
 export async function materialPicker(user: Actor, input: unknown) {
@@ -116,30 +120,33 @@ export async function materialPicker(user: Actor, input: unknown) {
   await accessible(v.customerId, user);
   const language = await customerLanguage(v.customerId);
   const like = v.q ? { contains: v.q } : undefined;
-  const [files, products, recent] = await Promise.all([
-    db.salesMaterial.findMany({ where: { deletedAt: null, ...(like ? { OR: [{ title: like }, { fileName: like }] } : {}) }, select: materialSelect, take: 100 }),
+  const [files, products, recent, delivered] = await Promise.all([
+    db.salesMaterial.findMany({ where: { deletedAt: null,category:v.category,language:v.language,productLine:v.productLine,updatedAt:v.versionDate?{gte:new Date(v.versionDate)}:undefined, ...(like ? { OR: [{ title: like }, { fileName: like }] } : {}) }, select: materialSelect,orderBy:[{updatedAt:'desc'},{id:'asc'}], take: 100 }),
     db.product.findMany({ where: { deletedAt: null, status: 'ACTIVE', media: { some: { storageKey: { startsWith: PRODUCT_IMAGE.prefix } } },
       ...(like ? { OR: [{ model: like }, { nameCn: like }, { nameEn: like }] } : {}) },
       orderBy: { model: 'asc' }, take: 12,
       select: { id: true, model: true, nameCn: true, nameEn: true,
         media: { where: { storageKey: { startsWith: PRODUCT_IMAGE.prefix } }, orderBy: [{ role: 'desc' }, { sort: 'asc' }], take: 8, select: { id: true, role: true, storageKey: true, fileName: true } } } }),
     recentFiles(user, v.customerId, v.q),
+    db.whatsAppMessage.groupBy({by:['fileName'],where:{...await allowedWaMessages(),customerId:v.customerId,customer:scope(user),direction:'OUTBOUND',
+      status:{in:['SENT','DELIVERED','READ']},fileName:{not:null},sentAt:{gte:new Date(Date.now()-60*86400000)}},_max:{sentAt:true}}),
   ]);
   files.sort((a, b) => languageRank(a.language, language) - languageRank(b.language, language) || a.category.localeCompare(b.category) || a.sort - b.sort || b.updatedAt.getTime() - a.updatedAt.getTime());
   return {
     language,
-    files,
+    files:files.map(f=>({...f,lastSent:delivered.find(d=>d.fileName===f.fileName)?._max.sentAt||null})),
     products: products.map(p => ({ id: p.id, model: p.model, name: p.nameCn || p.nameEn,
       images: p.media.map(m => ({ id: m.id, hero: m.role === 'HERO', src: `/media/products/${m.storageKey.slice(PRODUCT_IMAGE.prefix.length)}` })) })),
     recent,
   };
 }
 
-/** Documents and photos this person sent from BOS in the last 60 days, newest first, one per file name. */
+/** Documents and photos this person sent from CRM in the last 60 days, newest first, one per file name. */
 async function recentFiles(user: Actor, customerId: string, q: string) {
   const since = new Date(Date.now() - 60 * 86400_000);
-  const sent = await db.whatsAppMessage.findMany({ where: { sentById: user.id, direction: 'OUTBOUND', sentAt: { gte: since }, mediaUrl: { startsWith: '/api/whatsapp/media/' },
-    messageType: { in: ['IMAGE', 'FILE', 'DOCUMENT'] }, status: { notIn: ['FAILED'] }, ...(q ? { fileName: { contains: q } } : {}) },
+  const revoked=await revokedWaMessages();
+  const sent = await db.whatsAppMessage.findMany({ where: {...(revoked?{NOT:revoked}:{}),customer:scope(user), sentById: user.id, direction: 'OUTBOUND', sentAt: { gte: since }, mediaUrl: { startsWith: '/api/whatsapp/media/' },
+    messageType: { in: ['IMAGE', 'FILE', 'DOCUMENT'] }, status: { in: ['SENT','DELIVERED','READ'] }, ...(q ? { fileName: { contains: q } } : {}) },
     orderBy: { sentAt: 'desc' }, take: 80, select: { mediaUrl: true, fileName: true, mimeType: true, sentAt: true, customerId: true, customer: { select: { name: true } } } });
   const seen = new Set<string>();
   return sent.filter(m => m.fileName && !seen.has(m.fileName) && !!seen.add(m.fileName)).slice(0, 15).map(m => ({
@@ -149,7 +156,8 @@ async function recentFiles(user: Actor, customerId: string, q: string) {
 
 const attachInput = z.object({
   customerId: id,
-  items: z.array(z.object({ kind: z.enum(['MATERIAL', 'PRODUCT_IMAGE', 'RECENT']), id })).min(1, '请先选资料').max(10, '一次最多发 10 个'),
+  draftTarget: attachmentTarget.optional(),
+  items: z.array(z.object({ kind: z.enum(['MATERIAL', 'PRODUCT_IMAGE', 'RECENT']), id,version:z.string().datetime().optional() })).min(1, '请先选资料').max(10, '一次最多发 10 个'),
 });
 
 /**
@@ -158,27 +166,29 @@ const attachInput = z.object({
  */
 export async function attachMaterials(user: Actor, input: unknown) {
   const v = attachInput.parse(input);
+  const draft = parseUpload(user, v.customerId, v.draftTarget);
   await accessible(v.customerId, user);
-  const assets: { id: string; fileName: string; mimeType: string }[] = [];
+  const assets: { id: string; fileName: string; mimeType: string; size:number }[] = [];
   for (const item of v.items) {
     let file: { fileName: string; mimeType: string; buffer: Buffer };
     if (item.kind === 'MATERIAL') {
-      file = await materialFile(item.id);
+      file = await materialFile(item.id,item.version);
     } else if (item.kind === 'PRODUCT_IMAGE') {
       const media = await db.productMedia.findFirst({ where: { id: item.id, product: { deletedAt: null } }, select: { storageKey: true, product: { select: { model: true } } } });
       const image = media ? await db.productImageFile.findUnique({ where: { storageKey: media.storageKey }, select: { data: true, mimeType: true } }) : null;
       if (!media || !image) throw new HttpError(404, '产品图不存在');
       file = { fileName: `${media.product.model}.jpg`, mimeType: image.mimeType, buffer: Buffer.from(image.data) };
     } else {
-      // Only files this person sent themselves.
-      const sent = await db.whatsAppMessage.findFirst({ where: { sentById: user.id, mediaUrl: `/api/whatsapp/media/${item.id}` }, select: { id: true } });
-      const asset = sent ? await db.mediaAsset.findUnique({ where: { id: item.id } }) : null;
+      // A personal send history is no longer readable after the business number was revoked.
+      await assertWaMediaReadable(item.id);
+      const sent = await db.whatsAppMessage.findFirst({ where: { ...await allowedWaMessages(),customer:scope(user),status:{in:['SENT','DELIVERED','READ']},sentById: user.id, mediaUrl: `/api/whatsapp/media/${item.id}` }, select: { id: true } });
+      const asset = sent ? await db.mediaAsset.findFirst({ where: { id: item.id,customer:scope(user) } }) : null;
       if (!asset) throw new HttpError(404, '文件不存在');
       const buffer = await readFile(path.join(mediaStorageDir(), asset.storageKey)).catch(() => { throw new HttpError(404, '文件已不可用'); });
       file = { fileName: asset.fileName, mimeType: asset.mimeType, buffer };
     }
-    const asset = await storeMedia({ customerId: v.customerId, createdBy: user.id, ...file });
-    assets.push({ id: asset.id, fileName: asset.fileName, mimeType: asset.mimeType });
+    const asset = await storeMedia({ customerId: v.customerId, createdBy: user.id, draft, ...file });
+    assets.push({ id: asset.id, fileName: asset.fileName, mimeType: asset.mimeType,size:asset.size });
   }
   return { assets };
 }

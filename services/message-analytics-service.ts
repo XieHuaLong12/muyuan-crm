@@ -1,3 +1,5 @@
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -61,14 +63,14 @@ export async function messageAnalytics(user: Actor, query: Query = {}, now = new
   const loadStart = new Date(Math.min(previous.start.getTime(), chartStart.getTime()) - LOOKBACK);
   // A day past the period, so a question asked on its last evening still finds our answer.
   const loadEnd = new Date(Math.min(now.getTime(), current.end.getTime() + DAY + HOUR));
-  const customerWhere: Prisma.CustomerWhereInput = { AND: [scope(user), QUALIFIED,
+  const customerWhere: Prisma.CustomerWhereInput = { AND: [scope(user),await visibleWaHistory(), QUALIFIED,
     { leadGrade: filters.grade || { in: ['A', 'B'] } },
     ...(filters.owner ? [{ ownerId: filters.owner }] : []),
     ...(filters.country ? [{ country: filters.country }] : [])] };
 
   const [rows, effective, people, countryRows] = await Promise.all([
     db.whatsAppMessage.findMany({
-      where: { customer: customerWhere, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] }, sentAt: { gte: loadStart, lt: loadEnd } },
+      where: { ...await allowedWaMessages(),customer: customerWhere, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] }, sentAt: { gte: loadStart, lt: loadEnd } },
       select: { id: true, customerId: true, direction: true, sentAt: true, messageType: true, requestId: true, sentById: true },
       orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
     }),

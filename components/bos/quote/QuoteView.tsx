@@ -1,4 +1,5 @@
 'use client';
+import { QuoteDecision } from '@/components/crm-quote-result';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -51,11 +52,12 @@ export function QuoteView({ detail, justSaved }: { detail: QuoteDetail; justSave
   }
 
   async function markSent() {
+    if(!confirm('确认已向客户实际发出此版报价？登记将更新联系事实及关联的跟进提醒。'))return;
     setBusy('登记');
     setError('');
     try {
       await api(`quotations/${detail.id}`, 'PATCH');
-      setMessage('已登记发送：客户阶段更新为「已报价」，3 天后会提醒跟进。');
+      setMessage('已登记实际发送，可在客户档案中查看跟进安排。');
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -79,7 +81,7 @@ export function QuoteView({ detail, justSaved }: { detail: QuoteDetail; justSave
 
       <Card className="bos-quote-actions">
         <div className="bos-quote-action-row">
-          <Button variant="primary" disabled={Boolean(busy)} onClick={() => void run('生成图片', async node => { downloadBlob(await quotePng(node), `${fileBase}.png`); return '图片已下载，可以直接发到 WhatsApp。'; })}>
+          <Button disabled={Boolean(busy)} onClick={() => void run('生成图片', async node => { downloadBlob(await quotePng(node), `${fileBase}.png`); return '图片已下载，可以直接发到 WhatsApp。'; })}>
             <ImageIcon size={15} /> {busy === '生成图片' ? '生成中…' : '下载图片'}
           </Button>
           <Button variant="primary" disabled={Boolean(busy)} onClick={() => void run('生成 PDF', async node => { downloadBlob(await quotePdf(node, doc.quoteNumber), `${fileBase}.pdf`); return 'PDF 已下载。'; })}>
@@ -106,6 +108,7 @@ export function QuoteView({ detail, justSaved }: { detail: QuoteDetail; justSave
           {sent
             ? <Badge tone="green"><Check size={12} /> 已登记发送</Badge>
             : <Button disabled={Boolean(busy)} onClick={() => void markSent()}><Check size={15} /> 登记已发送</Button>}
+          <QuoteDecision key={detail.outcome.revision} quoteId={detail.id} outcome={detail.outcome} onSaved={()=>router.refresh()}/>
           {!sent && detail.itemized && <Link className="bos-button" href={`/products/quotes/new?edit=${detail.id}`}><PencilLine size={15} /> 修改</Link>}
           <Link className="bos-button" href={`/products/quotes/new?from=${detail.id}`}><CopyPlus size={15} /> 复制为新报价</Link>
           <Link className="bos-text-link" href={`/customers/${detail.customer.id}`}>查看客户档案 →</Link>
@@ -126,7 +129,8 @@ export function QuoteView({ detail, justSaved }: { detail: QuoteDetail; justSave
             <Typography as="h2" variant="heading">内部信息</Typography>
             <p className="bos-footnote bos-quote-tight">以下内容只在系统里显示，不会出现在发给客户的单据上。</p>
             <dl className="bos-quote-facts">
-              <div><dt>状态</dt><dd>{sent ? `已发送 · ${detail.sentAt?.slice(0, 10)}` : '草稿'}</dd></div>
+              <div><dt>报价结果</dt><dd>{detail.outcome.label}</dd></div>
+              <div><dt>发送记录</dt><dd>{sent ? `已发送 · ${detail.sentAt?.slice(0, 10)}` : '草稿'}</dd></div>
               <div><dt>客户</dt><dd><Link href={`/customers/${detail.customer.id}`}>{detail.customer.name}</Link>{detail.customer.country ? ` · ${detail.customer.country}` : ''}</dd></div>
               <div><dt>制单</dt><dd>{detail.creatorName || '—'} · {detail.createdAt.slice(0, 10)}</dd></div>
               {freight && (

@@ -1,3 +1,5 @@
+import { visibleLegacyFollowUps } from './wa-legacy-visibility';
+import { customerRedactions } from './legacy-customer-service';
 import { manualChanges } from './crm-fields-service';
 import { identityKey } from '@/lib/contact-identity';
 import { Prisma } from '@prisma/client';
@@ -104,6 +106,9 @@ export async function saveCustomer(input: unknown, user: Actor, id?: string, opt
   if (v.stage === 'WON' && !old?.deals.length) throw new HttpError(400, '请先保存客户，再通过新增成交订单进入已成交');
   if (old?.deals.length && v.stage !== 'WON') throw new HttpError(400, '已有成交订单的客户保留已成交阶段');
   if (!admin && v.ownerId !== user.id) throw new HttpError(403, '只能管理自己的客户');
+  // A redacted source is not an instruction to erase the original attribution.
+  if (old && admin && old.sourceDetail && !v.sourceDetail && old.source === v.source &&
+      (await customerRedactions(user,[old.id])).has(old.id)) v.sourceDetail = old.sourceDetail;
   if (old && !admin) {
     // Where and when a lead came from drives attribution and the salesperson's own metrics.
     v.inquiryAt = undefined;
@@ -317,9 +322,9 @@ export async function patchCustomerFactsInTx(tx:Tx,id:string,user:Actor,version:
   return tx.customer.findUniqueOrThrow({where:{id},select:{updatedAt:true}});
 }
 
-async function followUpFor(customerId: string, followUpId: string, user: Actor) {
-  await accessible(customerId, user);
-  const follow = await db.followUp.findFirst({ where: { id: followUpId, customerId } });
+async function followUpFor(customerId: string, followUpId: string, user: Actor, tx: Tx = db) {
+  const where = { AND: [{ id: followUpId, customerId, customer: scope(user) }, await visibleLegacyFollowUps(user,tx)] };
+  const follow = await tx.followUp.findFirst({ where });
   if (!follow) throw new HttpError(404, '跟进记录不存在');
   return follow;
 }
@@ -330,7 +335,10 @@ export async function updateFollowUp(customerId: string, followUpId: string, inp
   if (user.role !== 'ADMIN' && follow.createdBy !== user.id) throw new HttpError(403, '只能修改自己记录的跟进');
   const v = followPatchSchema.parse(input);
   return db.$transaction(async tx => {
-    const updated = await tx.followUp.update({ where: { id: followUpId }, data: v });
+    await lockCustomer(tx, customerId);
+    const follow = await followUpFor(customerId, followUpId, user, tx);
+    if (user.role !== 'ADMIN' && follow.createdBy !== user.id) throw new HttpError(403, '只能修改自己记录的跟进');
+    const updated = await tx.followUp.update({ where: { id: followUpId, customerId }, data: v });
     await tx.identityAudit.create({ data: { entityType: 'FOLLOW_UP', entityId: followUpId, fromCustomerId: customerId, toCustomerId: customerId, actorId: user.id,
       reason: '更正跟进内容', detail: { before: { type: follow.type, content: follow.content } } } });
     return updated;
@@ -339,11 +347,12 @@ export async function updateFollowUp(customerId: string, followUpId: string, inp
 
 export async function deleteFollowUp(customerId: string, followUpId: string, input: unknown, user: Actor) {
   requireAdmin(user, '只有管理员可以删除跟进记录');
-  const follow = await followUpFor(customerId, followUpId, user);
+  await followUpFor(customerId, followUpId, user);
   const { reason } = reasonSchema.parse(input);
   await retryTransaction(() => db.$transaction(async tx => {
     await lockCustomer(tx, customerId);
-    await tx.followUp.delete({ where: { id: followUpId } });
+    const follow = await followUpFor(customerId, followUpId, user, tx);
+    await tx.followUp.delete({ where: { id: followUpId, customerId } });
     await refreshFollowUpFacts(tx, customerId);
     await tx.identityAudit.create({ data: { entityType: 'FOLLOW_UP', entityId: followUpId, fromCustomerId: customerId, actorId: user.id, reason,
       detail: { action: 'DELETED', before: { ...follow, followUpAt: follow.followUpAt.toISOString(), nextFollowUpAt: follow.nextFollowUpAt?.toISOString() ?? null, createdAt: follow.createdAt.toISOString() } } } });

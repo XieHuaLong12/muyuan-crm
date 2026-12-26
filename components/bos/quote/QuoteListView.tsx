@@ -10,6 +10,7 @@ const STATUS_TABS = [['ALL', '全部'], ['DRAFT', '草稿'], ['SENT', '已发送
 function href(query: QuoteList['query'], patch: Partial<QuoteList['query']>) {
   const next = { ...query, ...patch, page: patch.page ?? 1 };
   const params = new URLSearchParams();
+  if(next.customerId)params.set('customerId',next.customerId);
   if (next.q) params.set('q', next.q);
   if (next.status !== 'ALL') params.set('status', next.status);
   if (next.page > 1) params.set('page', String(next.page));
@@ -40,9 +41,10 @@ export function QuoteListView({ data, isAdmin, timezone }: { data: QuoteList; is
           ))}
         </nav>
         <form className="bos-lead-filter" action="/products/quotes">
+          {data.query.customerId&&<input type="hidden" name="customerId" value={data.query.customerId}/>}
           {data.query.status !== 'ALL' && <input type="hidden" name="status" value={data.query.status} />}
           <label className="bos-search">
-            <input className="bos-input" type="search" name="q" aria-label="搜索报价" placeholder="搜索报价编号、客户或型号" defaultValue={data.query.q} />
+            <input className="bos-input" type="search" name="q" maxLength={80} aria-label="搜索报价" placeholder="搜索报价编号、客户或型号" defaultValue={data.query.q} />
           </label>
           <button className="bos-button" type="submit">搜索</button>
         </form>
@@ -50,23 +52,23 @@ export function QuoteListView({ data, isAdmin, timezone }: { data: QuoteList; is
           {data.rows.map(row => (
             <tr key={row.id}>
               <td>
-                <Link href={`/products/quotes/${row.id}`}><strong>{row.quoteNumber}</strong></Link>
+                <Link prefetch={false} href={`/products/quotes/${row.id}`}><strong>{row.quoteNumber}</strong></Link>
                 <small>{row.itemized ? `${LANGUAGE_NAMES[row.language as QuoteLanguage] ?? row.language} · ${row.creatorName}` : '旧版单行报价'}</small>
               </td>
               <td>
-                <Link href={`/customers/${row.customer.id}`}>{row.customer.name}</Link>
+                <Link prefetch={false} href={`/customers/${row.customer.id}`}>{row.customer.name}</Link>
                 <small>{[row.customer.companyName, row.customer.country].filter(Boolean).join(' · ') || '—'}</small>
               </td>
               <td>{row.product}<small>{row.quantity} 件{row.itemized ? ` · ${row.itemCount} 个规格` : ''}</small></td>
               <td><strong>{row.currency} {formatAmount(Number(row.amount), 'zh')}</strong></td>
               <td>{row.incoterm}{row.destination && <small>{row.destination}</small>}</td>
               <td>{day(row.createdAt)}{row.sentAt && <small>发送 {day(row.sentAt)}</small>}</td>
-              <td><Badge tone={row.status === 'SENT' ? 'green' : 'neutral'}>{row.status === 'SENT' ? '已发送' : '草稿'}</Badge></td>
+              <td><Badge tone={row.status === 'SENT' ? 'green' : 'neutral'}>{row.outcome.label}</Badge></td>
             </tr>
           ))}
         </Table>
         {!data.rows.length && (data.query.q || data.query.status !== 'ALL'
-          ? <EmptyState title="没有匹配的报价" description="换个关键词，或清除筛选。" action={<Link href="/products/quotes" className="bos-button">清除筛选</Link>} />
+          ? <EmptyState title="没有匹配的报价" description="检查搜索词和筛选条件。" action={<Link href="/products/quotes" className="bos-button">清除筛选</Link>} />
           : <EmptyState title="还没有报价单" description="选客户、加产品、选运费，一分钟做好一份中英文报价单。" action={<Link href="/products/quotes/new" className="bos-button bos-button-primary">新建报价</Link>} />)}
         <div className="bos-pagination">
           <span>第 {data.query.page} 页 · 共 {pages} 页 · {data.total} 份报价</span>

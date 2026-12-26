@@ -1,11 +1,11 @@
 'use client';
 import { useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-import type { Customer } from '@/lib/types';
+import type { Customer, CustomerPage } from '@/lib/types';
 import { KANBAN_REASON_STAGES, KANBAN_STAGES, type KanbanStage } from '@/lib/bos-kanban';
 import { api } from '@/lib/client';
-import { StageCell, WorkTags, waiting } from './customer-table';
-import { Download } from 'lucide-react';
+import { StageCell, WorkTags, waiting, RevisitReason,initials } from './customer-table';
+import { Download,ArrowUpRight } from 'lucide-react';
 export function csvFile(name: string, rows: unknown[][]) {
   const csv = rows
     .map((row) =>
@@ -40,8 +40,8 @@ export function ExportList({ selected, rows, q }: { selected: Customer[]; rows: 
     wait(true);
     try {
       const filter = Object.fromEntries(params);
-      delete filter.board;
-      filter.group = path.endsWith('legacy') ? 'legacy' : 'current';
+      for(const k of Object.keys(filter))if(k.startsWith('column_')||['board','new','import'].includes(k))delete filter[k];
+      filter.group = path.endsWith('legacy') ? 'legacy' : filter.group==='all'?'all':'current';
       filter.q = q;
       const targets = (mode === 'selected' ? selected : mode === 'page' ? rows : []).map((c) => ({
         id: c.id,
@@ -75,8 +75,10 @@ export function ExportList({ selected, rows, q }: { selected: Customer[]; rows: 
 export function WorkBoard({
   rows,
   open,
-  changed,
+  changed,board,onPage,
 }: {
+  board:NonNullable<CustomerPage['board']>;
+  onPage:(key:string,page:number)=>void;
   rows: Customer[];
   open: (c: Customer) => void;
   changed: (s: string) => void;
@@ -106,10 +108,10 @@ export function WorkBoard({
   }
   return (
     <>
-      <small>当前页 · 拖动客户卡片或选择阶段</small>
+      <small className="sales-board-summary">全部匹配 {board.columns.reduce((sum,col)=>sum+col.total,0)} 位客户 · 每列 {board.size} 人，拖动卡片或选择阶段</small>
       {error && <p role="alert">{error}</p>}
       <div className="v-board">
-        {KANBAN_STAGES.map(({ key, label }) => {
+        {board.columns.map(({ key, label, page,pages,total }) => {
           const cards = rows.filter((c) => c.stage === key);
           return (
             <section
@@ -117,22 +119,34 @@ export function WorkBoard({
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                void move(e.dataTransfer.getData('text/plain'), key);
+                const target=KANBAN_STAGES.find(s=>s.key===key);
+                if(target)void move(e.dataTransfer.getData('text/plain'), target.key);
               }}
             >
-              <h4>
-                {label}　{cards.length}
-              </h4>
+              <h4>{label}<span>{total}</span></h4>
+              {pages>1&&<div className="sales-board-nav">
+                <button type="button" disabled={page<=1} aria-label={label+'上一页'} onClick={()=>onPage(key,page-1)}>‹</button>
+                <small>{page} / {pages}</small>
+                <button type="button" disabled={page>=pages} aria-label={label+'下一页'} onClick={()=>onPage(key,page+1)}>›</button>
+              </div>}
+              {!total&&<small>此阶段暂无客户</small>}
               {cards.map((c) => (
                 <article
                   key={c.id}
                   draggable={!busy}
                   onDragStart={(e) => e.dataTransfer.setData('text/plain', c.id)}
                 >
-                  <button onClick={() => open(c)}>{c.name} ↗</button>
-                  <small>{c.companyName || c.country}</small>
-                  <WorkTags work={c.work} /> {waiting(c.work)}
-                  <StageCell c={c} onChanged={changed} />
+                  <button className="sales-board-person" data-row-id={c.id} onClick={() => open(c)}>
+                    <span aria-hidden>{initials(c.remarkName||c.name)}</span><strong>{c.remarkName||c.name}</strong>
+                    <ArrowUpRight size={14} aria-hidden/>
+                  </button>
+                  <RevisitReason customer={c}/>
+                  <small>{[c.companyName,c.country].filter(Boolean).join(' · ')||'独立联系人'}</small>
+                  {(c.productInterest||c.productModel)&&<p>{[c.productInterest,c.productModel].filter(Boolean).join(' · ')}</p>}
+                  {(c.work?.contact||c.work?.reply||c.work?.follow)?<div className="sales-board-work">
+                    <WorkTags work={c.work} /> {c.work?.timing&&waiting(c.work)}
+                  </div>:null}
+                  <div className="sales-board-foot"><StageCell c={c} onChanged={changed} /><small>{c.pendingAssignment?'待分配':c.owner.name}</small></div>
                 </article>
               ))}
             </section>

@@ -1,3 +1,6 @@
+import { quoteResults } from './crm-quote-result-service';
+import { identityKey } from '@/lib/contact-identity';
+import { lockCustomer } from './contact-identity-service';
 import { Prisma } from '@prisma/client';
 import { DEMAND_FIELDS, DEMAND_KEYS } from '@/lib/demand-profile';
 import { z } from 'zod';
@@ -55,6 +58,7 @@ const lineInput = z.object({
 });
 
 const quoteInput = z.object({
+  requestId: z.string().uuid().optional(),
   customerId: z.string().trim().min(1, '请选择客户'),
   currency: z.enum(QUOTE_CURRENCIES, { errorMap: () => ({ message: '请选择币种' }) }),
   language: z.enum(QUOTE_LANGUAGES).optional(),
@@ -627,6 +631,15 @@ async function nextQuoteNumber(tx: Prisma.TransactionClient, yearMonth: string) 
   return quoteNumberFor(QUOTE_PREFIX, yearMonth, max + 1);
 }
 
+async function writableCustomer(tx: Prisma.TransactionClient, customerId: string, user: Actor) {
+  await lockCustomer(tx, customerId);
+  if (!await tx.customer.findFirst({ where: { id: customerId, ...scope(user) }, select: { id: true } })) {
+    throw new HttpError(404, '客户已转交或无法访问，请重新选择');
+  }
+}
+
+const saveFields = { id: true, quoteNumber: true, status: true, updatedAt: true } as const;
+
 export async function createItemizedQuote(input: unknown, user: Actor) {
   const v = quoteInput.parse(input);
   const { quoteData, items, timezone } = await prepare(v, user);
@@ -635,11 +648,34 @@ export async function createItemizedQuote(input: unknown, user: Actor) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await retryTransaction(() => db.$transaction(async tx => {
+        await writableCustomer(tx, v.customerId, user);
+        // Retries from the same editor use the same nonce. Serialise on the owner
+        // row and retain only a digest and the draft ID in the audit log.
+        const key = v.requestId && identityKey(user.id, v.customerId, v.requestId);
+        const digest = key ? identityKey(JSON.stringify(v)) : '';
+        if (key) {
+          const previous = await tx.identityAudit.findFirst({
+            where: { entityType: 'CRM_QUOTE_SAVE', entityId: key, actorId: user.id },
+            select: { detail: true },
+          });
+          if (previous) {
+            const saved = previous.detail as { quoteId?: string; digest?: string } | null;
+            if (!saved?.quoteId || saved.digest !== digest) throw new HttpError(409, '已有草稿，请前往报价列表核对后再修改');
+            const quote = await tx.quotation.findFirst({ where: { id: saved.quoteId, customerId: v.customerId }, select: saveFields });
+            if (!quote) throw new HttpError(409, '草稿已变化，请刷新后核对报价列表');
+            return quote;
+          }
+        }
         const quoteNumber = await nextQuoteNumber(tx, yearMonth);
-        return tx.quotation.create({
+        const saved = await tx.quotation.create({
           data: { ...quoteData, customerId: v.customerId, quoteNumber, status: 'DRAFT', createdBy: user.id, items: { create: items } },
-          select: { id: true, quoteNumber: true, status: true, updatedAt: true },
+          select: saveFields,
         });
+        if (key) await tx.identityAudit.create({ data: {
+          entityType: 'CRM_QUOTE_SAVE', entityId: key, actorId: user.id, toCustomerId: v.customerId,
+          reason: '保存报价草稿', detail: { quoteId: saved.id, digest },
+        } });
+        return saved;
       }));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' && attempt < 4) continue;
@@ -659,7 +695,8 @@ export async function updateItemizedQuote(id: string, input: unknown, user: Acto
   if (current.customerId !== v.customerId) throw new HttpError(400, '报价单不能改挂到其他客户，请复制为新报价');
   const { quoteData, items } = await prepare(v, user);
   return retryTransaction(() => db.$transaction(async tx => {
-    const updated = await tx.quotation.updateMany({ where: { id, status: 'DRAFT', updatedAt: new Date(expectedUpdatedAt) }, data: quoteData });
+    await writableCustomer(tx, v.customerId, user);
+    const updated = await tx.quotation.updateMany({ where: { id, customerId: v.customerId, status: 'DRAFT', updatedAt: new Date(expectedUpdatedAt) }, data: quoteData });
     if (!updated.count) throw new HttpError(409, '这份报价刚被修改或已登记发送，请刷新后再改');
     await tx.quotationItem.deleteMany({ where: { quotationId: id } });
     await tx.quotationItem.createMany({ data: items.map(item => ({ ...item, quotationId: id })) });
@@ -735,6 +772,7 @@ export async function quoteDetail(user: Actor, id: string) {
   return {
     id: quote.id,
     status: quote.status,
+    outcome:(await quoteResults([quote],timezone)).get(quote.id)!,
     sentAt: quote.sentAt?.toISOString() ?? null,
     createdAt: quote.createdAt.toISOString(),
     updatedAt: quote.updatedAt.toISOString(),
@@ -766,7 +804,7 @@ export async function quoteList(user: Actor, input: unknown = {}) {
       where,
       select: {
         id: true, quoteNumber: true, status: true, product: true, quantity: true, unitPrice: true, totalAmount: true, currency: true, language: true,
-        incoterm: true, destination: true, createdAt: true, sentAt: true, createdBy: true,
+        incoterm: true, destination: true, createdAt: true, sentAt: true, createdBy: true, validUntil:true, updatedAt:true,
         customer: { select: { id: true, name: true, companyName: true, country: true } },
         _count: { select: { items: true } },
       },
@@ -776,6 +814,7 @@ export async function quoteList(user: Actor, input: unknown = {}) {
     }),
     db.quotation.count({ where }),
   ]);
+  const outcomes=await quoteResults(rows,await businessTimezone());
   const creators = await db.user.findMany({ where: { id: { in: [...new Set(rows.map(r => r.createdBy))] } }, select: { id: true, name: true } });
   return {
     query,
@@ -785,6 +824,7 @@ export async function quoteList(user: Actor, input: unknown = {}) {
       id: row.id,
       quoteNumber: row.quoteNumber,
       status: row.status,
+      outcome:outcomes.get(row.id)!,
       product: row.product,
       itemCount: row._count.items,
       itemized: row._count.items > 0,

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { api } from '@/lib/client';
 import { Bootstrap, Customer, Deal, Target as TargetType } from '@/lib/types';
@@ -11,7 +11,7 @@ import { CustomerForm, FollowForm, DealForm, AssignDialog, ReasonDialog } from '
 import { CustomerList, rememberedListUrl } from './customer-list';
 import { CustomerDetail } from './customer-detail';
 import { Targets, Settings, Integrations } from './management';
-import { MetaLeadIntake } from './meta-lead-intake';
+import { GrowthWorkspace } from './crm-growth';
 import { Dialog } from './ui/dialog';
 import { Header } from './ui/bos';
 import {WorkSettings} from './crm-settings';
@@ -19,7 +19,7 @@ import { SmartImport } from './smart-import';
 
 type Page = 'customers' | 'targets' | 'settings' | 'integrations' | 'lead-intake';
 
-/** Older-generation pages inside the BOS shell: customers, company targets, settings, integrations and lead intake. */
+/** Shared customer and settings workflows. The application shell owns navigation and the only main landmark. */
 export function Workspace({ initialBoot, pageOverride: page, customerColumns, customerGroup = 'current' }: {
   initialBoot: Bootstrap; pageOverride: Page; customerColumns?: CustomerColumnKey[]; customerGroup?: CustomerGroup;
 }) {
@@ -38,7 +38,18 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [backHref, setBackHref] = useState('/customers');
 
-  useEffect(() => { setBackHref(rememberedListUrl()); }, [customerId]);
+  const params = useSearchParams();
+  useEffect(() => {
+    if (page!=='customers' || customerId) return;
+    const url = new URL(window.location.href);
+    if (params.get('new')==='1') setEdit(null);
+    else if (params.get('import')==='1' && boot.user.role==='ADMIN') setDialog('import');
+    else return;
+    url.searchParams.delete('new');
+    url.searchParams.delete('import');
+    window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+  }, [page, customerId, params, boot.user.role]);
+  useEffect(() => { setBackHref(rememberedListUrl(boot.user.id)); }, [customerId,boot.user.id]);
   useEffect(() => {
     if ((page === 'customers' && !customerId) || page === 'settings' || page === 'integrations' || page === 'lead-intake') { setLoading(false); return; }
     let cancelled = false;
@@ -56,7 +67,7 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
           if (!cancelled) { setTargets(t); setAnnual(a); }
         }
       } catch (e) {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) { setDetail(undefined); setError((e as Error).message); }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -78,20 +89,19 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
   const admin = boot.user.role === 'ADMIN';
   const tz = boot.settings.timezone;
   const heading = page === 'customers' && customerGroup === 'legacy'
-    ? { title: '旧客户', description: '2026 年 10 月 1 日之前询盘的客户，可以照常聊天、报价、下单，但不参与话术测试，也不进今日工作。' }
+    ? { title: '旧客户', description: '2026 年 10 月 1 日前的询盘。保留消息、报价和跟进，默认不催首联。' }
     : page === 'customers'
-    ? { title: '客户管理', description: admin ? '2026 年 10 月 1 日起询盘的客户：搜索、筛选、分配和批量处理。话术测试和今日工作只统计新客户。' : '你负责的、2026 年 10 月 1 日起询盘的客户：资料、报价与成交。话术测试和今日工作只统计新客户。' }
+    ? { title: '客户管理', description: admin ? '核对客户、采购需求和下一步安排。' : '管理你负责的客户、采购需求和下一步安排。' }
     : page === 'targets' ? { title: '目标', description: '设置年度、月度和每周的销售目标，查看完成进度。' }
-      : page === 'lead-intake' ? { title: '线索接入', description: 'Meta 广告线索是否实时进入客户中心；读取失败时这里会列出原因和处理办法。' }
+      : page === 'lead-intake' ? { title:'获客',description:'核对多渠道进线、客户归属和广告回传。' }
       : page === 'integrations' ? { title: '集成与接入', description: '表单询盘、Meta 广告与 WhatsApp 的接入状态和同步。' }
         : { title: '公司设置', description: '公司名称、默认货币与时区。' };
 
   return (
-    // The BOS shell provides the sidebar and top bar; .v3-shell only scopes the older page styles.
-    <div className="v3-shell bos-embed"><main className="v3-content">
+    <div className="v3-shell bos-embed"><div className="v3-content">
       <div className="v3-legacy">
         {!customerId && (
-          <Header title={heading.title} description={heading.description} actions={page === 'customers' && (
+          <Header title={heading.title} description={heading.description} actions={page==='lead-intake'&&admin?<button className="primary" onClick={()=>setDialog('import')}>智能导入</button>:page === 'customers' && (
             <>
               <button className="primary" onClick={() => setEdit(null)}><Plus size={17} />新建客户</button>
               {admin&&<WorkSettings/>}
@@ -101,10 +111,10 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
         )}
         {error && <div role="alert" className="error-banner">{error}<button onClick={() => setRevision(v => v + 1)}>重试</button></div>}
         {page === 'customers' && !customerId && <CustomerList boot={boot} revision={revision} group={customerGroup} initialColumns={customerColumns} onFollow={setFollow} onChanged={saved} />}
-        {loading && (customerId || page === 'targets') ? <div className="loading">正在加载数据…</div> : (
+        {loading && ((customerId && detail?.id!==customerId) || page === 'targets') ? <div className="loading">正在加载数据…</div> : (
           <>
-            {customerId && detail && (
-              <CustomerDetail customer={detail} boot={boot} backHref={backHref}
+            {customerId && detail?.id===customerId && (
+              <CustomerDetail key={detail.id} customer={detail} boot={boot} revision={revision} backHref={backHref}
                 onEdit={() => setEdit(detail)} onFollow={() => setFollow(detail)} onDeal={() => setDeal({ customer: detail })}
                 onEditDeal={d => setDeal({ customer: detail, deal: d })} onVoidDeal={setVoiding}
                 onDelete={() => setDialog('remove')} onAssign={() => setDialog('assign')} onChanged={saved}
@@ -119,12 +129,12 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
             )}
             {page === 'targets' && <Targets targets={targets} boot={boot} year={year} onYear={setYear} onSaved={() => saved()} annual={annual} />}
             {page === 'integrations' && <Integrations boot={boot} />}
-            {page === 'lead-intake' && <div className="settings-grid"><MetaLeadIntake timezone={tz} /></div>}
+            {page==='lead-intake'&&admin&&<GrowthWorkspace timezone={tz} revision={revision} onImport={()=>setDialog('import')}/>}
             {page === 'settings' && <Settings boot={boot} onSaved={async () => { setBoot(await api<Bootstrap>('bootstrap')); saved(); }} />}
           </>
         )}
       </div>
-      {dialog === 'import' && <SmartImport boot={boot} onClose={() => setDialog(null)} onSaved={() => saved('导入完成')} />}
+      {dialog === 'import' && <SmartImport boot={boot} onClose={() => setDialog(null)} onSaved={()=>{setRevision(i=>i+1);setToast('导入完成，已刷新客户和进线记录');}} />}
       {edit !== undefined && (
         <CustomerForm customer={edit ?? undefined} boot={boot} onClose={() => setEdit(undefined)}
           onSaved={id => { saved(); if (!edit) router.push(`/customers/${id}`); }} />
@@ -153,6 +163,6 @@ export function Workspace({ initialBoot, pageOverride: page, customerColumns, cu
         </Dialog>
       )}
       {toast && <div className="toast" role="status">✓ {toast}</div>}
-    </main></div>
+    </div></div>
   );
 }

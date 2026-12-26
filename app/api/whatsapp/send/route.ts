@@ -6,6 +6,9 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   return handle(async () => {
     const user = await requireUser();
-    return ok(await sendWhatsAppMessage(await req.json(), user, req.nextUrl.origin));
+    const result=await sendWhatsAppMessage(await req.json(),user,req.nextUrl.origin);
+    const {id,status,sentAt,direction,customerId,conversationId}=result.message;
+    return ok({message:{id,status,sentAt,direction,customerId,conversationId},
+      error:'error' in result?result.error:undefined});
   });
 }

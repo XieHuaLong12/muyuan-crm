@@ -8,12 +8,13 @@ import type { ScriptLanguage } from './outreach';
  * must quote what the customer actually wrote. Nothing counts until a person confirms it.
  */
 export const DEMAND_FIELDS = {
-  buyer: '买家类型',
+  mode: '采购方式',
+  buyer: '买家身份',
   category: '品类',
   size: '尺寸',
   quantity: '数量',
   packaging: '包装',
-  port: '目的港',
+  port: '目的地 / 目的港',
   deadline: '要求到货',
   budget: '客户提到的价格',
   certification: '认证要求',

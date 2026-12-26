@@ -1,4 +1,11 @@
+import {visibleLegacyTaskSource,visibleLegacyFollowUps} from './wa-legacy-visibility';
+import {customerRedactions,legacyCustomerView} from './legacy-customer-service';
+import {allowedWaFiles,allowedWaContacts} from './wa-visibility';
+import {maskAccount} from './wa-business-service';
+import {socialEvidence} from './crm-touch-service';
 import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
+import { authorizedReplies,describeRoom,roomHref } from './crm-queue-service';
+import { manualEntry } from '@/lib/crm-source';
 import { choiceText } from '@/lib/lead-presentation';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -62,7 +69,7 @@ const change = z.discriminatedUnion('action', [
   z.object({ action: z.literal('note'), content: z.string().trim().min(1).max(3000) }),
   z.object({ action: z.literal('contact'), contacted: z.boolean(), reason: z.string().trim().min(2).max(400) }),
   z.object({ action: z.literal('fields'), values: fields }),
-  z.object({ action: z.literal('channel'), values: profile }),
+  z.object({ action: z.literal('channel'), channelId:id.optional(), channelVersion:stamp.optional(), reason:z.string().trim().max(400).optional(), values: profile }),
   z.object({ action: z.literal('conflict'), conflictId: id, decision: z.enum(['keep', 'take', 'extra']) }),
   z.object({
     action: z.literal('company'),
@@ -85,10 +92,12 @@ export type CrmChange = z.input<typeof change>;
 export type Preferences = z.infer<typeof layout>;
 const selection = { id: true, title: true, updatedAt: true, dueDate: true, automationKey: true } as const;
 export const followWhere: Prisma.TaskWhereInput = {
-  type: 'FOLLOW_UP',
   deletedAt: null,
   status: { not: 'DONE' },
-  OR: [{ automationKey: null }, { automationKey: { startsWith: 'follow:' } }],
+  OR: [
+    {type:'FOLLOW_UP',OR:[{automationKey:null},{automationKey:{startsWith:'follow:'}},{automationKey:{startsWith:'promise:'}}]},
+    {type:'SAMPLE',automationKey:{startsWith:'event:',endsWith:':sample'}},
+  ],
 };
 const uncontacted: Prisma.CustomerWhereInput = {
   firstContactAt: null,
@@ -126,7 +135,7 @@ export async function workFilters(
     id: { notIn: ids },
     AND: [currentCustomers],
   };
-  const follow: Prisma.CustomerWhereInput = { tasks: { some: { ...followWhere, dueDate: { lt: end } } } };
+  const follow: Prisma.CustomerWhereInput = { tasks: { some: { ...followWhere, AND:await visibleLegacyTaskSource(), dueDate: { lt: end } } } };
   return {
     all: {},
     today: { historyState: null, createdAt: { gte: start, lt: end } },
@@ -184,7 +193,9 @@ export async function workRows(
   now = new Date(),
   settings?: Parameters<typeof policyFor>[0],
   snapshot?: ReplySnapshot,
+  actor?: Actor,
 ) {
+  const evidence=await socialEvidence(actor,ids);
   const setting = settings ?? (await db.setting.findUniqueOrThrow({ where: { id: 'system' } }));
   const rules = policyFor(setting);
   const { end } = dayBounds(setting.timezone, now);
@@ -201,8 +212,9 @@ export async function workRows(
         contactedAt: true,
         historyState: true,
         stage: true,
-        tasks: { where: { ...followWhere, dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, select: selection },
+        tasks: { where: { ...followWhere, AND:await visibleLegacyTaskSource(), dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, select: selection },
         leadAttributions: {
+          where:evidence.leads,
           orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }],
           take: 1,
           select: { source: true, platform: true, adName: true, adId: true },
@@ -230,14 +242,16 @@ export async function workRows(
           reply: replies.length,
           follow: c.tasks.length,
           conversationId: replies[0]?.conversationId,
+          replyHref: replies[0] ? roomHref(replies[0]) : undefined,
+          rooms: replies.map(describeRoom),
           incoming: replies.reduce((n, r) => n + r.incoming, 0),
           historicalIncoming: replies.reduce((n, r) => n + r.historical, 0),
           latest: latest?.source === 'CTWA' ? 'WhatsApp' : latest?.platform || '',
           ad: latest?.adName || latest?.adId || '',
-          since: start ?? (fresh ? c.createdAt : null),
+          since: start ?? (contact ? c.createdAt : null),
           timing: start
             ? elapsed(start, now, rules.reply)
-            : fresh
+            : contact
               ? elapsed(c.createdAt, now, rules.contact)
               : null,
         },
@@ -280,11 +294,12 @@ export async function workCommand(user: Actor, input: unknown) {
             throw new HttpError(409, '请选择历史档案');
           if (preview) return;
           const now = new Date();
+          let previousChannel:unknown;
           if (v.action === 'plan')
             await createTaskInTx(tx, { customerId: c.id, title: v.title, dueDate: v.due }, user);
           if (v.action === 'adjust') {
             const task = await tx.task.findFirst({
-              where: { ...followWhere, customerId: c.id, id: v.taskId, updatedAt: new Date(v.updatedAt) },
+              where: { ...followWhere, AND:await visibleLegacyTaskSource(tx), customerId: c.id, id: v.taskId, updatedAt: new Date(v.updatedAt) },
             });
             if (!task) throw new HttpError(409, '计划已变化，请刷新');
             if (v.cancel) {
@@ -341,7 +356,36 @@ export async function workCommand(user: Actor, input: unknown) {
               throw new HttpError(404, '头像文件不可用');
             await tx.customer.update({ where: { id: c.id }, data: v.values });
           }
-          if (v.action === 'channel') await addChannel(tx, c, { ...v.values, source: 'MANUAL' });
+          if (v.action === 'channel') {
+            const access=await socialEvidence(user,[c.id],tx);
+            const current=v.channelId?await tx.crmChannel.findFirst({where:{customerId:c.id,id:v.channelId,...access.channels}}):null;
+            if(v.channelId&&(!current||current.kind!==v.values.kind||!v.channelVersion||+current.updatedAt!==Date.parse(v.channelVersion)))
+              throw new HttpError(409,'联系方式已变化或无权查看，请刷新后重试');
+            const corrected=current&&current.value!==v.values.value;
+            if(current){
+              previousChannel={value:current.value,valid:current.valid,blocked:current.blocked,available:current.available,
+                kind:current.kind,primaryContact:current.primaryContact,note:current.note};
+              if(corrected&&current.source==='SOCIAL_REVIEW')throw new HttpError(409,'社交身份请从收件箱解绑后重新确认');
+              if(corrected&&current.blocked)throw new HttpError(409,'禁联号码不能改为其他地址，请保留原始禁联记录');
+              if((corrected||current.blocked&&!v.values.blocked||!current.valid&&v.values.valid||current.available===false&&v.values.available!==false)&&(!v.reason||v.reason.length<2))
+                throw new HttpError(400,'更正联系方式或解除限制时，请填写更正依据');
+              if(corrected&&current.primaryContact&&!v.values.primaryContact)
+                throw new HttpError(409,'更正主号码时请保留主要联系方式，或先将另一号码设为主要');
+            }
+            if(v.values.primaryContact&&(!v.values.valid||v.values.blocked||v.values.available===false))
+              throw new HttpError(400,'不可用或禁联的渠道不能设为主要联系方式');
+            if(current?.source==='SOCIAL_REVIEW'){
+              if(v.values.primaryContact)
+                await tx.crmChannel.updateMany({where:{customerId:c.id,kind:current.kind,...access.channels},data:{primaryContact:false}});
+              await tx.crmChannel.update({where:{id:current.id},data:v.values});
+            }else{
+              if(/^social:/i.test(v.values.value))throw new HttpError(400,'社交账号请从收件箱确认归属');
+              const saved=await addChannel(tx,c,{...v.values,source:'MANUAL'},current?.id);
+              if(current&&current.id!==saved.id)await tx.crmChannel.update({where:{id:current.id},data:{
+                primaryContact:false,valid:false,available:false,note:[current.note,'已更正 · '+v.reason].filter(Boolean).join('\n'),
+              }});
+            }
+          }
           if (v.action === 'conflict') await decideField(tx, c, v.conflictId, v.decision, user.id);
           if (v.action === 'company') {
             const co = v.create
@@ -380,7 +424,7 @@ export async function workCommand(user: Actor, input: unknown) {
               actorId: user.id,
               reason: v.action,
               detail: JSON.parse(
-                JSON.stringify({ change: v, previousCompany: c.companyId, version: item.version }),
+                JSON.stringify({ change: v,previousChannel, previousCompany: c.companyId, version: item.version }),
               ),
             },
           });
@@ -408,53 +452,59 @@ function domain(text: string) {
 }
 export async function readProfile(user: Actor, input: unknown) {
   const { customerId, q } = z.object({ customerId: id, q: words.default('') }).parse(input);
+  const [taskSource,followScope,evidence,mediaScope,contactsScope]=await Promise.all([visibleLegacyTaskSource(),visibleLegacyFollowUps(user),socialEvidence(user,[customerId]),allowedWaFiles(customerId),allowedWaContacts()]);
   const c = await db.customer.findFirst({
     where: { id: customerId, ...scope(user) },
     include: {
-      crmChannels: true,
+      crmChannels: {where:evidence.channels},
       crmConflicts: { where: { resolution: null } },
       company: true,
       owner: { select: { name: true } },
-      tasks: { where: followWhere, orderBy: { dueDate: 'asc' }, select: selection },
+      stageHistory: {orderBy:[{changedAt:'desc'},{id:'desc'}],take:1,select:{changedBy:true,changedAt:true,toStage:true}},
+      tagLinks:{select:{tag:{select:{id:true,name:true,color:true}}}},
+      tasks: { where: {...followWhere,AND:taskSource}, orderBy: { dueDate: 'asc' }, select: selection },
       leadAttributions: {
+        where:evidence.leads,
         orderBy: [{ occurredAt: 'asc' }, { leadKey: 'asc' }],
         select: {
           leadKey: true,
+          accountId: true,
           occurredAt: true,
           platform: true,
           adId: true,
           adName: true,
           campaignName: true,
+          adsetName:true, formName:true, status:true, answers:true,updatedAt:true,
           source: true,
         },
       },
       submissions: { orderBy: { occurredAt: 'asc' }, select: { eventKey: true, values: true } },
-      followUps: { orderBy: { followUpAt: 'desc' }, take: 12 },
-      mediaAssets: { select: { id: true, mimeType: true, fileName: true }, take: 50 },
+      followUps: { where:followScope, orderBy: { followUpAt: 'desc' }, take: 12 },
+      mediaAssets: { where:mediaScope,select: { id: true, mimeType: true, fileName: true }, take: 50 },
       whatsappContacts: {
+        where:contactsScope,
         select: {
           provider: true,
+          status:true,
           accountId: true,
           phoneE164: true,
           conversations: { select: { id: true, lastMessageAt: true } },
         },
       },
-      whatsappMessages: {
-        orderBy: { sentAt: 'desc' },
-        take: 8,
-        select: { content: true, direction: true, sentAt: true, conversationId: true, status: true },
-      },
-      _count: { select: { quotations: true, deals: true, orders: true, followUps: true, mediaAssets: true } },
+
+      _count: { select: { quotations: true, deals: true, orders: true, followUps: {where:followScope}, mediaAssets:{where:mediaScope} } },
     },
   });
   if (!c) throw new HttpError(404, '客户不可用');
-  const work = (await workRows(scope(user), [c.id])).get(c.id);
+  const base = { ...scope(user),id:c.id };
+  const work = (await workRows(base, [c.id], new Date(), undefined, await authorizedReplies(user,base),user)).get(c.id);
   const logs = await db.identityAudit.findMany({
     where: { entityType: 'CRM_WORK', entityId: c.id },
     orderBy: { createdAt: 'desc' },
     take: 20,
     select: { reason: true, createdAt: true, actorId: true },
   });
+  const names=await db.user.findMany({where:{id:{in:[...new Set(logs.map(m=>m.actorId))]}},select:{id:true,name:true}});
   const company = c.companyId ? { companyId: c.companyId, ...scope(user) } : null;
   const contacts = company
     ? await db.customer.findMany({
@@ -464,8 +514,8 @@ export async function readProfile(user: Actor, input: unknown) {
     : [];
   const totals = company
     ? await Promise.all([
-        db.customerLeadAttribution.count({ where: { customer: company } }),
-        db.task.count({ where: { customer: company, deletedAt: null } }),
+        db.customerLeadAttribution.count({ where: { customer: company,...(await socialEvidence(user,contacts.map(c=>c.id))).leads } }),
+        db.task.count({ where: { customer: company, AND:taskSource, deletedAt: null } }),
         db.order.count({ where: { customer: company, status: { not: 'CANCELLED' } } }),
       ])
     : [];
@@ -485,7 +535,11 @@ export async function readProfile(user: Actor, input: unknown) {
           take: 15,
         })
       : [];
-  const { submissions, leadAttributions, ...customer } = c;
+  const { submissions, leadAttributions, ...customer } = legacyCustomerView(c,await customerRedactions(user,[customerId]));
+  customer.whatsappContacts=customer.whatsappContacts.map(contact=>({...contact,accountId:maskAccount(contact.accountId)}));
+  const lastActor=c.stageHistory[0]?.changedBy;
+  const changedBy=lastActor?(await db.user.findUnique({where:{id:lastActor},select:{name:true}}))?.name||'系统':'';
+
   const values = new Map(submissions.map((s) => [s.eventKey, s.values]));
   const leads = leadAttributions.map((l) => {
     let need = '';
@@ -495,13 +549,16 @@ export async function readProfile(user: Actor, input: unknown) {
     } catch {
       /* Old payload is preserved. */
     }
-    return { ...l, need };
+    const {answers,updatedAt,...lead}=l;
+    const original=l.source==='MANUAL'&&l.status==='MANUAL'&&l.occurredAt?manualEntry(answers):null;
+    return {...lead,accountId:user.role==='ADMIN'?lead.accountId:null,need,manual:original?{...original,leadKey:l.leadKey,occurredAt:l.occurredAt!.toISOString(),revision:updatedAt.toISOString()}:null};
   });
   return {
     customer,
     work,
     leads,
-    logs,
+    changedBy,
+    logs:logs.map(l=>({...l,actorName:names.find(n=>n.id===l.actorId)?.name||'历史账号'})),
     contacts,
     totals,
     candidates: candidates.map((co) => ({

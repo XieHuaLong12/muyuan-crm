@@ -9,7 +9,7 @@ import { formAnswers, importsFromChina, ringFor, ruleGrade, type GradeInput } fr
 import { POST as webhook } from '../app/api/leads/webhook/route';
 import { gradeLead } from '../services/lead-grade-service';
 import { deliverLeadAlerts } from '../services/lead-alert-service';
-import { savePushSubscription, removePushSubscription } from '../services/push-service';
+import { sendPush, savePushSubscription, removePushSubscription } from '../services/push-service';
 import { assignCustomers } from '../services/lead-assignment-service';
 import { notificationFeed } from '../services/notification-service';
 import { createUserAccount } from '../services/sales-account-service';
@@ -172,4 +172,59 @@ test('a new form is graded by AI, rings administrators\' phones once, and the as
     await db.user.deleteMany({ where: { id: { in: users } } });
     await db.$disconnect();
   }
+});
+
+test('V4.1 X02 · queued leads, stale batches, shared devices and disabled recipients are checked before push', async t => {
+  const key = randomUUID();
+  const email = 'scoped-' + key + '@example.test';
+  const sales = await db.user.create({data:{name:'Scoped sales',role:'SALES',email,passwordHash:'fixture'}});
+  const admin = await db.user.findFirstOrThrow({where:{role:'ADMIN',isActive:true}});
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/scoped-' + key;
+  const ids = Array.from({length:7},()=> randomUUID());
+  t.after(async()=>{
+    await db.pushSubscription.deleteMany({where:{endpoint}});
+    await db.leadAlert.deleteMany({where:{customerId:{in:ids}}});
+    await deleteTestCustomers({where:{id:{in:ids}}});
+    await db.user.delete({where:{id:sales.id}});
+  });
+  const pushed:string[]=[];
+  let transferDuringRequest=false;
+  t.mock.method(webpush,'sendNotification',async (device:{endpoint:string},payload:string)=>{
+    if (device.endpoint===endpoint){
+      pushed.push(payload);
+      if(transferDuringRequest){
+        await db.pushSubscription.update({where:{endpoint},data:{userId:admin.id,p256dh:'NEXT',auth:'NEW'}});
+        throw Object.assign(new Error('previous device disappeared'),{statusCode:410});
+      }
+    }
+    return {statusCode:201,body:'',headers:{}};
+  });
+  await db.pushSubscription.create({data:{userId:sales.id,endpoint,p256dh:'TEST',auth:'TEST'}});
+  await db.customer.createMany({data:ids.map((id,i)=>({
+    id,name:'scope example '+i,ownerId:sales.id,leadGrade:'A',
+  }))});
+  await db.leadAlert.createMany({data:ids.map((customerId,i)=>({
+    customerId,recipientId:sales.id,kind:i===0?'REPEAT':'ASSIGNED',
+  }))});
+  await db.customer.updateMany({where:{id:{in:ids.slice(0,2)}},data:{ownerId:admin.id}});
+  await db.customer.update({where:{id:ids[2]},data:{pendingAssignment:true}});
+  await deliverLeadAlerts();
+  assert.equal(pushed.length,1);
+  const message = JSON.parse(pushed[0]);
+  assert.match(message.title,/新分配 4 位客户/);
+  assert.doesNotMatch(pushed[0],/scope example [012]/);
+  assert.equal(message.audience,undefined);
+  const attempt = (customerIds:string[])=>sendPush([sales.id],message,3600,{kind:'owner',customerIds});
+  assert.equal((await attempt([ids[0],ids[3]])).sent,0);
+  assert.equal((await attempt([ids[2]])).sent,0);
+  assert.equal((await attempt([])).sent,0);
+  assert.equal((await sendPush([sales.id],message,3600,{kind:'admin'})).sent,0);
+  await db.user.update({where:{id:sales.id},data:{isActive:false}});
+  assert.equal((await attempt(ids.slice(3))).sent,0);
+  assert.equal((await sendPush([sales.id],message)).sent,0);
+  assert.equal(pushed.length,1);
+  await db.user.update({where:{id:sales.id},data:{isActive:true}});
+  transferDuringRequest=true;
+  assert.equal((await attempt(ids.slice(3))).failed,1);
+  assert.equal((await db.pushSubscription.findUniqueOrThrow({where:{endpoint}})).userId,admin.id);
 });

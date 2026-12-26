@@ -1,10 +1,13 @@
+import {waRoomRevision} from './wa-message-events';
+import { assertExplicitBusiness,assertWaSend, businessKey } from './wa-business-service';
+import { templateHoles } from '@/lib/inbox-guard';
 import { bindSend } from './crm-reply-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError } from '@/lib/auth';
 import { gupshupSource } from '@/lib/gupshup';
-import { canonicalPhone } from '@/lib/contact-identity';
+import { canonicalPhone,identityKey } from '@/lib/contact-identity';
 import { normalizeWhatsApp } from '@/lib/whatsapp';
 import { accessible } from './customer-service';
 import { gupshupReady, recipientNumber, recordAcceptedOutbound } from './whatsapp-message-service';
@@ -20,14 +23,14 @@ const providerTemplate = z.object({ id: z.string().min(1).max(100), elementName:
 const CACHE_MS = 5 * 60_000;
 let cache: { at: number; key: string; templates: ApprovedTemplate[] } | null = null;
 
-export const templatesConfigured = () => gupshupReady() && !!process.env.GUPSHUP_APP_ID?.trim();
+export const templatesConfigured = () => process.env.CRM_BLOCK_EXTERNAL!=='1' && gupshupReady() && !!process.env.GUPSHUP_APP_ID?.trim();
 /** Highest {{n}} in the body: Gupshup expects one parameter per numbered placeholder, in order. */
 export const templateVariables = (body: string) => Math.max(0, ...[...body.matchAll(/\{\{\s*(\d{1,2})\s*\}\}/g)].map(match => Number(match[1])));
 export const renderTemplate = (body: string, params: string[]) => body.replace(/\{\{\s*(\d{1,2})\s*\}\}/g, (whole, n) => params[Number(n) - 1] ?? whole);
 
 export async function approvedTemplates(force = false): Promise<ApprovedTemplate[]> {
   if (!templatesConfigured()) return [];
-  const appId = process.env.GUPSHUP_APP_ID!.trim(), apiKey = process.env.GUPSHUP_API_KEY!.trim(), key = `${appId}:${apiKey.length}`;
+  const appId = process.env.GUPSHUP_APP_ID!.trim(), apiKey = process.env.GUPSHUP_API_KEY!.trim(), key = identityKey(appId,apiKey,gupshupSource()||'',process.env.GUPSHUP_APP_NAME?.trim()||'');
   if (!force && cache && cache.key === key && Date.now() - cache.at < CACHE_MS) return cache.templates;
   let body: { status?: string; templates?: unknown[] };
   try {
@@ -155,9 +158,10 @@ export function firstTouchTemplate(customer: { source: string; language: string 
 }
 
 export async function listTemplates(user: Actor, input: unknown) {
-  const { customerId, refresh } = z.object({ customerId: z.string().trim().min(1).max(191), refresh: z.enum(['1']).optional() }).parse(input);
+  const { customerId, refresh,conversationId,businessKey:selected } = z.object({conversationId:z.string().min(1).max(191).optional(),businessKey:z.string().length(64).optional(), customerId: z.string().trim().min(1).max(191), refresh: z.enum(['1']).optional() }).parse(input);
   await accessible(customerId, user);
   if (!templatesConfigured()) return { status: 'NOT_CONNECTED' as const, templates: [], suggestion: null, fills: {} as Record<string, VariableFill[]> };
+  const connection=await checkTemplateAccount(customerId,conversationId,selected);
   const [templates, customer, setting] = await Promise.all([approvedTemplates(!!refresh), db.customer.findUniqueOrThrow({ where: { id: customerId },
     select: { name: true, source: true, sourceDetail: true, productInterest: true, productModel: true, language: true, firstContactAt: true, lastOutboundAt: true, outreachNext: true,
       owner: { select: { name: true } },
@@ -178,27 +182,53 @@ export async function listTemplates(user: Actor, input: unknown) {
     orderBy: { assignedAt: 'desc' }, select: { script: { select: { code: true, templateName: true } } } }) : null;
   const rotated = assigned?.script.templateName ? templates.find(t => t.name === assigned.script.templateName) : undefined;
   const greeting = rotated ?? (!customer.firstContactAt && !customer.lastOutboundAt ? firstTouchTemplate(customer, templates) : null);
+  await accessible(customerId,user);
+  await checkTemplateAccount(customerId,conversationId,selected,connection.version,connection);
   return { status: 'CONNECTED' as const, templates, suggestion: greeting ? { templateId: greeting.id } : null, fills,
     outreach: assigned ? { position: customer.outreachNext, scriptCode: assigned.script.code, templateId: rotated?.id ?? null } : null };
 }
 
-export const templateSendSchema = z.object({ conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
+type TemplateIdentity={accountId:string;stamp:string;version:number};
+function templateIdentity(){
+  if(!templatesConfigured())throw new HttpError(409,'模板授权已变化，请重新选择业务号');
+  const accountId=gupshupSource()!;
+  const stamp=identityKey(accountId,process.env.GUPSHUP_APP_ID!.trim(),process.env.GUPSHUP_APP_NAME!.trim(),process.env.GUPSHUP_API_KEY!.trim());
+  return {accountId,stamp};
+}
+
+async function checkTemplateAccount(customerId:string,conversationId?:string,selected?:string,version?:number,expected?:TemplateIdentity){
+  const {accountId,stamp}=expected??templateIdentity();
+  const pinned=version??(await db.inboxBusinessPolicy.findUnique({where:{key:businessKey('gupshup',accountId)},select:{version:true}}))?.version??0;
+  if(selected&&selected!==businessKey('gupshup',accountId))throw new HttpError(409,'当前业务号不支持模板发送，不会切换到其他业务号');
+  if(conversationId&&!await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{provider:'gupshup',accountId,customerId,status:{in:['MATCHED','MANUAL']}}},select:{id:true}}))throw new HttpError(409,'模板与当前业务号码不匹配');
+  await assertExplicitBusiness(customerId,'gupshup',accountId,selected,conversationId);
+  await assertWaSend('gupshup',accountId,pinned);
+  if(templateIdentity().stamp!==stamp)throw new HttpError(409,'发送身份或模板授权已变化，请重新核对');
+  return {accountId,stamp,version:pinned};
+}
+
+export const templateSendSchema = z.object({revision:z.number().int().nonnegative().optional(),expectedText:z.string().max(20000).optional(),businessKey:z.string().length(64).optional(),businessVersion:z.number().int().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
   params: z.array(z.string().trim().min(1, '请填写模板中的每个变量').max(1000)).max(20).default([]), requestId: z.string().uuid() });
 
 export async function sendTemplateMessage(input: unknown, user: Actor) {
   const v = templateSendSchema.parse(input);
-  const customer = await accessible(v.customerId, user);
+  await accessible(v.customerId, user);
   if (!templatesConfigured()) throw new HttpError(503, '尚未配置 Gupshup 模板发送（需要 GUPSHUP_APP_ID 等配置）');
-  const template = (await approvedTemplates()).find(item => item.id === v.templateId);
+  const connection=await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,v.businessVersion);
+  const template = (await approvedTemplates(v.expectedText!==undefined)).find(item => item.id === v.templateId);
+  const customer=await accessible(v.customerId,user);
+  await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,connection.version,connection);
   if (!template) throw new HttpError(404, '模板不存在或尚未审核通过');
   if (v.params.length !== template.variables) throw new HttpError(400, `这个模板需要填写 ${template.variables} 个变量`);
   const content = renderTemplate(template.body, v.params);
+  if(v.expectedText!==undefined&&content!==v.expectedText)throw new HttpError(409,'平台模板内容已变化，请重新预览');
+  if(templateHoles(content))throw new HttpError(409,'模板仍有未填写的变量');
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId: v.requestId } });
   if (existing) {
-    if (existing.sentById!==user.id||(v.conversationId&&existing.conversationId!==v.conversationId)||existing.sendTemplateId!==v.templateId || existing.customerId !== v.customerId || existing.content !== content) throw new HttpError(409, '发送请求编号已使用');
+    if (existing.source!=='gupshup'||existing.providerAccountId!==connection.accountId||existing.sentById!==user.id||(v.conversationId&&existing.conversationId!==v.conversationId)||existing.sendTemplateId!==v.templateId || existing.customerId !== v.customerId || existing.content !== content) throw new HttpError(409, '发送请求编号已使用');
     return { message: existing };
   }
-  const provider = 'gupshup', providerAccountId = gupshupSource()!, source = normalizeWhatsApp(providerAccountId);
+  const provider = 'gupshup', providerAccountId = connection.accountId, source = normalizeWhatsApp(providerAccountId);
   const destination = await recipientNumber(customer, provider, providerAccountId,v.conversationId);
   if (customer.whatsappOptInStatus === 'OPTED_OUT') throw new HttpError(409, '客户已明确退订，请先人工核对后续沟通许可');
   // Outside the window a template is a touch: 24 hours apart, at most two before the customer answers, none after a stop.
@@ -208,19 +238,34 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   try {
     message = await bindSend(user,{ customerId: v.customerId, requestId: v.requestId, waId: destination, source: provider, providerAccountId,
       sourcePhone: canonicalPhone(source, undefined, true), destinationPhone: canonicalPhone(destination, undefined, true), direction: 'OUTBOUND', sender: source, sentById: user.id, content,
-      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId);
+      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId,v.basedOnMessageId,v.revision);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId: v.requestId } });
-      if (duplicate.sentById!==user.id||(v.conversationId&&duplicate.conversationId!==v.conversationId)||duplicate.sendTemplateId!==v.templateId || duplicate.customerId !== v.customerId || duplicate.content !== content) throw new HttpError(409, '发送请求编号已使用');
+      if (duplicate.source!=='gupshup'||duplicate.providerAccountId!==connection.accountId||duplicate.sentById!==user.id||(v.conversationId&&duplicate.conversationId!==v.conversationId)||duplicate.sendTemplateId!==v.templateId || duplicate.customerId !== v.customerId || duplicate.content !== content) throw new HttpError(409, '发送请求编号已使用');
       return { message: duplicate };
     }
     throw error;
   }
 
+  // A provider lookup or waiting on the contact lock can outlive a grant.
+  // Re-read the exact owner, destination, opt-out and chosen business version
+  // immediately before the POST. Never convert a local denial to UNKNOWN.
+  try{
+    const current=await accessible(v.customerId,user);
+    if(current.whatsappOptInStatus==='OPTED_OUT'||current.whatsappOptOutAt||
+      await recipientNumber(current,provider,providerAccountId,v.conversationId)!==destination)
+      throw new HttpError(409,'收件身份或许可已更改');
+    await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,connection.version,connection);
+    if((v.revision??0)!==await waRoomRevision(message.conversationId))throw new HttpError(409,'消息已编辑或撤回');
+  }catch{
+    const failed=await db.whatsAppMessage.update({where:{id:message.id},data:{status:'FAILED',failedAt:new Date()}});
+    return {message:failed,error:'授权、业务号或客户联系许可已变化，模板消息未提交。'};
+  }
+
   let providerMessageId = '';
   try {
-    const response = await fetch('https://api.gupshup.io/wa/api/v1/template/msg', { method: 'POST',
+    const response = await fetch('https://api.gupshup.io/wa/api/v1/template/msg', { method: 'POST',redirect:'error',
       headers: { apikey: process.env.GUPSHUP_API_KEY!.trim(), 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': process.env.GUPSHUP_APP_NAME!.trim(),
         template: JSON.stringify({ id: template.id, params: v.params }) }),

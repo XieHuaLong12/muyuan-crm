@@ -1,3 +1,5 @@
+import { bindDraftFile } from './inbox-file-service';
+import {waRoomRevision} from './wa-message-events';
 import { Prisma, type WhatsAppMessage } from '@prisma/client';
 import { db } from '@/lib/db';
 import { type Actor, scope, HttpError } from '@/lib/auth';
@@ -17,6 +19,8 @@ export async function bindSend(
   kind: SendKind,
   conversationId?: string,
   templateId?: string,
+  basedOnMessageId?: string | null,
+  revision=0,
 ) {
   return retryTransaction(() =>
     db.$transaction(async (tx) => {
@@ -57,6 +61,13 @@ export async function bindSend(
         throw new HttpError(409, '号码归属待核对');
       if (!templateId && serviceWindow(channel?.lastCustomerMessageAt ?? null).conversationWindowStatus !== 'OPEN')
         throw new HttpError(409, '该会话窗口未开启，请使用已审核模板');
+      if(revision!==await waRoomRevision(channel?.id,tx))
+        throw new HttpError(409,'原会话中有消息编辑或撤回，已保留草稿，请刷新后重新核对');
+      if (basedOnMessageId !== undefined) {
+        const latest=channel?await tx.whatsAppMessage.findFirst({where:{customerId:c.id,conversationId:channel.id},
+          orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true}}):null;
+        if ((latest?.id??null)!==basedOnMessageId) throw new HttpError(409,'会话有新消息，已保留草稿，请重新核对后发送');
+      }
       // A new browser UUID must not silently re-send an unresolved request.
       const outstanding = await tx.whatsAppMessage.findFirst({
         where: {
@@ -81,7 +92,7 @@ export async function bindSend(
             _max: { seq: true },
           })
         : null;
-      return tx.whatsAppMessage.create({
+      const message = await tx.whatsAppMessage.create({
         data: {
           ...data,
           conversationId: channel?.id,
@@ -92,6 +103,8 @@ export async function bindSend(
           coversThrough: last?._max.seq ?? 0,
         },
       });
+      await bindDraftFile(tx,user,message);
+      return message;
     }),
   );
 }

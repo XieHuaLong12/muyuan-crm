@@ -34,6 +34,7 @@ test('WhatsApp Coexistence：授权码交换、WABA订阅和密钥加密保存',
     if (url.includes('/1122334455/subscribed_apps')) {
       return new Response(JSON.stringify({ success: true }), { status: 200 });
     }
+    if (url.includes('/1122334455/phone_numbers')) return Response.json({data:[{id:'6677889900'}]});
     if (url.includes('/6677889900?')) {
       return new Response(JSON.stringify({ display_phone_number: '+86 158 1569 4430', verified_name: 'Lvanju Furniture' }), { status: 200 });
     }
@@ -53,6 +54,7 @@ test('WhatsApp Coexistence：授权码交换、WABA订阅和密钥加密保存',
     assert.equal(result.connection?.displayPhoneNumber, '+86 158 1569 4430');
     assert.ok(calls.some((call) => call.includes('/oauth/access_token')));
     assert.ok(calls.some((call) => call.includes('/1122334455/subscribed_apps')));
+    assert.ok(calls.some((call) => call.includes('/1122334455/phone_numbers')));
 
     const stored = await db.whatsAppIntegration.findUniqueOrThrow({ where: { id: 'primary' } });
     assert.ok(!stored.encryptedAccessToken.includes('secret-test-access-token'));

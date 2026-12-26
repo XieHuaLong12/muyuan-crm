@@ -8,7 +8,8 @@ import { type AssistantCard, type AssistantLink, type SnapshotRow } from '@/lib/
 import { taskLabels,priorityLabels } from '@/lib/assistant-actions';
 import { overdueTasks,sentQuotesIn,staleQuotes } from '@/lib/metrics';
 import { currentCustomers } from '@/lib/customer-group';
-import { taskScope } from '@/services/task-service';
+import { legacyWaRows,visibleLegacyTasks,visibleLegacyFollowUps,visibleDemandFields } from '@/services/wa-legacy-visibility';
+import { restrictedWaHistory } from '@/services/wa-metric-visibility';
 import { accessible,duplicates } from '@/services/customer-service';
 import { generateWhatsAppReply } from '@/services/whatsapp-ai-service';
 import { finalIntelligence } from '@/services/customer-intelligence-service';
@@ -38,8 +39,9 @@ export const readSchemas={
 };
 export type ReadName=keyof typeof readSchemas;
 export const needsCustomer = new Set<ReadName>(['get_customer_detail','find_duplicate_customers','get_chat_history','get_followup_history','generate_reply','summarize_conversation']);
-export type Dependencies={customers:string[];tasks:string[];products:string[];snapshots:string[];orders:string[];admin:boolean};
-export const newRefs=():Dependencies=>({customers:[],tasks:[],products:[],snapshots:[],orders:[],admin:false});
+export type WaEvidence={messages:{customerId:string;ids:string[]}[];summaries:string[];followUps:string[];demand:{customerId:string;ids:string[]}[]};
+export type Dependencies={wa?:WaEvidence;customers:string[];tasks:string[];products:string[];snapshots:string[];orders:string[];admin:boolean};
+export const newRefs=():Dependencies=>({wa:{messages:[],summaries:[],followUps:[],demand:[]},customers:[],tasks:[],products:[],snapshots:[],orders:[],admin:false});
 export type QueryContext={user:Actor;now:Date;timezone:string;refs:Dependencies;operationId:string;productId?:string;orderId?:string;quoteId?:string};
 const list=(title:string,source:string,items:AssistantLink[],text?:string):AssistantCard=>({type:'list',title,source,items,text:text||(!items.length?'没有符合条件的记录':undefined)});
 const customerLink=(id:string,name:string,detail:string):AssistantLink=>({label:name,detail,customerId:id,href:'/customers/'+encodeURIComponent(id)});
@@ -59,7 +61,8 @@ export async function customerTool(ctx:QueryContext,tool:ReadName,args:unknown,i
     return list('可能重复的客户','规范化电话、邮箱和历史联系方式',found.map(v=>customerLink(v.id,v.name,v.city+' · 联系方式匹配')),'可到客户页核对，助手不会合并记录。');
   }
   if(tool==='generate_reply'){
-    const reply=await generateWhatsAppReply(id,user,undefined,ctx.operationId,true);
+    const reply=await generateWhatsAppReply(id,user,undefined,ctx.operationId,true,undefined,
+      ids=>refs.wa?.messages.push({customerId:id,ids}));
     const meta={model:reply.model};
     return {type:'draft',customerId:id,basedOnMessageId:reply.basedOnMessageId,title:c.name+' · '+(c.language||'客户语言')+'回复草稿',
       text:reply.reply,source:'AI 建议 · '+(meta?.model||'智能回复'),items:[
@@ -70,27 +73,38 @@ export async function customerTool(ctx:QueryContext,tool:ReadName,args:unknown,i
     const q=period.parse(args),skip=(q.page-1)*25;
     const range={...(q.from?{gte:localDate(q.from+'T00:00',tz)}:{}),lt:q.to?localDate(shiftDay(q.to,1)+'T00:00',tz):new Date(+ctx.now+1)};
     if(tool==='get_chat_history'){
-      const items=await db.whatsAppMessage.findMany({where:{customerId:id,customer:scope(user),sentAt:range},orderBy:[{sentAt:'desc'},{id:'desc'}],take:25,skip,
-        select:{direction:true,source:true,messageType:true,content:true,status:true,sentAt:true}});
+      const items=await db.whatsAppMessage.findMany({where:{...await legacyWaRows(id,user),sentAt:range},orderBy:[{sentAt:'desc'},{id:'desc'}],take:25,skip,
+        select:{id:true,direction:true,source:true,messageType:true,content:true,status:true,sentAt:true}});
+      refs.wa?.messages.push({customerId:id,ids:items.map(m=>m.id)});
       return list(c.name+' · 消息记录','WhatsApp · '+tz+' · 第 '+q.page+' 页',items.map(m=>({label:(m.direction==='INBOUND'?'客户':'我方')+' · '+(m.status||'状态未知')+' · '+m.source,
         detail:dateText(m.sentAt,tz)+' '+(m.content||m.messageType).slice(0,1200),href:'/messages?customer='+id})));
     }
-    const history=await db.followUp.findMany({where:{customerId:id,customer:scope(user),followUpAt:range},orderBy:[{followUpAt:'desc'},{id:'desc'}],take:25,skip});
+    const history=await db.followUp.findMany({where:{...await visibleLegacyFollowUps(user),customerId:id,customer:scope(user),followUpAt:range},orderBy:[{followUpAt:'desc'},{id:'desc'}],take:25,skip});
+    refs.wa?.followUps.push(...history.map(f=>f.id));
+    const restricted=(await restrictedWaHistory([id])).size>0;
     return list(c.name+' · 真实跟进','跟进记录 · '+tz+' · 第 '+q.page+' 页',history.map(v=>customerLink(id,dateText(v.followUpAt,tz)+' · '+lookup(followTypes,v.type),v.content)),
-      '最近客户消息 '+dateText(c.lastInboundAt,tz)+' · 下次安排 '+dateText(c.nextFollowUpAt,tz));
+      (restricted?'':'最近客户消息 '+dateText(c.lastInboundAt,tz)+' · ')+'下次安排 '+dateText(c.nextFollowUpAt,tz));
   }
   if(tool==='summarize_conversation'){
-    const intel=await db.customerIntelligence.findUnique({where:{customerId:id}});
-    const summary=intel?.aiAnalysis?finalIntelligence(intel.aiAnalysis,intel.humanOverrides).summary:intel?.summary||c.aiSummary;
-    if(summary)return {type:'answer',title:c.name+' · 会话摘要',text:summary,source:'已保存分析 · '+dateText(intel?.analyzedAt||c.aiLastAnalyzedAt,tz)};
-    const messages=await db.whatsAppMessage.findMany({where:{customerId:id,customer:scope(user),status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']}},select:{sentAt:true,content:true,direction:true},orderBy:{sentAt:'desc'},take:5});
+    if(!(await restrictedWaHistory([id])).size){
+      const intel=await db.customerIntelligence.findUnique({where:{customerId:id}});
+      const summary=intel?.aiAnalysis?finalIntelligence(intel.aiAnalysis,intel.humanOverrides).summary:intel?.summary||c.aiSummary;
+      if(summary){
+        refs.wa?.summaries.push(id);
+        return {type:'answer',title:c.name+' · 会话摘要',text:summary,source:'已保存分析 · '+dateText(intel?.analyzedAt||c.aiLastAnalyzedAt,tz)};
+      }
+    }
+    const messages=await db.whatsAppMessage.findMany({where:{...await legacyWaRows(id,user),status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']}},select:{id:true,sentAt:true,content:true,direction:true},orderBy:{sentAt:'desc'},take:5});
+    refs.wa?.messages.push({customerId:id,ids:messages.map(m=>m.id)});
     return list('尚无已保存摘要','最近对话摘录 · 未推进分析游标',messages.map(m=>({label:(m.direction==='INBOUND'?'客户':'我方')+' · '+dateText(m.sentAt,tz),detail:m.content.slice(0,400)})));
   }
   const [quotes,follow,demands,orders]=await Promise.all([
     db.quotation.findMany({where:{customerId:id,id:ctx.quoteId},orderBy:{createdAt:'desc'},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:5}),
-    db.followUp.findFirst({where:{customerId:id},orderBy:{followUpAt:'desc'},select:{content:true}}),
-    db.customerDemandField.findMany({where:{customerId:id},select:{field:true,value:true}}),
+    db.followUp.findFirst({where:{...await visibleLegacyFollowUps(user),customerId:id,customer:scope(user)},orderBy:{followUpAt:'desc'},select:{id:true,content:true}}),
+    visibleDemandFields(id),
     db.order.findMany({where:{customerId:id},take:5,select:{id:true,orderNo:true,status:true}})]);
+  if(follow)refs.wa?.followUps.push(follow.id);
+  refs.wa?.demand.push({customerId:id,ids:demands.map(f=>f.id)});
   refs.orders.push(...orders.map(v=>v.id));
   return list(c.name,'客户档案 · '+dateText(c.updatedAt,tz),[
     customerLink(c.id,'查看客户', [c.companyName,c.country,c.city,lookup(stages,c.stage),lookup(purchases,c.purchaseType),'采购数量 '+(c.quantity??'—')].filter(Boolean).join(' · ')),
@@ -168,7 +182,7 @@ export async function businessTool(ctx:QueryContext,tool:ReadName,args:unknown):
     const first={...scope(user),AND:[currentCustomers],firstContactAt:null,firstContactDueAt:{not:null},stage:'NEW'};
     const [waiting,tasks,quotes]=await Promise.all([
       db.customer.findMany({where:first,select:{id:true,name:true,firstContactDueAt:true},orderBy:{id:'asc'}}),
-      db.task.findMany({where:overdueTasks(now,taskScope(user)),select:{id:true,title:true,dueDate:true,customerId:true},orderBy:{id:'asc'}}),
+      db.task.findMany({where:overdueTasks(now,await visibleLegacyTasks(user)),select:{id:true,title:true,dueDate:true,customerId:true},orderBy:{id:'asc'}}),
       db.quotation.findMany({where:staleQuotes(now,scope(user)),select:{customer:{select:{id:true,name:true}},sentAt:true},orderBy:{sentAt:'desc'}})]);
     const items:AssistantLink[]=[...waiting.map(c=>customerLink(c.id,c.name,'待首联 · '+dateText(c.firstContactDueAt,tz))),
       ...tasks.map(t=>({label:t.title,taskId:t.id,detail:'任务逾期 · '+dateText(t.dueDate,tz),href:'/tasks?view=ALL&taskId='+t.id})),
@@ -178,7 +192,7 @@ export async function businessTool(ctx:QueryContext,tool:ReadName,args:unknown):
   }
   if(tool!=='list_tasks')throw new HttpError(400,'请选择已支持的查询');
   const q=readSchemas.list_tasks.parse(args),day=shiftDay(dayKey(now,tz),q.view==='tomorrow'?1:0);
-  const where={...taskScope(user),priority:q.priority,source:q.source,
+  const where={...await visibleLegacyTasks(user),priority:q.priority,source:q.source,
     ...(q.view==='done'?{status:'DONE'}:q.view==='overdue'?{status:{not:'DONE'},dueDate:{lt:now}}:
       q.view==='today'||q.view==='tomorrow'?{dueDate:{gte:localDate(day+'T00:00',tz),lt:localDate(shiftDay(day,1)+'T00:00',tz)}}:{})};
   const tasks=await db.task.findMany({where,orderBy:[{dueDate:'asc'},{id:'asc'}],skip:(q.page-1)*25,take:25,select:{id:true,title:true,priority:true,dueDate:true,status:true,source:true}});
@@ -194,9 +208,9 @@ export async function workReport(ctx:QueryContext,weekly:boolean){
   const own={deletedAt:null,ownerId:user.id};
   const [entries,tasks,follows,quotes]=await Promise.all([
     db.personalWorkLog.findMany({where:{ownerId:user.id,archivedAt:null,occurredAt:range},orderBy:{occurredAt:'asc'}}),
-    db.task.findMany({where:{AND:[taskScope(user),{OR:[{customer:own},{customerId:null,assigneeId:user.id},{customerId:null,assigneeId:null,createdBy:user.id}]},
+    db.task.findMany({where:{AND:[await visibleLegacyTasks(user),{OR:[{customer:own},{customerId:null,assigneeId:user.id},{customerId:null,assigneeId:null,createdBy:user.id}]},
       {OR:[{completedAt:range},{status:{not:'DONE'},dueDate:{gte:start,lt:localDate(shiftDay(day,weekly?8:2)+'T00:00',tz)}}]}]},select:{id:true,title:true,status:true,customerId:true,dueDate:true}}),
-    db.followUp.findMany({where:{createdBy:user.id,customer:scope(user),followUpAt:range},select:{customerId:true}}),
+    db.followUp.findMany({where:{...await visibleLegacyFollowUps(user),createdBy:user.id,customer:scope(user),followUpAt:range},select:{customerId:true}}),
     db.quotation.findMany({where:{...sentQuotesIn({start,end:new Date(+now+1)},scope(user)),createdBy:user.id},select:{customerId:true}})]);
   const allowed=new Set((await db.customer.findMany({where:{...scope(user),id:{in:entries.flatMap(l=>l.customerId?[l.customerId]:[])}},select:{id:true}})).map(c=>c.id));
   const logs=entries.filter(l=>!l.customerId||allowed.has(l.customerId));

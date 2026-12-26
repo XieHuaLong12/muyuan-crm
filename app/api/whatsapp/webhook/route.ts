@@ -45,7 +45,8 @@ export async function POST(req: NextRequest) {
   } catch { return empty(400); }
 
   const leadgen = containsLeadgenEvent(payload);
-  if (leadgen) {
+  const pageCallback = leadgen || payload.object === 'page' || payload.object === 'instagram';
+  if (pageCallback) {
     const { verifyMetaSignature } = await import('@/services/meta-lead-service');
     if (!verifyMetaSignature(raw, req.headers.get('x-hub-signature-256')).ok) return empty(401);
   } else if (payload.object === 'whatsapp_business_account' && typeof payload.gs_app_id !== 'string') {
@@ -67,9 +68,16 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { acceptWebhookReceipt, processWebhookReceipt } = await import('@/services/webhook-receipt-service');
-    const id = await acceptWebhookReceipt(payload, leadgen ? 'META_LEADS' : 'WHATSAPP');
-    after(() => processWebhookReceipt(id));
+    if (pageCallback) {
+      // Some older Meta apps registered the WhatsApp URL for Page events too.
+      // Preserve only the lead fields in the legacy job, never a mixed batch of private messages.
+      const { acceptSocialAndLeadCallback } = await import('@/services/social-callback-service');
+      await acceptSocialAndLeadCallback(payload);
+    } else {
+      const { acceptWebhookReceipt, processWebhookReceipt } = await import('@/services/webhook-receipt-service');
+      const id = await acceptWebhookReceipt(payload, 'WHATSAPP');
+      after(() => processWebhookReceipt(id));
+    }
     return empty(200);
   } catch (error) {
     console.error('[Webhook Acceptance]', error instanceof HttpError ? error.status : error instanceof ZodError ? 'INVALID_PAYLOAD' : 'RECEIPT_SAVE_FAILED');

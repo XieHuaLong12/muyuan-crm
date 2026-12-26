@@ -68,7 +68,7 @@ function Block({ title, why, time, local, items, note, now, gold, warn }: { titl
         <div className="plan-box-head">{now && <span className="plan-badge is-now">现在</span>}{gold && <span className="plan-badge is-gold">黄金时段</span>}<strong>{title}</strong></div>
         <span className="plan-why">{why}</span>
         {items.map(t => <Link key={t.key} href={t.href} className={`plan-item${t.done ? ' is-done' : ''}`}>
-          <span className={`plan-check${t.done ? ' is-done' : ''}`} aria-label={t.done ? '已完成' : '未完成'}>{t.done && <Check size={12} aria-hidden />}</span>
+          <span className={`plan-check${t.done ? ' is-done' : ''}`} role="img" aria-label={t.done ? '已完成' : '未完成'}>{t.done && <Check size={12} aria-hidden />}</span>
           {t.grade && GRADE[t.grade] && <span className="plan-grade" style={{ background: GRADE[t.grade] }}>{t.grade}</span>}
           <span className="plan-item-text"><b>{t.title}</b><small>{t.meta}</small></span>
           {t.wait && !t.done && <em className="plan-wait">{t.wait}</em>}

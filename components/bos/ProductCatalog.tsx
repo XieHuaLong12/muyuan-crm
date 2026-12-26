@@ -1,12 +1,9 @@
 'use client';
 import Link from 'next/link';
-import { Package,Layers3,AlertTriangle,ArrowUpRight,FilePlus2,PackagePlus } from 'lucide-react';
+import { Package,Layers3,AlertTriangle,FilePlus2,PackagePlus } from 'lucide-react';
 import { Header,Card,Table,Badge,EmptyState,Typography } from '@/components/ui/bos';
 
-/**
- * Product OS 产品库列表（BOS 设计系统）
- * 三栏：左 分类/系列 + 数据质量；中 产品列表；右 AI 产品分析
- */
+/** Use the same URL filters for server queries, paging and the detail return link. */
 
 export type CatalogProduct = {
   id: string;
@@ -71,13 +68,15 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
         description={`${data.total} 个型号 · 价格与包装以报价表和产品库录入为准`}
         actions={
           <>
+            <Link href="/products/materials" className="bos-button">产品资料</Link>
+            <Link href="/products/quotes" className="bos-button">报价列表</Link>
             <span className="bos-lang-switch" role="group" aria-label="语言">
               <Link href={buildUrl(data.query, { lang: 'zh' })} aria-current={data.query.lang === 'zh' ? 'page' : undefined}>中文</Link>
               <Link href={buildUrl(data.query, { lang: 'en' })} aria-current={data.query.lang === 'en' ? 'page' : undefined}>EN</Link>
             </span>
-            <Link href={buildUrl(data.query, { review: 'NEEDS_REVIEW', page: 1 })} className="bos-button">
+            <Link href={buildUrl(data.query, { review: data.query.review === 'NEEDS_REVIEW' ? 'ALL' : 'NEEDS_REVIEW', page: 1 })} className="bos-button">
               <AlertTriangle size={15} />
-              待核对 {data.reviewCount}
+              {data.query.review === 'NEEDS_REVIEW' ? '全部核对状态' : `待核对 ${data.reviewCount}`}
             </Link>
             {canManage && data.draftCount > 0 && data.query.status !== 'DRAFT' && (
               <Link href={buildUrl(data.query, { status: 'DRAFT', review: 'ALL', page: 1 })} className="bos-button">
@@ -125,7 +124,8 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
           </Card>
 
           <Card>
-            <Typography as="h2" variant="heading">数据质量</Typography>
+            <details className="sales-catalog-quality">
+            <summary>报价数据核对 <span>{data.reviewCount} 项</span></summary>
             <dl className="bos-quality">
               <div>
                 <dt>算术疑点</dt>
@@ -145,21 +145,25 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
               </div>
             </dl>
             <p className="bos-footnote">
-              <strong>算术疑点</strong>：数值自相矛盾（如 CBM 与包装尺寸算不通），需要修正。
-              <strong>来源差异</strong>：中英文报价表数值不一致，需要决定以哪份为准。
-              <strong>资料缺失</strong>：图册未收录。全部按报价表原值展示，未做自动修正。
+              算术疑点含体积与包装尺寸不符。来源差异指中英文表数值不同。资料缺失指图册未收录。报价前请核对原始数据。
             </p>
+            <Link className="bos-text-link" href={buildUrl(data.query,{review:'NEEDS_REVIEW'})}>查看待核对型号</Link>
+            </details>
           </Card>
         </aside>
 
         <section className="bos-products-main">
           <Card>
             <form className="bos-lead-filter" action="/products">
-              <input type="hidden" name="review" value={data.query.review === 'ALL' ? '' : data.query.review} />
+              <input type="hidden" name="review" value={data.query.review} />
+              <input type="hidden" name="lang" value={data.query.lang} />
+              {data.query.category && <input type="hidden" name="category" value={data.query.category} />}
+              {data.query.series && <input type="hidden" name="series" value={data.query.series} />}
               <label className="bos-search">
                 <input
                   className="bos-input"
                   type="search"
+                  maxLength={100}
                   name="q"
                   aria-label="搜索型号"
                   placeholder="搜索型号，例如 Y-601"
@@ -173,6 +177,8 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
                 <option value="ALL">全部状态</option>
               </select>
               <button className="bos-button" type="submit">筛选</button>
+              {(data.query.q || data.query.category || data.query.series || data.query.review !== 'ALL' || data.query.status !== 'ACTIVE') &&
+                <Link className="bos-text-link" href={data.query.lang==='en'?'/products?lang=en':'/products'}>清除筛选</Link>}
             </form>
 
             <Table
@@ -182,7 +188,7 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
               {data.products.map(product => (
                 <tr key={product.id}>
                   <td>
-                    <Link href={`/products/${product.id}`} className="bos-product-thumb">
+                    <Link prefetch={false} href={`/products/${product.id}${data.query.lang === 'en' ? '?lang=en' : ''}`} className="bos-product-thumb">
                       {product.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
@@ -199,7 +205,7 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
                     </Link>
                   </td>
                   <td>
-                    <Link href={`/products/${product.id}`}>
+                    <Link prefetch={false} href={`/products/${product.id}${data.query.lang === 'en' ? '?lang=en' : ''}`}>
                       <strong>{product.model}</strong>
                       <small>{product.lengthLabel || product.name}</small>
                     </Link>
@@ -233,7 +239,7 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
             {!data.products.length && (data.libraryTotal === 0 ? (
               <EmptyState
                 title="产品库还没有数据"
-                description="11 张产品表已经建好，但种子没有运行。部署时若产品库为空会自动灌入一次；如果这里仍然是空的，说明种子执行失败——请查看部署日志里的 “Product OS” 行，或在服务器上运行 pnpm db:seed:products。"
+                description={canManage ? '先添加产品与报价规格，再从客户档案建立报价。' : '管理员录入产品后，便可在这里检索型号与报价。'}
               />
             ) : (
               <EmptyState
@@ -259,35 +265,6 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
           </Card>
         </section>
 
-        <aside className="bos-products-assistant">
-          <Card className="bos-business-ai">
-            <span className="bos-ai-symbol" aria-hidden>AI</span>
-            <Typography as="h2" variant="heading">AI 产品分析</Typography>
-            <p className="bos-channel-description">
-              产品画像尚未生成。系统只填入可验证的检索文本（型号、材料、尺寸），
-              <strong>不编造卖点与推荐市场</strong>。
-            </p>
-            <ul className="bos-suggestions">
-              <li>
-                <span className="bos-suggestion-number">01</span>
-                <div>
-                  <strong>选品推荐</strong>
-                  <p>需要产品画像与价格数据齐全后开放。</p>
-                </div>
-              </li>
-              <li>
-                <span className="bos-suggestion-number">02</span>
-                <div>
-                  <strong>报价单</strong>
-                  <p><Link href="/products/quotes/new">新建报价</Link>：选客户和型号，单价按价格表或该客户上次报价自动带出，运费按<Link href="/products/freight">运费库</Link>计算，生成中英文图片与 PDF。</p>
-                </div>
-              </li>
-            </ul>
-            <Link href="/products?review=NEEDS_REVIEW" className="bos-text-link">
-              先处理待核对数据 <ArrowUpRight size={14} />
-            </Link>
-          </Card>
-        </aside>
       </div>
     </>
   );

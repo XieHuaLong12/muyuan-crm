@@ -1,3 +1,5 @@
+import { restrictedWaHistory } from '@/services/wa-metric-visibility';
+import { visibleLegacyFollowUps } from '@/services/wa-legacy-visibility';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { type Actor, HttpError, scope } from '@/lib/auth';
@@ -83,9 +85,9 @@ export async function customerRows(user:Actor,input:unknown,timezone:string,now:
   if(f.stage)and.push({stage:f.stage});
   if(f.owner)and.push({ownerId:f.owner});
   if(f.tag)and.push({tagLinks:{some:{tag:{name:f.tag}}}});
-  if(f.noFollowup)and.push({followUps:{none:{}}});
+  if(f.noFollowup)and.push({followUps:{none:await visibleLegacyFollowUps(user)}});
   const forms:Prisma.LeadSubmissionWhereInput={occurredAt:{lte:now},OR:[{leadId:{not:''}},{eventKey:{startsWith:'meta:'}}]};
-  if(f.channel)and.push({source:'FACEBOOK',OR:[{submissions:{some:forms}},{leadAttributions:{some:{status:'MATCHED',formId:{not:''},source:{not:'CTWA'},occurredAt:{lte:now}}}}]});
+  if(f.channel)and.push({source:'FACEBOOK',OR:[{submissions:{some:forms}},{leadAttributions:{some:{status:'MATCHED',formId:{not:''},source:{notIn:['CTWA','SOCIAL']},occurredAt:{lte:now}}}}]});
   const sent={status:'SENT',sentAt:{lte:now}};
   if(f.sentQuote!==undefined)and.push({quotations:f.sentQuote?{some:sent}:{none:sent}});
   const data=await db.customer.findMany({where:{AND:and},take:10001,orderBy:{id:'asc'},select:{
@@ -95,9 +97,11 @@ export async function customerRows(user:Actor,input:unknown,timezone:string,now:
     _count:{select:{quotations:{where:sent},deals:{where:{dealDate:{lte:now}}},submissions:{where:forms}}},
   }});
   if(data.length>10000)throw new HttpError(400,'超过 10000 位客户，请先缩小查询范围');
+  const restricted=await restrictedWaHistory(data.map(c=>c.id));
   const rows:SnapshotRow[]=data.map(c=>{
+    const visible=!restricted.has(c.id);
     let objections:string[]=[],evidence='';
-    if(c.intelligence?.aiAnalysis) {
+    if(visible&&c.intelligence?.aiAnalysis) {
       try{
         const final=finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides);
         evidence=(final.concerns.join('；')||final.mainObjection).slice(0,500);
@@ -106,8 +110,8 @@ export async function customerRows(user:Actor,input:unknown,timezone:string,now:
     }
     return {id:c.id,name:c.name||c.companyName||'未命名客户',country:c.country,city:c.city,purchaseType:c.purchaseType,source:c.source,stage:c.stage,
       owner:c.owner.name,product:c.productModel||c.productInterest,inquiryAt:(c.inquiryAt||c.createdAt).toISOString(),
-      qualified:isQualified(c),sentQuote:c._count.quotations>0,won:c._count.deals>0,replied:!!c.firstReplyAt&&c.firstReplyAt<=now,
-      highIntent:c.aiIntent==='HIGH'||c.bestReplyQuality==='HIGH',forms:c._count.submissions,tags:c.tagLinks.map(t=>t.tag.name),
+      qualified:isQualified(c),sentQuote:c._count.quotations>0,won:c._count.deals>0,replied:visible&&!!c.firstReplyAt&&c.firstReplyAt<=now,
+      highIntent:visible&&(c.aiIntent==='HIGH'||c.bestReplyQuality==='HIGH'),forms:c._count.submissions,tags:c.tagLinks.map(t=>t.tag.name),
       evidence,objections:objections.length?objections:[OBJECTIONS.UNKNOWN]};
   }).filter(c=>f.qualified===undefined||c.qualified===f.qualified);
   return rows.sort((a,b)=>(f.sort==='desc'?-1:1)*a.inquiryAt.localeCompare(b.inquiryAt)||a.id.localeCompare(b.id));
@@ -133,13 +137,22 @@ export async function createSnapshot(user:Actor,threadId:string,input:unknown,no
   return {id:record.id,threadId,rows,asOf:now.toISOString(),timezone,query};
 }
 
-export async function readSnapshot(user:Actor,input:unknown){
+// A saved canvas or export can embed text from its original source. Do not serve cached
+// output from a source that would need redacting. The result list itself can be redacted.
+export async function readSnapshot(user:Actor,input:unknown,requireExact=false){
   requireAssistant();
   const row=await db.assistantSnapshot.findFirst({where:{id:objectId.parse(input),ownerId:user.id}});
   if (!row)throw new HttpError(404,'查询结果不可用');
   if (row.expiresAt<=new Date())throw new HttpError(409,'查询已过期，请重新筛选');
   await assertCustomers(user,row.ids as string[]);
-  return {id:row.id,threadId:row.threadId,rows:row.rows as unknown as SnapshotRow[],asOf:row.asOf.toISOString(),timezone:row.timezone,query:definition.parse(row.query)};
+  const restricted=await restrictedWaHistory(row.ids as string[]);
+  const rows=(row.rows as unknown as SnapshotRow[]).map(r=>{
+    if(!restricted.has(r.id))return r;
+    if(requireExact&&(r.evidence||r.highIntent||r.replied||r.objections.some(v=>v!==OBJECTIONS.UNKNOWN)))
+      throw new HttpError(404,'原查询包含已停用业务号的历史，请重新查询');
+    return {...r,evidence:'',objections:[OBJECTIONS.UNKNOWN],highIntent:false,replied:false};
+  });
+  return {id:row.id,threadId:row.threadId,rows,asOf:row.asOf.toISOString(),timezone:row.timezone,query:definition.parse(row.query)};
 }
 
 /** 指标下钻由服务器用原行计算，保留查询当时的名单、次序、证据和统计口径。 */

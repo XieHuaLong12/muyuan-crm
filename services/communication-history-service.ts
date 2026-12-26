@@ -1,3 +1,4 @@
+import { readableHistoryMessages } from './wa-metric-visibility';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -24,14 +25,15 @@ export async function communicationHistory(user: Actor, input: unknown) {
     { country: { contains: query.q } }, { whatsapp: { contains: query.q } },
   ] } : {};
   const customerWhere: Prisma.CustomerWhereInput = { AND: [scope(user), search, ...(query.ownerId ? [{ownerId:query.ownerId}] : [])] };
+  const readable=await readableHistoryMessages();
   const [groups, total] = await Promise.all([
     db.whatsAppMessage.groupBy({
-      by: ['customerId'], where: { customer: { is: customerWhere } },
+      by: ['customerId'], where: { ...readable,customer: { is: customerWhere } },
       _max: { sentAt: true }, _count: { _all: true },
       orderBy: [{ _max: { sentAt: 'desc' } }, { customerId: 'asc' }],
       skip: (query.page - 1) * PAGE_SIZE, take: PAGE_SIZE,
     }),
-    db.customer.count({ where: { AND: [customerWhere, { whatsappMessages: { some: {} } }] } }),
+    db.customer.count({ where: { AND: [customerWhere, { whatsappMessages: { some: readable } }] } }),
   ]);
 
   const ids = groups.map(group => group.customerId);
@@ -39,7 +41,7 @@ export async function communicationHistory(user: Actor, input: unknown) {
     where: { AND: [customerWhere, {id:{in:ids}}] },
     select: { id: true, name: true, companyName: true, country: true,
       owner: {select:{id:true,name:true}},
-      whatsappMessages: { orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1,
+      whatsappMessages: { where:readable,orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1,
         select: { content: true, direction: true, fileName: true, messageType: true } } },
   }) : [];
   const byId = new Map(customers.map(customer => [customer.id, customer]));
@@ -51,14 +53,14 @@ export async function communicationHistory(user: Actor, input: unknown) {
 
   const selectedId = query.customer || conversations[0]?.id;
   const selected = selectedId ? await db.customer.findFirst({
-    where: { AND: [scope(user), ...(query.ownerId?[{ownerId:query.ownerId}]:[]), {id:selectedId,whatsappMessages:{some:{}}}] },
+    where: { AND: [scope(user), ...(query.ownerId?[{ownerId:query.ownerId}]:[]), {id:selectedId,whatsappMessages:{some:readable}}] },
     select: { id: true, name: true, companyName: true, country: true, stage: true, owner:{select:{id:true,name:true}} },
   }) : null;
   const cursor = selected && query.before ? await db.whatsAppMessage.findFirst({
-    where: { id: query.before, customerId: selected.id }, select: { id: true },
+    where: { ...readable,id: query.before, customerId: selected.id }, select: { id: true },
   }) : null;
   const rows = selected ? await db.whatsAppMessage.findMany({
-    where: { customerId: selected.id }, select: archiveMessageSelect,
+    where: { ...readable,customerId: selected.id }, select: archiveMessageSelect,
     orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51,
     ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}),
   }) : [];

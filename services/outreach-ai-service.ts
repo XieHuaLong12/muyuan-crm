@@ -1,3 +1,5 @@
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import { published } from './ai/config';
 import { runAi, sceneStates } from './ai/gateway';
 import { z } from 'zod';
@@ -63,7 +65,7 @@ const STALE_CLAIM_MS = 10 * 60_000;
 const claimable = (now: Date) => ({ judgeStatus: 'PENDING', OR: [{ judgedAt: null }, { judgedAt: { lt: new Date(now.getTime() - STALE_CLAIM_MS) } }] });
 
 async function conversationBefore(customerId: string, before: Date, take = 6) {
-  const rows = await db.whatsAppMessage.findMany({ where: { customerId, sentAt: { lt: before } }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take,
+  const rows = await db.whatsAppMessage.findMany({ where: { ...await allowedWaMessages(),customerId, sentAt: { lt: before } }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take,
     select: { direction: true, content: true } });
   return rows.reverse().map(r => ({ from: r.direction === 'INBOUND' ? '客户' : '我们', text: r.content.slice(0, 600) }));
 }
@@ -74,8 +76,8 @@ async function conversationBefore(customerId: string, before: Date, take = 6) {
  */
 export async function judgePending(customerId: string, limit = 8, now = new Date()) {
   const states=await sceneStates();
-  if(!await db.customer.count({where:{id:customerId,deletedAt:null}}))return 0;
-  const before=async()=>{if(!await db.customer.count({where:{id:customerId,deletedAt:null}}))throw new Error('客户不可用');};
+  if(!await db.customer.count({where:{id:customerId,deletedAt:null,...await visibleWaHistory()}}))return 0;
+  const before=async()=>{if(!await db.customer.count({where:{id:customerId,deletedAt:null,...await visibleWaHistory()}}))throw new Error('客户不可用');};
   if(!states.outreach_match)await db.outreachTouch.updateMany({where:{customerId,...claimable(now)},data:{judgeStatus:'REVIEW',judgeReason:'AI 暂不可用，请人工复核'}});
   if(!states.outreach_quality)await db.outreachReply.updateMany({where:{customerId,...claimable(now)},data:{judgeStatus:'REVIEW',reason:'AI 暂不可用，请人工复核'}});
   const { config } = await outreachSetup();

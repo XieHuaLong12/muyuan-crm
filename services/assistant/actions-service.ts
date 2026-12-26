@@ -7,7 +7,7 @@ import { retryTransaction } from '@/lib/transaction-retry';
 import { actionId, actionLabels, type ActionRequest, type ActionView } from '@/lib/assistant-actions';
 import { localDate } from '@/lib/time';
 import { tagsOf } from '../customer-tag-service';
-import { taskScope } from '../task-service';
+import { visibleLegacyTasks } from '../wa-legacy-visibility';
 import { assistantFlags, objectId, ownedThread, requireAssistant } from './guard-service';
 import { asPlan, buildPlan, changed, digest, distinct, epoch, type Plan, targets, unavailable, zone } from './actions-plan-service';
 import { checkRows, execute, type FaultHooks, itemsByOrder, json, recoverSync, type Run } from './action-execution-service';
@@ -42,7 +42,7 @@ async function authorized(user:Actor,run:Run) {
   const customerIds=distinct([...(request.customerIds??[]),...run.items.flatMap(i=>i.customerId?[i.customerId]:[])]);
   await assertCustomers(user,customerIds);
   const taskIds=distinct(run.items.flatMap(item=>item.taskId?[item.taskId]:[]));
-  if(taskIds.length && await db.task.count({where:{...taskScope(user),id:{in:taskIds}}})!==taskIds.length) throw unavailable();
+  if(taskIds.length && await db.task.count({where:{...await visibleLegacyTasks(user),id:{in:taskIds}}})!==taskIds.length) throw unavailable();
 }
 async function view(user:Actor,run:Run):Promise<ActionView>{
   await authorized(user,run);
@@ -236,7 +236,7 @@ export async function listActions(user:Actor,raw:unknown={}) {
   }));
   const selectedCustomers=distinct(dependencies.flatMap(d=>d.customers)),selectedTasks=distinct(dependencies.flatMap(d=>d.tasks));
   const allowedCustomers=new Set((await db.customer.findMany({where:{...scope(user),id:{in:selectedCustomers}},select:{id:true}})).map(c=>c.id));
-  const allowedTasks=new Set((await db.task.findMany({where:{...taskScope(user),id:{in:selectedTasks}},select:{id:true}})).map(t=>t.id));
+  const allowedTasks=new Set((await db.task.findMany({where:{...await visibleLegacyTasks(user),id:{in:selectedTasks}},select:{id:true}})).map(t=>t.id));
   for(const [index,run] of selected.entries()){
       const refs=dependencies[index];
       if(refs.customers.some(id=>!allowedCustomers.has(id))||refs.tasks.some(id=>!allowedTasks.has(id))) continue;
@@ -251,7 +251,7 @@ export async function getNodeTasks(user:Actor,artifactId:unknown) {
   requireAssistant('canvas');
   const links=await db.assistantActionItem.findMany({where:{artifactId:objectId.parse(artifactId),ownerId:user.id,nodeKey:{not:null},status:'SUCCEEDED'},
     select:{nodeId:true,taskId:true,customerId:true}});
-  const tasks=await db.task.findMany({where:{id:{in:links.flatMap(i=>i.taskId?[i.taskId]:[])},...taskScope(user)},select:{id:true,status:true,customerId:true}});
+  const tasks=await db.task.findMany({where:{id:{in:links.flatMap(i=>i.taskId?[i.taskId]:[])},...await visibleLegacyTasks(user)},select:{id:true,status:true,customerId:true}});
   return links.flatMap(i=>{
     const t=tasks.find(t=>t.id===i.taskId&&t.customerId===i.customerId);
     return i.nodeId && t?[{nodeId:i.nodeId,taskId:t.id,customerId:i.customerId,status:t.status}]:[];

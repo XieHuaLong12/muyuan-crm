@@ -57,7 +57,7 @@ export function CustomerAnalytics({ data }: { data: Data }) {
           <FlowArrow rate={flowRate(data.won, data.quoted)} />
           <FlowStep label="成交" value={data.won} detail={`成交率 ${percent(data.wonRate)}（÷ 有效）`} compare={`上期 ${number(data.previousWon)}`} up={data.won >= data.previousWon} />
         </ol>
-        <div className="ca-spread" aria-label="新增线索的去向">
+        <div className="ca-spread" role="group" aria-label="新增线索的去向">
           <span className="ca-spread-bar" aria-hidden>
             {([[data.spread.effective, '#14432f'], [data.spread.waiting, '#8fbfa4'], [data.spread.other, '#dcd9cf'], [data.spread.ungraded, '#ecebe5']] as const)
               .map(([count, color], i) => count ? <i key={i} style={{ width: `${count / spreadTotal * 100}%`, background: color }} /> : null)}

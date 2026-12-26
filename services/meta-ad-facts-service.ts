@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
+import { adAccountAliases,adAccountKey,latestChecks } from '@/lib/ad-account';
+import { closedAdDay,metricKey } from './ad-spend-service';
 import { adDayCount, shiftAdDate } from '@/lib/ad-dates';
 import {
   dailyFields, defaultMetaRange, leadCountFromActions, META_AD_ATTRIBUTION, metaInsightParams,
@@ -76,31 +78,81 @@ async function upsertMetrics(tx: Prisma.TransactionClient, accountId: string, gr
   }
 }
 
-/** Keep historical rows on incomplete responses. A previously known ad missing from a day makes that day partial. */
+type SavedRow={accountId:string;metricDate:Date;adId:string;currency:string;spend:Prisma.Decimal;
+  impressions:number;clicks:number;leads:number;syncedAt:Date};
+async function retainVerifiedDay(tx:Prisma.TransactionClient,accountId:string,dates:Date[],old:SavedRow[]){
+  if(!dates.length)return;
+  const aliases=adAccountAliases(accountId);
+  const [checks,account]=await Promise.all([
+    tx.metaAdCoverage.findMany({where:{accountId:{in:aliases},grain:'AD',metricDate:{in:dates}}}),
+    tx.metaAdAccount.findFirst({where:{externalId:{in:aliases}},orderBy:{syncedAt:'desc'},select:{timezone:true}}),
+  ]);
+  const byDay=new Map<string,Map<string,SavedRow>>();
+  for(const row of old){
+    const date=metricKey(row.metricDate);
+    if(!byDay.has(date))byDay.set(date,new Map());
+    const group=byDay.get(date)!;
+    const id=JSON.stringify([row.adId,row.currency]);
+    const previous=group.get(id);
+    if(!previous||previous.syncedAt<row.syncedAt||
+      (+previous.syncedAt===+row.syncedAt&&row.accountId===accountId))group.set(id,row);
+  }
+  for(const check of latestChecks(checks).values()){
+    const date=metricKey(check.metricDate);
+    if(!['COMPLETE','OK'].includes(check.status)||date>=closedAdDay(account?.timezone,check.syncedAt))continue;
+    const rows=[...(byDay.get(date)?.values()||[])];
+    if(rows.length!==check.rowCount)continue;
+    const facts=rows.map(r=>({adId:r.adId,currency:r.currency,spend:r.spend.toFixed(2),
+      impressions:r.impressions,clicks:r.clicks,leads:r.leads}));
+    const values={rowCount:check.rowCount,facts,syncedAt:check.syncedAt,runId:check.runId};
+    const identity={accountId:adAccountKey(accountId),metricDate:check.metricDate};
+    await tx.adVerifiedDay.upsert({where:{accountId_metricDate:identity},create:{...identity,...values},update:values});
+  }
+}
+
+/** Compare each identity before updating any row on that day. A short page or a substitute
+ * set of ad IDs cannot silently overwrite a complete previous observation. */
 async function saveBatch(batch: Batch, grain: Grain, rows: AdMetric[], status: 'OK' | 'PARTIAL' | 'FAILED') {
   const { accountId, runId, range: { from, to } } = batch;
-  const scope = { accountId, metricDate: { gte: new Date(from), lte: new Date(to) } };
+  const scope = { accountId:{in:adAccountAliases(accountId)}, metricDate: { gte: new Date(from), lte: new Date(to) } };
   const syncedAt = new Date();
   const counts = new Map<string, number>();
   const seen = new Set<string>();
+  const identify=(date:string,adId:string,platform?:string,country?:string,hour?:number)=>
+    JSON.stringify([date,adId,platform||'ALL',country||'ALL',hour??null]);
   for (const row of rows) {
-    const key = JSON.stringify([row.date_start, row.ad_id, row.publisher_platform, row.country, row.hourly_stats_aggregated_by_advertiser_time_zone?.slice(0, 2)]);
+    const key=identify(row.date_start,row.ad_id,row.publisher_platform,row.country,
+      grain==='HOURLY'?Number(row.hourly_stats_aggregated_by_advertiser_time_zone!.slice(0,2)):undefined);
     if (seen.has(key)) throw new DuplicateMetricError('Meta 返回重复统计行，未覆盖原始数据');
     seen.add(key);
     counts.set(row.date_start, (counts.get(row.date_start) ?? 0) + 1);
   }
   return db.$transaction(async tx => {
     const partial = new Set<string>();
-    if (status !== 'FAILED') {
-      await upsertMetrics(tx, accountId, grain, rows, syncedAt, grain === 'AD' && status === 'OK');
-      const stored = grain === 'HOURLY'
-        ? await tx.adHourlyMetric.groupBy({ by: ['metricDate'], where: scope, _count: { _all: true } })
-        : await tx.adDailyMetric.groupBy({ by: ['metricDate'], where: { ...scope, grain }, _count: { _all: true } });
-      for (const day of stored) {
-        const date = day.metricDate.toISOString().slice(0, 10);
-        if (day._count._all !== (counts.get(date) ?? 0)) partial.add(date);
+    const existing=grain==='HOURLY'?[]:await tx.adDailyMetric.findMany({where:{...scope,grain},
+      select:{accountId:true,metricDate:true,adId:true,platform:true,country:true,currency:true,
+        spend:true,impressions:true,clicks:true,leads:true,syncedAt:true}});
+    if(status!=='FAILED'){
+      for(const item of existing){
+        const day=metricKey(item.metricDate);
+        if(!seen.has(identify(day,item.adId,item.platform,item.country)))partial.add(day);
+      }
+      if(grain==='HOURLY'){
+        const hourly=await tx.adHourlyMetric.findMany({where:scope,select:{metricDate:true,adId:true,hour:true}});
+        for(const item of hourly){
+          const day=metricKey(item.metricDate);
+          if(!seen.has(identify(day,item.adId,undefined,undefined,item.hour)))partial.add(day);
+        }
       }
     }
+    if(grain==='AD'&&(status!=='OK'||partial.size)){
+      const dates=Array.from({length:adDayCount(from,to)},(_,i)=>shiftAdDate(from,i))
+        .filter(d=>status!=='OK'||partial.has(d)).map(d=>new Date(d));
+      await retainVerifiedDay(tx,accountId,dates,existing);
+    }
+    // The legacy purchase-field fallback updates only returned base metrics. Accounting reads
+    // the prior verified snapshot, never this incomplete fallback or the other breakdowns.
+    if(status!=='FAILED')await upsertMetrics(tx,accountId,grain,status==='PARTIAL'?rows:rows.filter(r=>!partial.has(r.date_start)),syncedAt,grain==='AD'&&status==='OK');
     const coverage = Array.from({ length: adDayCount(from, to) }, (_, index) => {
       const date = shiftAdDate(from, index);
       const state = partial.has(date) ? 'PARTIAL' : status;

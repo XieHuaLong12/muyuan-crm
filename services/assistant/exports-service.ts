@@ -73,6 +73,7 @@ export async function downloadFile(user:Actor,id:unknown) {
   const {job,format,filename}=await readJob(user,id);
   const r=await db.assistantExport.findFirst({where:{id:job.id,ownerId:user.id,status:'READY',expiresAt:{gt:new Date()}},select:{file:true}});
   if(!r?.file)throw expired();
+  await readJob(user,id);
   return {bytes:new Uint8Array(r.file),headers:{
     'Content-Type':mime[format],'Content-Disposition':`attachment; filename="BOS.${format}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
     'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'"

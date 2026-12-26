@@ -139,7 +139,7 @@ test('进线时间 in the customer centre: the work-hours filter, the journey an
   const tag = randomUUID().slice(0, 8);
   const make = (name: string, data: object) => db.customer.create({ data: { name: `${name} ${tag}`, ownerId: admin.id, country: '法国', countryCode: 'FR', source: 'FACEBOOK', ...data } });
   try {
-    const night = await make('Night', { inquiryAt: at('2026-11-01T18:14:00Z'), leadGrade: 'A' }); // 02:14 Beijing
+    const night = await make('Night', { inquiryAt: at('2026-11-01T18:14:00Z'), leadGrade: 'A', isQualified: true }); // 02:14 Beijing
     await make('Day', { inquiryAt: at('2026-11-01T09:05:00Z') }); // 17:05 Beijing
     await make('DateOnly', { inquiryAt: at('2026-10-29T16:00:00Z') }); // midnight: no clock time
     const names = async (entry: string) => (await customerList(actor, { group: 'all', q: tag, entry, pageSize: 50 })).rows.map(c => c.name.split(' ')[0]).sort();
@@ -147,8 +147,8 @@ test('进线时间 in the customer centre: the work-hours filter, the journey an
     assert.deepEqual(await names('in'), ['Day']);
     assert.deepEqual(await names(''), ['DateOnly', 'Day', 'Night']);
 
-    await db.whatsAppMessage.create({ data: { customerId: night.id, direction: 'OUTBOUND', content: 'Bonjour Pierre', sentAt: at('2026-11-02T00:26:00Z'), readAt: at('2026-11-02T00:40:00Z'), status: 'READ', raw: '{}' } });
-    await db.whatsAppMessage.create({ data: { customerId: night.id, direction: 'INBOUND', content: 'Oui, envoyez le catalogue', sentAt: at('2026-11-02T01:00:00Z'), status: 'RECEIVED', raw: '{}' } });
+    await db.whatsAppMessage.create({ data: { customerId: night.id, source:'cloud_api', providerAccountId:'insights-'+tag, waId:'peer-'+tag, direction: 'OUTBOUND', content: 'Bonjour Pierre', sentAt: at('2026-11-02T00:26:00Z'), readAt: at('2026-11-02T00:40:00Z'), status: 'READ', raw: '{}' } });
+    await db.whatsAppMessage.create({ data: { customerId: night.id, source:'cloud_api', providerAccountId:'insights-'+tag, waId:'peer-'+tag, direction: 'INBOUND', content: 'Oui, envoyez le catalogue et le prix', sentAt: at('2026-11-02T01:00:00Z'), status: 'RECEIVED', raw: '{}' } });
     const journey = await customerJourney(actor, night.id, at('2026-11-02T02:00:00Z'));
     assert.equal(journey.entry.company, '11/2 周一 02:14');
     assert.equal(journey.entry.local?.label, '11/1 周日 19:14');

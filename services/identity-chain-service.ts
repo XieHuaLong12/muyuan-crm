@@ -1,3 +1,13 @@
+import {visibleWaHistory} from './wa-metric-visibility';
+import {visibleLegacyFollowUps,legacyWaRows} from './wa-legacy-visibility';
+import {allowedUnmatched,allowedWaMessages,allowedWaContacts} from './wa-visibility';
+import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
+import {socialEvidence,visibleClickRooms} from './crm-touch-service';
+import { frozenAdOwner } from './ad-owner-service';
+import { socialThreadScope } from './social-policy';
+import { adAccountKey,adAccountAliases } from '@/lib/ad-account';
+import { adDate,shiftAdDate } from '@/lib/ad-dates';
+import { localDate } from '@/lib/time';
 import { identityKey } from '@/lib/contact-identity';
 import { recordChannelMessage } from './crm-reply-service';
 import { finalIntelligence } from './customer-intelligence-service';
@@ -11,22 +21,61 @@ import { lockIdentity, rememberCustomerContacts, recordLeadAttribution, resolveA
 import { ensureConversation, messageFacts } from './conversation-identity-service';
 import { freezeOrderAttribution } from './order-attribution-service';
 import { retryTransaction } from '@/lib/transaction-retry';
+import { enrichLead } from './crm-fields-service';
 import { mapLeadFields, type LeadField } from '@/lib/meta-lead-fields';
 
 const id = z.string().trim().min(1).max(191);
 export async function adIdentityChain(input:unknown,user:Actor){
-  const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(input);
-  const where={adId:q.adId,status:'MATCHED',customer:scope(user)};
+  const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1),accountId:id.optional().transform(v=>v?adAccountKey(v):''),from:adDate.optional(),to:adDate.optional()}).parse(input);
+  const dates=q.from&&q.to&&q.from<=q.to?{from:q.from,to:q.to}:null;
+  const setting=dates?await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}}):null;
+  const [permitted,waContacts,waMessages]=await Promise.all([socialEvidence(user),allowedWaContacts(),allowedWaMessages()]);
+  const where={adId:q.adId,status:'MATCHED',customer:scope(user),AND:[permitted.leads],
+    ...(q.accountId?{accountId:{in:adAccountAliases(q.accountId)}}:{}),
+    ...(dates&&setting?{occurredAt:{gte:localDate(dates.from+'T00:00',setting.timezone),lt:localDate(shiftAdDate(dates.to,1)+'T00:00',setting.timezone)}}:{})};
   const [leads,total]=await Promise.all([
-    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,purchaseType:true,quotations:{select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},orders:{where:{attribution:{adId:q.adId}},select:{id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},attribution:{select:{lastLeadKey:true}}},take:50,orderBy:{orderDate:'desc'}},whatsappContacts:{select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:true}}}}}}),
+    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},quotations:{where:{status:'SENT',sentAt:{not:null}},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},whatsappContacts:{where:waContacts,select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:{where:waMessages}}}}}}}),
     db.customerLeadAttribution.count({where}),
   ]);
+  const customerIds=Array.from(new Set(leads.flatMap(l=>l.customerId?[l.customerId]:[])));
+  const socialIds=leads.flatMap(l=>{
+    const ref=l.source==='SOCIAL' && l.answers && typeof l.answers==='object' && !Array.isArray(l.answers) && l.answers.reference;
+    return typeof ref==='string' ? [ref] : [];
+  });
+  // Apply the account filter before the per-customer limit. Never return the full private lock.
+  const [orders, sources,clicks] = await Promise.all([
+    db.order.findMany({
+      where:{customerId:{in:customerIds},customer:scope(user),status:{not:'CANCELLED'},attribution:{status:'ATTRIBUTED',adId:q.adId}},
+      orderBy:[{orderDate:'desc'},{id:'desc'}],take:10001,
+      select:{customerId:true,id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},
+        attribution:{select:{lastLeadKey:true,snapshot:true}}},
+    }),
+    socialIds.length ? db.socialMessage.findMany({
+      where:{id:{in:socialIds},direction:'INBOUND',deletedAt:null,thread:{AND:[socialThreadScope(user),{purgePending:false,asset:{purgePending:false}}]}},
+      select:{id:true,threadId:true,thread:{select:{assetId:true,visitor:{select:{customerId:true}}}}},
+    }) : [],
+    visibleClickRooms(user,leads),
+  ]);
+  if(orders.length>10000)throw new HttpError(400,'该广告在本页客户中超过 10000 笔订单，请缩小账户或留资范围');
+  const byKey=new Map(sources.map(m=>['social:'+identityKey(m.thread.assetId,m.threadId,m.id),m]));
+  const evidence=orders.map(o=>({customerId:o.customerId,owner:frozenAdOwner(o.attribution?.snapshot,q.adId),
+    order:{id:o.id,orderNo:o.orderNo,deal:o.deal,attribution:o.attribution?{lastLeadKey:o.attribution.lastLeadKey}:null}}));
   for (const lead of leads) hideClickId(lead.answers);
-  return {query:q,total,leads,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'留资可重复；报价是该客户历史事实，订单仅列固定归属于本广告的记录'};
+  const safe=leads.map(lead=>{
+    const m=byKey.get(lead.leadKey);
+    const socialThreadId=(lead.source==='SOCIAL'&&m&&m.thread.visitor.customerId===lead.customerId)?m.threadId:null;
+    if (!lead.customer) return {...lead,socialThreadId:null,conversationId:null,customer:null};
+    const {manualFields,purchaseType,demandFields,intelligence,...customer}=lead.customer;
+    const account=q.accountId||adAccountKey(lead.accountId||'');
+    const linked=evidence.filter(e=>e.customerId===customer.id && (account ? e.owner===account :
+      e.owner!=='' && e.order.attribution?.lastLeadKey===lead.leadKey)).slice(0,50).map(e=>e.order);
+    return {...lead,socialThreadId,conversationId:clicks.get(lead.leadKey)||null,customer:{...customer,orders:linked,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
+  });
+  return {query:q,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'同一客户可多次留资。报价按客户展示，订单按成交时锁定的广告和账户展示。缺少账户的留资只匹配订单锁定的同一条记录'};
 }
 export async function identityReview(input:unknown,user:Actor) {
   const q=z.object({q:z.string().trim().max(120).default(''),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(input);
-  const phone=canonicalPhone(q.q,undefined,true);const where={status:'PENDING',...(user.role==='ADMIN'?{}:{userId:user.id})};
+  const phone=canonicalPhone(q.q,undefined,true);const where={...await allowedUnmatched(),status:'PENDING',...(user.role==='ADMIN'?{}:{userId:user.id})};
   const [messages,leads,customers,messageTotal,leadTotal]=await Promise.all([
     db.whatsAppUnmatchedMessage.findMany({where,select:{id:true,peerName:true,peerPhone:true,content:true,reason:true,provider:true,sentAt:true},orderBy:{createdAt:'asc'},skip:(q.page-1)*25,take:25}),
     user.role==='ADMIN'?db.customerLeadAttribution.findMany({where:{customerId:null},select:{id:true,leadKey:true,leadId:true,phoneRaw:true,emailNormalized:true,adName:true,occurredAt:true,status:true},orderBy:{createdAt:'asc'},skip:(q.page-1)*25,take:25}):Promise.resolve([]),
@@ -44,20 +93,22 @@ export async function identityChain(input: unknown, user: Actor) {
   if (order && order.customerId !== customerId) throw new HttpError(404, '客户与订单不一致');
   const customer = await db.customer.findFirst({ where: { id: customerId, ...scope(user) }, select: { id: true, name: true, phone: true, whatsapp: true, phoneE164: true, inquiryAt: true, contactedAt: true, firstReplyAt: true, quotedAt: true, stage: true, stageSource: true } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
-  const cursor=query.cursor?await db.whatsAppMessage.findFirst({where:{id:query.cursor,customerId},select:{id:true,sentAt:true}}):null;
+  const visibleMessages=await legacyWaRows(customerId,user);
+  const cursor=query.cursor?await db.whatsAppMessage.findFirst({where:{...visibleMessages,id:query.cursor,customerId},select:{id:true,sentAt:true}}):null;
   if(query.cursor&&!cursor)throw new HttpError(400,'聊天分页位置不合法');
   const before = query.before ? { lt: new Date(query.before) } : undefined;
+  const evidence=await socialEvidence(user,[customerId]);
   const [contacts, leads, conversations, messages, quotations, orders, events,firstQuote,intelligence,followUps] = await Promise.all([
-    db.contactIdentity.findMany({ where: { customerId }, orderBy: { createdAt: 'asc' }, take: 100 }),
-    db.customerLeadAttribution.findMany({ where: { customerId }, orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }], take: 100 }),
-    db.whatsAppConversation.findMany({ where: { contact: { customerId }, ...(user.role==='ADMIN'?{}:{id:{in:[]}}) }, include: { contact: true }, orderBy: { lastMessageAt: 'desc' }, take: 50 }),
-    db.whatsAppMessage.findMany({ where: { customerId, ...(user.role==='ADMIN'?{}:{id:{in:[]}}), ...(cursor?{OR:[{sentAt:{lt:cursor.sentAt}},{sentAt:cursor.sentAt,id:{lt:cursor.id}}]}:before ? { sentAt: before } : {}) }, select: { id: true, conversationId: true, source: true, direction: true, messageType: true, content: true, sentAt: true, status: true }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51 }),
+    db.contactIdentity.findMany({ where: { customerId,...evidence.contacts }, orderBy: { createdAt: 'asc' }, take: 100 }),
+    db.customerLeadAttribution.findMany({ where: { customerId,...evidence.leads }, orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }], take: 100 }),
+    db.whatsAppConversation.findMany({ where: { contact: { customerId,...await allowedWaContacts() }, ...(user.role==='ADMIN'?{}:{id:{in:[]}}) }, include: { contact: true }, orderBy: { lastMessageAt: 'desc' }, take: 50 }),
+    db.whatsAppMessage.findMany({ where: { AND:[visibleMessages],customerId, ...(user.role==='ADMIN'?{}:{id:{in:[]}}), ...(cursor?{OR:[{sentAt:{lt:cursor.sentAt}},{sentAt:cursor.sentAt,id:{lt:cursor.id}}]}:before ? { sentAt: before } : {}) }, select: { id: true, conversationId: true, source: true, direction: true, messageType: true, content: true, sentAt: true, status: true }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51 }),
     db.quotation.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, take: 50 }),
     db.order.findMany({ where: { customerId }, include: { attribution: true, deal: true }, orderBy: { orderDate: 'desc' }, take: 50 }),
     db.workflowEvent.findMany({ where: { customerId }, orderBy: { happenedAt: 'desc' }, take: 50 }),
     db.quotation.aggregate({where:{customerId,status:'SENT',sentAt:{not:null}},_min:{sentAt:true}}),
-    db.customerIntelligence.findUnique({where:{customerId},select:{updatedAt:true,aiAnalysis:true,humanOverrides:true,summary:true,suggestedStage:true,nextFollowUpAt:true,analysisPending:true,analysisError:true}}),
-    db.followUp.findMany({where:{customerId},select:{id:true,followUpAt:true,type:true,content:true},orderBy:{followUpAt:'desc'},take:50}),
+    db.customerIntelligence.findFirst({where:{customerId,customer:{AND:[scope(user),await visibleWaHistory()]}},select:{updatedAt:true,aiAnalysis:true,humanOverrides:true,summary:true,suggestedStage:true,nextFollowUpAt:true,analysisPending:true,analysisError:true}}),
+    db.followUp.findMany({where:{customerId,AND:await visibleLegacyFollowUps(user)},select:{id:true,followUpAt:true,type:true,content:true},orderBy:{followUpAt:'desc'},take:50}),
   ]);
   const timeline=[...leads.filter(l=>l.occurredAt).map(l=>({kind:l.source==='CTWA'?'CTWA_REFERRAL':'LEAD_SUBMISSION',id:l.id,at:l.occurredAt!,source:l.source})),...messages.slice(0,50).map(m=>({kind:m.direction==='INBOUND'?'INBOUND_MESSAGE':'OUTBOUND_MESSAGE',id:m.id,at:m.sentAt,source:m.source})),...quotations.filter(q=>q.status==='SENT'&&q.sentAt).map(q=>({kind:'QUOTE_SENT',id:q.id,at:q.sentAt!,source:'HUMAN'})),...orders.map(o=>({kind:'ORDER_REGISTERED',id:o.id,at:o.deal?.dealDate||o.orderDate,source:'SYSTEM'})),...events.map(e=>({kind:e.kind,id:e.id,at:e.happenedAt,source:'HUMAN'})),...followUps.map(f=>({kind:'FOLLOW_UP',id:f.id,at:f.followUpAt,source:'HUMAN'}))].sort((a,b)=>a.at.getTime()-b.at.getTime());
   for (const lead of leads) hideClickId(lead.answers);
@@ -81,7 +132,7 @@ async function assignIdentityMessage(input: unknown,user:Actor,manual:boolean) {
 }
 export async function assignMessageInTx(tx:Prisma.TransactionClient,v:{customerId:string;itemId:string;reason:string},user:Actor,manual=true) {
     const customer = await tx.customer.findFirst({ where: { id: v.customerId, ...scope(user) } });
-    const item = await tx.whatsAppUnmatchedMessage.findFirst({ where: { id: v.itemId, status: 'PENDING', ...(user.role === 'ADMIN' ? {} : { userId: user.id }) } });
+    const item = await tx.whatsAppUnmatchedMessage.findFirst({ where: { ...await allowedUnmatched(tx),id: v.itemId, status: 'PENDING', ...(user.role === 'ADMIN' ? {} : { userId: user.id }) } });
     if(item&&item.provider!=='whatsapp_web')requireAdmin(user);
     if (!customer || !item) throw new HttpError(404, '客户或待认领消息不存在');
     const linked = await ensureConversation(tx, { provider: item.provider, accountId: item.providerAccountId || item.accountPhone,
@@ -121,6 +172,33 @@ export async function claimIdentityLead(input: unknown, user: Actor) {
     const lead = await tx.customerLeadAttribution.findUnique({ where: { leadKey: v.leadKey } });
     if (!c || !lead) throw new HttpError(404, '客户或留资不存在');
     if (lead.customerId && lead.customerId !== c.id) throw new HttpError(409, '留资已有归属，不能覆盖历史订单来源');
+    if(lead.source==='MANUAL')throw new HttpError(409,'手工来源仅可在客户档案更正');
+    if(lead.leadId){
+      const event=await tx.metaLeadEvent.findUnique({where:{leadgenId:lead.leadId},select:{error:true}});
+      if(event?.error.includes('META_SOURCE_REVIEW'))throw new HttpError(409,'存在来源冲突，不能直接认领');
+    }
+    const submission=await tx.leadSubmission.findUnique({where:{eventKey:lead.leadKey},select:{customerId:true}});
+    if(submission&&submission.customerId!==c.id)throw new HttpError(409,'原始询盘已有归属，请先核对');
+    if(lead.customerId===c.id&&lead.status==='MATCHED'&&submission)return {claimed:true,customerId:c.id};
+    if(!submission&&lead.source==='WEBHOOK'&&lead.leadId&&lead.answers){
+      const raw=lead.answers as {id?:string;field_data?:unknown[]};
+      if(raw.id&&raw.id!==lead.leadId)throw new HttpError(409,'平台事件编号与原始询盘不一致');
+      if(Array.isArray(raw.field_data)){
+        const parts=raw.field_data.flatMap(item=>{
+          const row=item as {name?:string;values?:unknown[]}|null;
+          if(!row||typeof row.name!=='string'||!Array.isArray(row.values))return [];
+          const name=row.name;
+          return row.values.filter((a):a is string=>typeof a==='string').map(value=>({name,label:name,value}));
+        });
+        const mapped=mapLeadFields(parts,{leadgenId:lead.leadId,formId:lead.formId||''});
+        const occurredAt=lead.occurredAt||lead.createdAt;
+        await enrichLead(tx,c.id,{...mapped},lead.leadKey,occurredAt);
+        const previous=await tx.leadSubmission.aggregate({where:{customerId:c.id},_max:{ordinal:true}});
+        await tx.leadSubmission.create({data:{customerId:c.id,eventKey:lead.leadKey,leadId:lead.leadId,
+          occurredAt,ordinal:(previous._max.ordinal||0)+1,values:JSON.stringify(mapped),raw:JSON.stringify(lead.answers),
+          filename:'Meta 人工认领',fileHash:'',translationPending:'[]'}});
+      }
+    }
     await tx.identityAudit.create({ data: { entityType: 'META_LEAD', entityId: lead.id, fromCustomerId: lead.customerId, toCustomerId: c.id, actorId: user.id, reason: v.reason } });
     await recordLeadAttribution(tx, { leadKey:lead.leadKey,source:lead.source,phoneRaw:lead.phoneRaw,phoneE164:lead.phoneE164,emailNormalized:lead.emailNormalized,customerId:c.id,status:'MATCHED',matchMethod:'MANUAL',confidence:100 });
     await tx.customerLeadAttribution.update({ where: { id: lead.id }, data: { customerId: c.id, status: 'MATCHED', matchMethod: 'MANUAL', confidence: 100 } });
@@ -131,7 +209,7 @@ export async function claimIdentityLead(input: unknown, user: Actor) {
 
 export async function reconcilePendingIdentityMessages(input:unknown,user:Actor){
   const v=z.object({limit:z.coerce.number().int().min(1).max(200).default(100)}).parse(input);
-  const pending=await db.whatsAppUnmatchedMessage.findMany({where:{status:'PENDING',peerPhone:{not:null},...(user.role==='ADMIN'?{}:{userId:user.id})},orderBy:{createdAt:'asc'},take:v.limit+1});
+  const pending=await db.whatsAppUnmatchedMessage.findMany({where:{...await allowedUnmatched(),status:'PENDING',peerPhone:{not:null},...(user.role==='ADMIN'?{}:{userId:user.id})},orderBy:{createdAt:'asc'},take:v.limit+1});
   let imported=0,skipped=0,failed=0;
   for(const item of pending.slice(0,v.limit)){
     const resolved=await resolveActiveContact({phones:item.peerPhone?[item.peerPhone]:[]});
@@ -151,7 +229,7 @@ export async function reconcileIdentityChain(input: unknown, user: Actor) {
   const paging = { orderBy: { id: 'asc' as const }, take: v.limit + 1, ...(v.cursor ? { cursor: { id: v.cursor }, skip: 1 } : {}) };
   const rows = v.target === 'customers' ? await db.customer.findMany(paging) : v.target === 'submissions' ? await db.leadSubmission.findMany(paging) :
     v.target === 'events' ? await db.metaLeadEvent.findMany({ ...paging, where: { customerId: { not: null } } }) :
-      v.target === 'orders' ? await db.order.findMany(paging) : await db.whatsAppMessage.findMany({ ...paging, where: { conversationId: null } });
+      v.target === 'orders' ? await db.order.findMany(paging) : await db.whatsAppMessage.findMany({ ...paging, where: { ...await allowedWaMessages(),conversationId: null } });
   let succeeded=0;
   const planned:{id:string;status:string}[]=[];
   const errors: { id: string; reason: string }[] = [];
@@ -160,7 +238,7 @@ export async function reconcileIdentityChain(input: unknown, user: Actor) {
       try{
         let status='READY';
         if(v.target==='customers'){const c=await db.customer.findUniqueOrThrow({where:{id:row.id}});if(!canonicalPhone(c.phone,c.countryCode)&&!canonicalPhone(c.whatsapp,undefined,true)&&!canonicalEmail(c.email))status='NO_VALID_CONTACT';}
-        else if(v.target==='messages'){const m=await db.whatsAppMessage.findUniqueOrThrow({where:{id:row.id},include:{customer:true}});const phone=canonicalPhone(m.waId||m.customer.whatsapp,undefined,true);const match=await resolveContact({phones:phone?[phone]:[]});if(match.status!=='MATCHED'||match.customerId!==m.customerId)throw new Error('CONFLICT');}
+        else if(v.target==='messages'){const m=await db.whatsAppMessage.findFirstOrThrow({where:{...await allowedWaMessages(),id:row.id},include:{customer:true}});const phone=canonicalPhone(m.waId||m.customer.whatsapp,undefined,true);const match=await resolveContact({phones:phone?[phone]:[]});if(match.status!=='MATCHED'||match.customerId!==m.customerId)throw new Error('CONFLICT');}
         else if(v.target==='orders'){const o=await db.order.findUniqueOrThrow({where:{id:row.id},include:{attribution:true}});status=o.attribution?'ALREADY_LOCKED':await db.customerLeadAttribution.count({where:{customerId:o.customerId,status:'MATCHED',occurredAt:{lte:o.orderDate},adId:{not:null}}})?'READY':'UNATTRIBUTED';}
         else{const s=v.target==='submissions'?await db.leadSubmission.findUniqueOrThrow({where:{id:row.id}}):null;const e=v.target==='events'?await db.metaLeadEvent.findUniqueOrThrow({where:{id:row.id}}):null;if(s){JSON.parse(s.raw);JSON.parse(s.values);}const existing=await db.customerLeadAttribution.findUnique({where:{leadKey:s?.eventKey||metaLeadKey(e!.leadgenId)}});if(existing?.customerId&&existing.customerId!==(s?.customerId||e?.customerId))throw new Error('CONFLICT');status=existing?'ALREADY_RECORDED':'READY';}
         planned.push({id:row.id,status});
@@ -176,11 +254,11 @@ export async function reconcileIdentityChain(input: unknown, user: Actor) {
           await freezeOrderAttribution(tx, order.id, order.customerId, order.orderDate); return;
         }
         if (v.target === 'messages') {
-          const message = await tx.whatsAppMessage.findUniqueOrThrow({ where: { id: row.id }, include: { customer: true } });
+          const message = await tx.whatsAppMessage.findFirstOrThrow({ where: { ...await allowedWaMessages(tx),conversationId:null,id: row.id }, include: { customer: true } });
           const phone = canonicalPhone(message.waId || message.customer.whatsapp, undefined, true);
           if (!phone) throw new Error('NO_VALID_PHONE');
           // Old records did not store a business account; do not pretend this is an existing provider conversation.
-          const linked = await ensureConversation(tx, { provider: message.source, accountId: 'legacy:unknown', peerId: phone,
+          const linked = await ensureConversation(tx, { provider: message.source, accountId: message.providerAccountId||'legacy:unknown', peerId: phone,
             phone, externalId: phone, sentAt: message.sentAt, direction: message.direction, sourceMessageId: message.sourceMessageId || message.waMessageId || message.id });
           if (linked.customerId !== message.customerId) throw new Error('AMBIGUOUS_OR_DIFFERENT_CUSTOMER');
           await tx.whatsAppMessage.update({ where: { id: message.id }, data: { conversationId: linked.conversation.id } });

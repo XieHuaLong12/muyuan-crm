@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { safeEqual } from '@/lib/secret';
-import { deliverLeadAlertsAfterResponse } from '@/lib/after-response';
+import { afterResponse, deliverLeadAlertsAfterResponse } from '@/lib/after-response';
 
 /**
  * /api/leads/webhook
@@ -111,6 +111,22 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // Only verified Meta callbacks reach the social dispatcher. Store each child before ACK.
+    // Leadgen keeps its historical synchronous retry semantics independently.
+    let acceptedSocial = 0, retrySocial = false;
+    try {
+      const { enqueueSocialWebhook, processSocialEvents } = await import('@/services/social-events-service');
+      const social = await enqueueSocialWebhook(body);
+      acceptedSocial = social.accepted;
+      if (social.ids.length) afterResponse(async () => {
+        try { await processSocialEvents(social.ids); }
+        catch { console.error('[social] 已持久化，需重放未完成事件', { requestId }); }
+      });
+    } catch {
+      // Process leadgen even if the independent social queue is unavailable, then request a signed redelivery.
+      retrySocial = true;
+      console.error('[social] 子事件暂未全部入队，需平台重试', { requestId });
+    }
     const result = await handleWebhookPayload(body, requestId);
     // Grade the new leads and ring the phones once Meta has its answer.
     if (result.results.some(item => item.status === 'CREATED' || item.status === 'LINKED')) deliverLeadAlertsAfterResponse();
@@ -120,12 +136,12 @@ export async function POST(req: NextRequest) {
       statuses: result.results.map(item => item.status),
       hasProcessingError: Boolean(result.error),
     });
-    if (!result.accepted && !result.error) {
+    if (!result.accepted && !result.error && !acceptedSocial) {
       // A valid signed request can have no leadgen changes (including the empty-body signature smoke test).
       // Return 200 for non-lead events, but leave a trace so it is not mistaken for an imported lead.
       console.warn('[meta-lead] no leadgen changes in signed payload', { requestId });
     }
-    if (result.error) {
+    if (result.error || retrySocial) {
       if (!result.accepted) console.warn('[meta-lead] invalid payload', { requestId });
       console.warn('[meta-lead] customer processing failed', { requestId, failed: result.results.filter(item => item.status === 'FAILED').length });
       return new Response('processing failed', { status: 503 });

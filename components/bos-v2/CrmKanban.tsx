@@ -70,7 +70,7 @@ export function CrmKanban({ data }: { data: CrmBoard }) {
       <p className="bos-v2-board-message" role="status" aria-live="polite">
         {message || '移入「暂不需要」「已流失」「无效客户」需要填写原因；成交通过新增成交单自动推进。'}
       </p>
-      <div className="bos-v2-kanban" aria-label="客户销售看板">
+      <div className="bos-v2-kanban" role="region" aria-label="客户销售看板">
         {KANBAN_STAGES.map(column => {
           const list = visible.filter(customer => customer.stage === column.key);
           const total = data.counts[column.key] ?? 0;

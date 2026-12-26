@@ -1,3 +1,5 @@
+import { socialEvidence } from './crm-touch-service';
+import { readableHistoryMessages, visibleWaHistory } from './wa-metric-visibility';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -63,7 +65,7 @@ export async function countryCard(user: Actor, query: Record<string, string | un
   const won = effective.filter(c => funnelDepth(c) >= 5).length;
 
   // Messages of these customers: first send per customer, touches, read receipts.
-  const messages = ids.length ? await db.whatsAppMessage.findMany({ where: { customerId: { in: ids }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
+  const messages = ids.length ? await db.whatsAppMessage.findMany({ where: { ...await readableHistoryMessages(db,ids),customerId: { in: ids }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
     select: { customerId: true, direction: true, sentAt: true, readAt: true }, orderBy: [{ sentAt: 'asc' }, { id: 'asc' }] }) : [];
   const byCustomer = new Map<string, Msg[]>();
   for (const m of messages) byCustomer.set(m.customerId, [...byCustomer.get(m.customerId) ?? [], m]);
@@ -120,10 +122,10 @@ export async function countryCard(user: Actor, query: Record<string, string | un
   });
 
   // 5. 广告: which ad each customer came from; spend from Meta's per-country, per-ad daily rows.
-  const ads = await adsFor(ab, code, period, zone, timezone);
+  const ads = await adsFor(user,ab, code, period, zone, timezone);
 
   // 6. 需求画像 of effective customers (confirmed values only).
-  const demandRows = effective.length ? await db.customerDemandField.findMany({ where: { customerId: { in: effective.map(c => c.id) }, status: 'CONFIRMED' }, select: { customerId: true, field: true, value: true } }) : [];
+  const demandRows = effective.length ? await db.customerDemandField.findMany({ where: { customerId: { in: effective.map(c => c.id) }, status: 'CONFIRMED', OR:[{source:'HUMAN'},{customer:await visibleWaHistory()}] }, select: { customerId: true, field: true, value: true } }) : [];
   const profiled = new Set(demandRows.map(r => r.customerId)).size;
   const needs = (['category', 'size', 'quantity', 'buyer', 'packaging', 'port'] as const).map(field => {
     const counts = new Map<string, number>();
@@ -195,8 +197,9 @@ function sampleInstant(weekday: number, hour: number, zone: string, now: Date) {
  * what each ad spent in this country, so each effective customer has a cost. Hourly spend (account time zone) is
  * shared out to the country by each ad's share of spend there, and grouped by the customer's local time of day.
  */
-async function adsFor(ab: Row[], code: string, period: { start: Date; end: Date }, zone: string | null, timezone: string) {
-  const attributions = ab.length ? await db.customerLeadAttribution.findMany({ where: { customerId: { in: ab.map(c => c.id) } }, orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
+async function adsFor(user: Actor, ab: Row[], code: string, period: { start: Date; end: Date }, zone: string | null, timezone: string) {
+  const ids=ab.map(c=>c.id);
+  const attributions = ids.length ? await db.customerLeadAttribution.findMany({ where: { customerId: { in: ids },AND:(await socialEvidence(user,ids)).leads }, orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
     select: { customerId: true, adId: true, adName: true, campaignName: true, occurredAt: true } }) : [];
   const adOf = new Map<string, { adId: string | null; name: string }>();
   for (const a of attributions) if (a.customerId && !adOf.has(a.customerId)) adOf.set(a.customerId, { adId: a.adId, name: a.adName || a.campaignName || a.adId || '—' });

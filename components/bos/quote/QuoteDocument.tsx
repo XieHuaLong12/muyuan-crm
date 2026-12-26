@@ -33,7 +33,7 @@ export const QuoteDocument = forwardRef<HTMLElement, { data: QuoteDocumentData; 
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img className="quote-doc-logo" src="/brand/lvanju-logo.jpg" alt="LVANJU" width={208} height={84} />
         <div>
-          <h1>{data.header.title}</h1>
+          <h2 className="quote-doc-title">{data.header.title}</h2>
           <p className="quote-doc-company">{data.header.companyLine}</p>
           <p className="quote-doc-contact">{data.header.contactLine}</p>
         </div>

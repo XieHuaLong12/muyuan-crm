@@ -1,7 +1,7 @@
 'use client';
-import { useMemo, useState } from 'react';
+import {SalesReturn} from '@/components/sales-history';
+import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronUp, RotateCcw, Save, Trash2, Truck, Eye, PencilLine } from 'lucide-react';
 import { Header, Card, Badge, Button, Typography } from '@/components/ui/bos';
 import { api } from '@/lib/client';
@@ -84,8 +84,9 @@ function writeStored(key: string, value: string) {
   try { window.localStorage.setItem(key, value); } catch { /* 隐私模式下忽略 */ }
 }
 
-export function QuoteBuilder({ data }: { data: QuoteBuilderData }) {
-  const router = useRouter();
+export function QuoteBuilder({ data,actor }: { data: QuoteBuilderData;actor:string }) {
+  const requestId = useRef<string | undefined>(undefined);
+  const savingNow = useRef(false);
   const draft: BuilderDraft | null = data.draft;
   const catalogById = useMemo(() => new Map(data.catalog.map(v => [v.variantId, v])), [data.catalog]);
   const initialCurrency = draft?.currency ?? (data.customer && (QUOTE_CURRENCIES as readonly string[]).includes(data.customer.currency) ? data.customer.currency : 'USD');
@@ -333,9 +334,13 @@ export function QuoteBuilder({ data }: { data: QuoteBuilderData }) {
 
   async function save() {
     if (blockers.length || !customer) { setError(blockers.join('；')); return; }
+    if (savingNow.current) return;
+    savingNow.current = true;
+    if (!data.editing && !requestId.current) requestId.current = globalThis.crypto?.randomUUID?.();
     setSaving(true);
     setError('');
     const payload = {
+      requestId: requestId.current,
       customerId: customer.id,
       currency,
       language,
@@ -361,9 +366,12 @@ export function QuoteBuilder({ data }: { data: QuoteBuilderData }) {
       const saved = data.editing
         ? await api<{ id: string }>(`quotes/${data.editing.id}`, 'PUT', { ...payload, expectedUpdatedAt: data.editing.updatedAt })
         : await api<{ id: string }>('quotes', 'POST', payload);
-      router.push(`/products/quotes/${saved.id}?saved=1`);
+      // Drop the editor from browser history after a successful write. A full
+      // navigation also avoids restoring stale form state via the router cache.
+      window.location.replace(`/products/quotes/${encodeURIComponent(saved.id)}?saved=1`);
     } catch (e) {
       setError((e as Error).message);
+      savingNow.current = false;
       setSaving(false);
     }
   }
@@ -372,11 +380,12 @@ export function QuoteBuilder({ data }: { data: QuoteBuilderData }) {
 
   return (
     <>
+      <SalesReturn key={customer?.id} actor={actor} admin={data.isAdmin} customerId={customer?.id} quoteId={data.editing?.id}/>
       <Header
         eyebrow="产品库 · 报价单"
         title={data.editing ? `修改报价 ${data.editing.quoteNumber}` : '新建报价'}
-        description="选客户 → 加产品 → 选运费，单价自动带出、可逐行修改；保存后生成图片和 PDF。"
-        actions={<Link href="/products/quotes" className="bos-button">返回报价单</Link>}
+        description="核对客户、型号、原币和贸易条件。保存为草稿后可下载图片或 PDF。"
+        actions={<>{customer&&<Link className="bos-button" href={'/customers/'+customer.id}>客户档案</Link>}<Link href="/products/quotes" className="bos-button">报价列表</Link></>}
       />
 
       {!!data.demand.length && customer?.id === data.customer?.id && <p className="quote-demand"><b>客户确认过的需求</b>{data.demand.map(d => <span key={d.label}>{d.label}：{d.value}</span>)}<small>来自聊天里的需求画像；价格、起订量、交期以产品库为准</small></p>}

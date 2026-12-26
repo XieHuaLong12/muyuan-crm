@@ -8,14 +8,14 @@ const moved: [string, string][] = [
   ['/command-center/countries', '/command-center'],
   ['/command-center/plan', '/command-center'],
   ['/command-center/legacy', '/command-center'],
-  ['/analytics', '/command-center'],
+  ['/analytics', '/command-center/customers'],
   ['/funnel', '/command-center'],
   ['/orders/list', '/orders'],
   ['/customer-directory', '/customers'],
-  ['/whatsapp', '/communication'],
-  ['/whatsapp/inbox', '/communication'],
-  ['/today', '/'],
-  ['/growth', '/analytics/ads'],
+  ['/whatsapp', '/messages'],
+  ['/whatsapp/inbox', '/messages'],
+  ['/today', '/workbench'],
+  ['/growth', '/growth/intake'],
 ];
 
 // Hostinger's build container caps processes and threads per user. By default Next starts one build worker per CPU

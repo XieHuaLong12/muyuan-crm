@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
+import { HttpError, requireAdmin, type Actor } from '@/lib/auth';
 import { graphGet } from '@/lib/meta-graph';
 import {
   defaultMetaRange, insightFields, metricDay, leadCountFromActions, metaInsightParams,
@@ -114,13 +115,43 @@ export async function withSyncRun<T extends { ok: boolean; status?: 'OK' | 'PART
 
 // ── 同步主体 ──────────────────────────────────────────────────
 
-export function adsEnv() {
-  const token = process.env.META_ADS_ACCESS_TOKEN?.trim();
-  const accountId = normalizeAccountId(process.env.META_AD_ACCOUNT_ID?.trim() || '');
-  const missing: string[] = [];
-  if (!token) missing.push('META_ADS_ACCESS_TOKEN');
-  if (!accountId) missing.push('META_AD_ACCOUNT_ID');
-  return { token: token ?? '', accountId, missing };
+// 旧单账户凭据不能回退给第二个账户。额外账户在服务器显式登记，只允许数字 ID。
+export function configuredAdIds() {
+  const legacy=normalizeAccountId(process.env.META_AD_ACCOUNT_ID||'');
+  const list=(process.env.META_AD_ACCOUNTS||'').split(',').map(normalizeAccountId).filter(v=>/^\d{1,40}$/.test(v));
+  return [...new Set([legacy,...list].filter(Boolean))];
+}
+
+export function adsEnv(requestedId?:string) {
+  const legacy=normalizeAccountId(process.env.META_AD_ACCOUNT_ID || '');
+  const accountId=requestedId===undefined?legacy:normalizeAccountId(requestedId);
+  const allowed=configuredAdIds().includes(accountId);
+  const tokenName=accountId&&accountId!==legacy?'META_ADS_ACCESS_TOKEN_'+accountId:'META_ADS_ACCESS_TOKEN';
+  const token=allowed ? process.env[tokenName]?.trim() || '' : '';
+  const missing:string[]=[];
+  if(!token)missing.push(tokenName);
+  if(!accountId||!allowed)missing.push('META_AD_ACCOUNT_ID');
+  return { token, accountId, missing };
+}
+
+export const accountPath=z.string().trim().regex(/^(?:act_)?[a-zA-Z0-9_-]{1,128}$/).transform(normalizeAccountId);
+
+export async function verifyAdvertisingAccount(id:unknown,user:Actor) {
+  requireAdmin(user);
+  const requested=accountPath.parse(id);
+  const {accountId,token}=adsEnv(requested);
+  if(!token||!accountId)throw new HttpError(409,'此账户没有独立配置授权，请先完成服务器配置');
+  const result=await graphGet<unknown>('act_'+accountId,token,{fields:'id,name,currency,timezone_name,account_status,disable_reason'});
+  if(!result.ok)throw new HttpError(502,result.error.includes('TOKEN_EXPIRED')?'此账户令牌已过期，请重新授权':'无法核验此账户，请检查广告读取权限和网络');
+  const parsed=accountSchema.safeParse(result.data);
+  if(!parsed.success||normalizeAccountId(parsed.data.id)!==accountId)throw new HttpError(409,'广告账户身份不一致，未写入资料');
+  const a=parsed.data;
+  if(!a.timezone_name)throw new HttpError(409,'平台未返回有效时区，请核实该账户');
+  try{new Intl.DateTimeFormat('en',{timeZone:a.timezone_name});}
+  catch{throw new HttpError(409,'平台时区无效，请核实该账户');}
+  const values={name:a.name,currency:a.currency,timezone:a.timezone_name,status:a.account_status,disableReason:a.disable_reason,syncedAt:new Date()};
+  await db.$transaction(tx=>tx.metaAdAccount.upsert({where:{externalId:a.id},create:{externalId:a.id,...values},update:values}));
+  return {accountId,...values};
 }
 
 async function adminId(): Promise<string> {
@@ -129,9 +160,9 @@ async function adminId(): Promise<string> {
 }
 
 /** 同步广告账户、目录和指定时间的日指标。默认使用账户时区最近 30 个完整自然日。 */
-export async function syncAds(range?: MetaSyncRange) {
+export async function syncAds(range?: MetaSyncRange, requestedId?: string) {
   return withSyncRun('ADS', async () => {
-    const { token, accountId, missing } = adsEnv();
+    const { token, accountId, missing } = adsEnv(requestedId);
     if (!token || !accountId) {
       throw new Error(`Meta 广告同步未配置：缺少 ${missing.join('、')}`);
     }
@@ -144,6 +175,9 @@ export async function syncAds(range?: MetaSyncRange) {
     const parsed = accountSchema.safeParse(accountResult.data);
     if (!parsed.success || normalizeAccountId(parsed.data.id) !== accountId) throw new Error('Meta 广告账户 ID 不一致或返回格式错误');
     const account = parsed.data;
+    if (requestedId && range && account.timezone_name && range.to > defaultMetaRange(account.timezone_name).to) {
+      throw new Error('平台返回时区已变化，日期尚未结束，请重新检查日期范围');
+    }
     const requestedRange = range ?? defaultMetaRange(account.timezone_name);
     const params = metaInsightParams(requestedRange);
     const admin = await adminId();
@@ -154,7 +188,7 @@ export async function syncAds(range?: MetaSyncRange) {
     });
 
     // 2. 线索来源（channel=FACEBOOK 的幂等入口，供 Campaign.sourceId 关联）
-    const source = await db.leadSource.findFirst({ where: { channel: 'FACEBOOK', createdBy: admin } })
+    const source = await db.leadSource.findFirst({ where: { channel: 'FACEBOOK', createdBy: admin, externalId: {in:[accountId, 'act_'+accountId]} } })
       ?? await db.leadSource.create({ data: { name: 'Meta Ads', channel: 'FACEBOOK', externalId: account.id, createdBy: admin } });
 
     // 3. 广告系列目录与日指标分开校验，失败的维度不覆盖已有数据。

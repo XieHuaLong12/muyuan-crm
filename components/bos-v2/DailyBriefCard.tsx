@@ -34,7 +34,7 @@ export function DailyBriefCard({ brief }: { brief: DailyBrief }) {
   {lists.length > 0 && <div className="cockpit-brief-lists">{lists.map(list => <div key={list.title}><h3>{list.title}</h3>{list.ordered
    ? <ol>{list.items.map((item, index) => <li key={index}>{item}</li>)}</ol>
    : <ul>{list.items.map((item, index) => <li key={index}>{item}</li>)}</ul>}</div>)}</div>}
-  {brief.links.length > 0 && <div className="cockpit-brief-links" aria-label="现在要处理">{brief.links.map(link => <Link key={link.href} href={link.href} className={`is-${link.tone}`}>
+  {brief.links.length > 0 && <div className="cockpit-brief-links" role="group" aria-label="现在要处理">{brief.links.map(link => <Link key={link.href} href={link.href} className={`is-${link.tone}`}>
    {link.tone === 'risk' ? <CircleAlert size={14}/> : <Info size={14}/>}{link.label}<ArrowRight size={13}/></Link>)}</div>}
   {(f.firstContact.length > 0 || f.losses.length > 0) && <div className="cockpit-brief-more">
    {f.firstContact.length > 0 && <div><h3>昨日分配线索的首联速度</h3><div className="cockpit-brief-table" role="table" aria-label="昨日分配线索的首联速度">

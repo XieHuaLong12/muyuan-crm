@@ -12,7 +12,7 @@ function historyHref(query: CommunicationHistoryData['query'], patch: Partial<Co
   if (next.customer) params.set('customer', next.customer);
   if (next.before) params.set('before', next.before);
   if (next.ownerId) params.set('ownerId', next.ownerId);
-  return `/communication${params.size ? `?${params}` : ''}`;
+  return `/communication/history${params.size ? `?${params}` : ''}`;
 }
 
 function time(value: Date, timezone: string, pattern: string) {
@@ -46,7 +46,7 @@ export function CommunicationHistory({ data, timezone }: { data: CommunicationHi
   return <section className="bos-history-layout" aria-label="WhatsApp 聊天记录档案">
     <aside className="bos-history-index">
       <header className="bos-history-index-head"><div><h2>销售沟通记录</h2></div><strong>{data.total}</strong></header>
-      <form action="/communication" className="bos-history-supervision-filter"><label>销售负责人<select name="ownerId" aria-label="筛选销售负责人" defaultValue={query.ownerId}><option value="">全部负责人</option>{data.sales.map(s=><option key={s.id} value={s.id}>{s.name}{s.isActive?'':'（已停用）'}</option>)}</select></label><div className="bos-history-search"><Search size={16} aria-hidden="true" /><input name="q" type="search" defaultValue={query.q} aria-label="搜索有聊天记录的客户" placeholder="搜索客户、公司或国家" /><button type="submit">筛选</button></div></form>
+      <form action="/communication/history" className="bos-history-supervision-filter"><label>销售负责人<select name="ownerId" aria-label="筛选销售负责人" defaultValue={query.ownerId}><option value="">全部负责人</option>{data.sales.map(s=><option key={s.id} value={s.id}>{s.name}{s.isActive?'':'（已停用）'}</option>)}</select></label><div className="bos-history-search"><Search size={16} aria-hidden="true" /><input name="q" type="search" defaultValue={query.q} aria-label="搜索有聊天记录的客户" placeholder="搜索客户、公司或国家" /><button type="submit">筛选</button></div></form>
       <p className="bos-history-index-note">仅显示已有 WhatsApp 历史记录的客户，按最新消息排序。</p>
       <div className="bos-history-conversations">
         {conversations.map(conversation => <Link key={conversation.id} href={historyHref(query, { customer: conversation.id, before: undefined })} className="bos-history-conversation" aria-current={selected?.id === conversation.id ? 'true' : undefined}>
@@ -57,7 +57,7 @@ export function CommunicationHistory({ data, timezone }: { data: CommunicationHi
             <span className="bos-history-count">{conversation.messageCount} 条记录</span>
           </span>
         </Link>)}
-        {!conversations.length && <div className="bos-history-empty-index"><Archive size={24} /><strong>{query.q ? '没有找到匹配的记录' : '还没有聊天记录'}</strong><p>{query.q ? '试试其他客户名称或清除搜索条件。' : '收到或同步 WhatsApp 消息后，客户会出现在这里。'}</p>{query.q && <Link href="/communication">清除搜索</Link>}</div>}
+        {!conversations.length && <div className="bos-history-empty-index"><Archive size={24} /><strong>{query.q ? '没有找到匹配的记录' : '还没有聊天记录'}</strong><p>{query.q ? '试试其他客户名称或清除搜索条件。' : '收到或同步 WhatsApp 消息后，客户会出现在这里。'}</p>{query.q && <Link href="/communication/history">清除搜索</Link>}</div>}
       </div>
       {data.total > data.pageSize && <nav className="bos-history-pages" aria-label="客户档案分页"><span>第 {query.page} 页</span><div>{query.page > 1 && <Link href={historyHref(query, { page: query.page - 1, customer: undefined, before: undefined })} aria-label="上一页客户"><ArrowLeft size={16} /></Link>}{query.page * data.pageSize < data.total && <Link href={historyHref(query, { page: query.page + 1, customer: undefined, before: undefined })} aria-label="下一页客户"><ArrowRight size={16} /></Link>}</div></nav>}
     </aside>

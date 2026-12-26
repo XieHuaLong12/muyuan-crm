@@ -1,128 +1,193 @@
-/** The same entry point uses the signed-in user's server-side customer scope. */
-export const workspaceHome = (role: string) => role === 'ADMIN' || role === 'SALES' ? '/workbench' : '/sales';
-
-export type NavIcon = 'workbench' | 'scripts' | 'dashboard' | 'customers' | 'messages' | 'tasks' | 'orders' | 'growth' | 'team' | 'settings' | 'today' | 'products' | 'performance';
-/** A page inside a section. `match` lists the path prefixes that belong to it (defaults to `href`). */
-export type NavTab = { href: string; label: string; match?: readonly string[] };
-/**
- * One sidebar entry. Related pages are tabs of the same section, so the sidebar stays short. With `keepPeriod`, the
- * section's pages share the analysis period (range / startDate / endDate), which is kept when switching tabs.
- */
-export type NavSection = { href: string; label: string; icon: NavIcon; tabs?: readonly NavTab[]; badge?: 'today' | 'pool' | 'messages'; keepPeriod?: boolean };
-
-/** Script effectiveness pages (docs/OUTREACH_AND_WORKBENCH.md); everyone sees them, only administrators edit the library. */
-const scriptTabs = [
-  { href: '/outreach', label: '话术效果' },
-  { href: '/outreach/library', label: '话术库' },
-  { href: '/outreach/review', label: '人工复核' },
-] as const;
-
-/** 新客户 / 旧客户 (lib/customer-group.ts): two pages of the customer list. A customer profile opens under 新客户. */
-const customerTabs = [
-  { href: '/customers', label: '新客户' },
-  { href: '/customers/legacy', label: '旧客户' },
-] as const;
-
-const adminSections: readonly NavSection[] = [
-  { href: '/workbench', label: '工作台', icon: 'workbench', tabs: [
-    { href: '/workbench', label: '今日工作' },
-    { href: '/ideas', label: '想法墙' },
-    ...scriptTabs,
-  ] },
-  { href: '/command-center', label: '经营总览', icon: 'dashboard', keepPeriod: true, tabs: [
-    { href: '/command-center', label: '经营驾驶舱' },
-    { href: '/command-center/customers', label: '客户分析' },
-    { href: '/command-center/messages', label: '消息分析' },
-  ] },
-  { href: '/customers', label: '客户', icon: 'customers', badge: 'pool', tabs: [
-    ...customerTabs,
-    { href: '/sales', label: '跟进队列' },
-    { href: '/crm', label: '销售看板' },
-  ] },
-  { href: '/messages', label: '消息', icon: 'messages', badge: 'messages' },
-  { href: '/tasks', label: '任务', icon: 'tasks' },
-  { href: '/orders', label: '订单', icon: 'orders', tabs: [
-    { href: '/orders', label: '订单' },
-    { href: '/products', label: '产品库' },
-    { href: '/products/quotes', label: '报价单' },
-    { href: '/products/freight', label: '运费库' },
-    { href: '/products/materials', label: '资料文件' },
-    { href: '/products/margin', label: '利润' },
-  ] },
-  { href: '/analytics/ads', label: '广告与线索', icon: 'growth', keepPeriod: true, tabs: [
-    { href: '/analytics/ads', label: '广告效果' },
-    { href: '/analytics/conversations', label: '会话质量' },
-    { href: '/analytics/loss-reasons', label: '丢单原因' },
-    { href: '/analytics/data-quality', label: '数据质量' },
-    { href: '/growth/intake', label: '线索接入' },
-  ] },
-  { href: '/team', label: '团队', icon: 'team', tabs: [
-    { href: '/team', label: '销售业绩' },
-    { href: '/targets', label: '目标' },
-    { href: '/communication', label: '沟通监督' },
-  ] },
-  { href: '/settings', label: '设置', icon: 'settings', tabs: [
-    { href: '/settings', label: '公司设置' },
-    { href: '/settings/integrations', label: '集成与接入', match: ['/settings/integrations', '/admin'] },
-  ] },
+/** Shell, search, deep links, install shortcuts and the phone bar share this registry.
+ * Never rely on hiding a route here for authorization. Each loader and service still checks its scope. */
+export const workspaceHome = (role: string) => (role === 'ADMIN' || role === 'SALES' ? '/workbench' : '/sales');
+export type NavIcon = 'today' | 'messages' | 'customers' | 'growth' | 'analytics' | 'expenses' | 'settings' | 'tools';
+export type NavTab = { href: string; label: string; match?: readonly string[]; hidden?: boolean; admin?: boolean };
+export type NavSection = {
+  href: string;
+  label: string;
+  icon: NavIcon;
+  tabs?: readonly NavTab[];
+  badge?: 'today' | 'pool' | 'messages';
+  keepPeriod?: boolean;
+  admin?: boolean;
+  secondary?: boolean;
+};
+const pages: readonly NavSection[] = [
+  {
+    href: '/workbench',
+    label: '今日',
+    icon: 'today',
+    badge: 'today',
+    tabs: [
+      { href: '/workbench', label: '今日工作台', match: ['/workbench', '/today'] },
+      { href: '/sales', label: '跟进队列' },
+      { href: '/tasks', label: '全部待办' },
+      { href: '/workbench/review', label: '复盘', hidden: true },
+      { href: '/workbench/history', label: '复盘历史', hidden: true },
+    ],
+  },
+  {
+    href: '/messages',
+    label: '收件箱',
+    icon: 'messages',
+    badge: 'messages',
+    tabs: [
+      { href: '/messages', label: '全部会话', match: ['/messages', '/communication', '/whatsapp'] },
+      { href: '/messages/replies', label: '常用回复' },
+      { href: '/outreach/library', label: '破冰话术库' },
+    ],
+  },
+  {
+    href: '/customers',
+    label: '客户',
+    icon: 'customers',
+    tabs: [
+      { href: '/customers', label: '新客户', match: ['/customers', '/customer-directory'] },
+      { href: '/customers/legacy', label: '旧客户' },
+      { href: '/crm', label: '销售看板' },
+      { href: '/products', label: '产品库', hidden: true },
+      { href: '/products/materials', label: '资料库', hidden: true },
+      { href: '/products/quotes', label: '报价单', hidden: true },
+      { href: '/products/quotes/new', label: '新建报价', hidden: true },
+      { href: '/products/quotes/settings', label: '报价设置', hidden: true, admin: true },
+      { href: '/products/freight', label: '运费库', hidden: true },
+      { href: '/orders', label: '订单', hidden: true },
+    ],
+  },
+  {
+    href: '/growth/intake',
+    label: '获客',
+    icon: 'growth',
+    admin: true,
+    tabs: [
+      { href: '/growth/intake', label: '进线核对', match: ['/growth'] },
+      { href: '/communication/whatsapp-sync', label: '历史同步', hidden: true },
+    ],
+  },
+  {
+    href: '/command-center/customers',
+    label: '分析',
+    icon: 'analytics',
+    keepPeriod: true,
+    tabs: [
+      { href: '/command-center/customers', label: '客户', admin: true },
+      { href: '/analytics/ads', label: '广告', admin: true },
+      {
+        href: '/command-center/messages',
+        label: '消息与时段',
+        match: ['/command-center/messages', '/analytics/conversations'],
+        admin: true,
+      },
+      { href: '/analytics/social', label: '社交互动', admin: true },
+      { href: '/outreach', label: '话术' },
+      { href: '/analytics/loss-reasons', label: '流失', admin: true },
+      { href: '/analytics/data-quality', label: '数据质量', admin: true },
+      { href: '/outreach/review', label: '人工复核', hidden: true },
+      { href: '/analytics/ads/reconcile', label: '广告对账', admin: true, hidden: true },
+    ],
+  },
+  { href: '/expenses', label: '记账', icon: 'expenses', admin: true },
+  {
+    href: '/settings',
+    label: '设置',
+    icon: 'settings',
+    secondary: true,
+    admin: true,
+    tabs: [
+      { href: '/settings', label: '偏好与规则' },
+      { href: '/settings/channels', label: '渠道与账号' },
+      { href: '/settings/integrations', label: '表单与集成' },
+      { href: '/settings/integrations/whatsapp', label: 'WhatsApp 业务号' },
+      { href: '/settings/ai', label: 'AI 连接' },
+      { href: '/admin/integration-debug', label: '接入诊断', hidden: true },
+    ],
+  },
+  {
+    href: '/workbench',
+    label: '工具',
+    icon: 'tools',
+    secondary: true,
+    tabs: [
+      { href: '/ideas', label: '想法墙' },
+      { href: '/assistant', label: '智能助手' },
+      { href: '/sales/performance', label: '我的业绩' },
+      { href: '/team', label: '团队', admin: true },
+      { href: '/targets', label: '目标', admin: true },
+      { href: '/products/margin', label: '利润', admin: true },
+      { href: '/command-center', label: '经营总览', admin: true },
+      { href: '/communication/history', label: '历史沟通', admin: true },
+    ],
+  },
 ];
 
-const salesSections: readonly NavSection[] = [
-  { href: '/workbench', label: '今日工作', icon: 'today', tabs: [
-    { href: '/workbench', label: '工作台' },
-    { href: '/sales', label: '今日跟进' },
-    { href: '/tasks', label: '全部待办' },
-    { href: '/ideas', label: '想法墙' },
-  ] },
-  { href: '/messages', label: '消息', icon: 'messages', badge: 'messages' },
-  { href: '/outreach/review', label: '话术', icon: 'scripts', tabs: [scriptTabs[2], scriptTabs[0], scriptTabs[1]] },
-  { href: '/customers', label: '我的客户', icon: 'customers', tabs: [
-    ...customerTabs,
-    { href: '/crm', label: '销售看板' },
-  ] },
-  { href: '/products', label: '产品与报价', icon: 'products', tabs: [
-    { href: '/products', label: '产品库' },
-    { href: '/products/quotes', label: '报价单' },
-    { href: '/products/freight', label: '运费库' },
-    { href: '/products/materials', label: '资料文件' },
-  ] },
-  { href: '/orders', label: '我的订单', icon: 'orders' },
-  { href: '/sales/performance', label: '我的业绩', icon: 'performance' },
-];
-
-export function workspaceNavigation(role: string) {
-  return role === 'ADMIN' ? adminSections : salesSections;
+function permitted(role: string) {
+  const allowed = (entry: { admin?: boolean }) => !entry.admin || role === 'ADMIN';
+  return pages.filter(allowed).map((section) => {
+    const tabs = section.tabs?.filter(allowed);
+    return { ...section, tabs, href: section.icon === 'analytics' && role !== 'ADMIN' ? '/outreach' : section.href };
+  });
 }
-
-/**
- * On a phone the navigation is a bar at the bottom of the screen: four sections one tap away under short names, and
- * every other section behind 更多. The sections and their tabs are the sidebar's, so both always lead to the same pages.
- */
-const adminPhoneBar = [['/workbench', '工作台'], ['/messages', '消息'], ['/customers', '客户'], ['/command-center', '数据']] as const;
-const salesPhoneBar = [['/workbench', '今日'], ['/messages', '消息'], ['/customers', '客户'], ['/products', '报价']] as const;
-
+export const workspaceNavigation = (role: string) => permitted(role).filter((section) => !section.secondary);
 export function phoneNavigation(role: string) {
   const sections = workspaceNavigation(role);
-  const bar = (role === 'ADMIN' ? adminPhoneBar : salesPhoneBar).map(([href, label]) => ({ label, section: sections.find(section => section.href === href)! }));
-  return { bar, more: sections.filter(section => !bar.some(item => item.section === section)) };
+  const bar = sections
+    .filter((item) => ['today', 'messages', 'customers', 'analytics'].includes(item.icon))
+    .map((section) => ({ label: section.label, section }));
+  return { bar, more: sections.filter((item) => !bar.some((b) => b.section === item)) };
 }
-
-const matches = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
-
-/** The section and tab a path belongs to: the longest matching prefix wins, so /products/margin beats /products. */
 export function activeWorkspace(path: string, role: string) {
+  const pathname = path.split(/[?#]/)[0];
+  if (
+    role !== 'ADMIN' &&
+    /^\/(?:products\/(?:new|margin|quotes\/settings|[^/]+\/edit)|communication\/(?:history|whatsapp-sync))(?:\/|$)/.test(
+      pathname,
+    )
+  )
+    return null;
   let best: { section: NavSection; tab: NavTab | null; length: number } | null = null;
-  for (const section of workspaceNavigation(role)) {
-    const tabs = section.tabs ?? [{ href: section.href, label: section.label }];
-    for (const tab of tabs) {
-      for (const prefix of tab.match ?? [tab.href]) {
-        if (matches(path, prefix) && prefix.length > (best?.length ?? -1)) best = { section, tab: section.tabs ? tab : null, length: prefix.length };
+  for (const section of permitted(role)) {
+    for (const tab of section.tabs ?? [section]) {
+      for (const prefix of ('match' in tab && tab.match) || [tab.href]) {
+        if ((pathname === prefix || pathname.startsWith(prefix + '/')) && prefix.length > (best?.length ?? -1))
+          best = { section, tab: section.tabs ? tab : null, length: prefix.length };
       }
     }
   }
-  return best ? { section: best.section, tab: best.tab } : null;
+  return best && { section: best.section, tab: best.tab };
 }
-
-export function activeWorkspaceLink(path: string, role: string) {
-  return activeWorkspace(path, role)?.section.href;
+export const activeWorkspaceLink = (path: string, role: string) => {
+  const section = activeWorkspace(path, role)?.section;
+  return section?.icon === 'tools' ? undefined : section?.href;
+};
+export function creationActions(role: string) {
+  return [
+    { href: '/customers?new=1', label: '新增客户' },
+    { href: '/messages/replies?new=1', label: '新建常用回复' },
+    { href: '/products/quotes/new', label: '新建报价' },
+    ...(role === 'ADMIN' ? [{ href: '/expenses?new=1', label: '记一笔' }] : []),
+  ];
 }
+export function workspaceCommands(role: string, aiManagement = false) {
+  const unique = new Map<string, string>();
+  for (const section of permitted(role)) {
+    if (section.icon === 'tools') continue;
+    unique.set(section.href, section.label);
+    for (const tab of section.tabs ?? []) {
+      if (tab.href === '/settings/ai' && !aiManagement) continue;
+      const label = section.icon === 'analytics' ? tab.label + '分析' : tab.label;
+      unique.set(tab.href, tab.href === section.href && section.icon !== 'analytics' ? section.label : label);
+    }
+  }
+  unique.set('/customers?board=1', '客户看板');
+  unique.set('/customers?work=star', '星标客户');
+  unique.set('/messages?filter=awaiting', '待回复会话');
+  for (const action of creationActions(role)) unique.set(action.href, action.label);
+  return [...unique].map(([href, label]) => ({ href, label }));
+}
+export function inboxHref(customerId: string, conversationId?: string | null) {
+  const query = new URLSearchParams({ customer: customerId });
+  if (conversationId) query.set('conversation', conversationId);
+  return '/messages?' + query.toString();
+}
+export const socialHref = (threadId: string) => '/messages?social=' + encodeURIComponent(threadId);

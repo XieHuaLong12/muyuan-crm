@@ -1,3 +1,4 @@
+import {registerWa} from './support/wa-integration';
 import { deleteTestCustomers } from './identity-test-cleanup';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +32,8 @@ test('WhatsApp webhook: 未支持的类型仍保留可读占位', () => {
   assert.equal(extractWhatsAppMessageText({ type: 'unknown_type' }), '[UNKNOWN_TYPE]');
 });
 
-test('WhatsApp Coexistence: 手机 Business App 发出的消息作为 OUTBOUND 入库', async () => {
+test('WhatsApp Coexistence: 手机 Business App 发出的消息作为 OUTBOUND 入库', async (t) => {
+  await registerWa(t,'coexistence-test');
   const admin = await db.user.findUniqueOrThrow({ where: { email: 'admin@example.com' } });
   const customer = await db.customer.create({
     data: {
@@ -48,6 +50,7 @@ test('WhatsApp Coexistence: 手机 Business App 发出的消息作为 OUTBOUND �
         changes: [{
           field: 'smb_message_echoes',
           value: {
+            metadata: {phone_number_id:'coexistence-test'},
             messaging_product: 'whatsapp',
             contacts: [{ wa_id: '4915123456789', profile: { name: 'Buyer' } }],
             message_echoes: [{

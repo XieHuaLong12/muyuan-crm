@@ -7,15 +7,15 @@ import { feedbackLabel } from '@/lib/ad-feedback';
 import { api, ApiError } from '@/lib/client';
 import type { AdReconciliation, AdReconciliationRow } from '@/services/ad-reconciliation-service';
 
-const coverage = { OK: '已同步', PARTIAL: '部分同步', FAILED: '同步失败', UNKNOWN: '覆盖未知' };
-type Filters = { from: string; to: string; adId?: string };
+const coverage = { OK: '已同步', PARTIAL: '部分同步', FAILED: '同步失败', UNKNOWN: '覆盖未知', OPEN:'尚未结束' };
+type Filters = { ledger?:Record<string,string>;from: string; to: string; adId?: string; accountId?:string };
 
-function Comparison({ row }: { row: AdReconciliationRow }) {
+function Comparison({ row,accountId,ledger }: { row: AdReconciliationRow;accountId:string;ledger?:Record<string,string> }) {
   const feedback = Object.entries(row.feedback).filter(([, count]) => count > 0);
   return <tr>
     <td>
       <time dateTime={row.date}>{row.date}</time>
-      <small><Link href={`/analytics/ads/${encodeURIComponent(row.adId)}`}>{row.adId}</Link></small>
+      <small><Link href={'/analytics/ads/'+encodeURIComponent(row.adId)+'?'+new URLSearchParams({...ledger,accountId,from:row.date,to:row.date})}>{row.adId}</Link></small>
       <Badge tone={row.coverage === 'OK' ? 'green' : 'warning'}>{coverage[row.coverage]}</Badge>
     </td>
     <td>
@@ -42,7 +42,7 @@ function Comparison({ row }: { row: AdReconciliationRow }) {
   </tr>;
 }
 
-export function AdReconciliationPanel({ from, to, adId = '' }: Filters) {
+export function AdReconciliationPanel({ from, to, adId = '',accountId,ledger }: Filters) {
   const [query, setQuery] = useState({ from, to, adId, page: 1 });
   const [report, setReport] = useState<AdReconciliation | null>(null);
   const [error, setError] = useState('');
@@ -58,13 +58,14 @@ export function AdReconciliationPanel({ from, to, adId = '' }: Filters) {
     let active = true;
     const params = new URLSearchParams({ from: query.from, to: query.to, page: String(query.page) });
     if (query.adId) params.set('adId', query.adId);
-    api<AdReconciliation>(`analytics/ads/reconciliation?${params}`)
+    const path=accountId?'meta/ads/accounts/'+encodeURIComponent(accountId)+'/reconciliation':'analytics/ads/reconciliation';
+    api<AdReconciliation>(`${path}?${params}`)
       .then(data => { if (active) setReport(data); })
       .catch(reason => {
         if (active) setError(reason instanceof ApiError ? reason.message : '读取对账数据失败，请稍后重试。');
       });
     return () => { active = false; };
-  }, [query]);
+  }, [query,accountId]);
 
   return <>
     <Card>
@@ -100,7 +101,7 @@ export function AdReconciliationPanel({ from, to, adId = '' }: Filters) {
           '日期 / 广告 ID / 同步', 'Meta 花费 / 回报', '留资 · Meta / CRM', '匹配留资 / 有效客户',
           '成交 · Meta / CRM', '成交额 · Meta / CRM', '成交回传与缺口',
         ]}>
-          {report.rows.map(row => <Comparison key={`${row.date}:${row.adId}:${row.currency}`} row={row}/>)}
+          {report.rows.map(row => <Comparison accountId={report.accountId} ledger={ledger} key={`${row.date}:${row.adId}:${row.currency}`} row={row}/>)}
         </Table>
       </> : <EmptyState title="暂无对账明细" description="请检查广告 ID、日期范围和历史同步覆盖情况。"/>}
       {(report.page > 1 || report.total > report.pageSize) && <div className="bos-actions">

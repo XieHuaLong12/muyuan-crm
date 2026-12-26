@@ -1,3 +1,5 @@
+import {waRoomRevision} from './wa-message-events';
+import {visibleLegacyTasks} from './wa-legacy-visibility';
 import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { choiceText, effectivePurchase } from '@/lib/lead-presentation';
 import { Prisma } from '@prisma/client';
@@ -15,7 +17,11 @@ import { assignMessageInTx, reconcilePendingIdentityMessages } from './identity-
 import { lockIdentity, resolveActiveContact } from './contact-identity-service';
 import { createInboundCustomer } from './whatsapp-webhook-service';
 import { retryTransaction } from '@/lib/transaction-retry';
-import { templatesConfigured } from './whatsapp-template-service';
+import {restrictedWaHistory} from './wa-metric-visibility';
+import {allowedUnmatched,allowedWaContacts} from './wa-visibility';
+import {readableHistoryMessages} from './wa-metric-visibility';
+import { waBusinesses, businessKey, maskAccount } from './wa-business-service';
+import { archiveSelector } from './inbox-context-service';
 import { queueFilters, workPriority } from './bos-sales-service';
 import { messagePreview } from '@/lib/message-preview';
 import type { CustomerTagView } from '@/lib/customer-tags';
@@ -24,22 +30,8 @@ import { sceneStates } from './ai/gateway';
 import { todoCount, todoCustomers, type TodoItem } from './todo-service';
 import { storedTranslations } from './message-translation-service';
 
-/**
- * Message center: one conversation per customer with WhatsApp messages, newest first.
- * Unread = live customer messages after both this person's last opening and the business's last reply,
- * so archived local-sync history and conversations already answered never show up as unread.
- */
-const LIVE_SOURCES = Prisma.sql`('gupshup','cloud_api')`;
-const EPOCH = Prisma.sql`TIMESTAMP('1970-01-01 00:00:00')`;
-const PAGE_SIZE = 30;
-/** Per customer: newest message and newest reply from the business. */
-const LATEST = Prisma.sql`(SELECT customerId, MAX(sentAt) AS lastMessageAt, MAX(CASE WHEN direction = 'OUTBOUND' AND status IN ('SENT','DELIVERED','READ') AND COALESCE(countsReply,1)=1 THEN sentAt END) AS lastOutboundAt
-  FROM WhatsAppMessage GROUP BY customerId)`;
-/** Live customer messages after both this person's last opening (r) and the business's last reply (t). */
-const unreadJoin = (kind: 'LEFT' | 'INNER') => Prisma.sql`${kind === 'LEFT' ? Prisma.sql`LEFT JOIN` : Prisma.sql`JOIN`} WhatsAppMessage u
-  ON u.customerId = t.customerId AND u.direction = 'INBOUND' AND u.source IN ${LIVE_SOURCES}
-  AND u.sentAt > GREATEST(COALESCE(r.readAt, ${EPOCH}), COALESCE(t.lastOutboundAt, ${EPOCH}))`;
-
+/** Legacy customer list. All account, read and pending rules are shared with the room list. */
+const PAGE_SIZE=30;
 export const inboxQuery = z.object({
   q: z.string().trim().max(100).default(''),
   // pending = 待首联: assigned customers nobody has contacted yet, whether or not they have any messages.
@@ -75,7 +67,7 @@ function gradeWhere(grades: string): Prisma.CustomerWhereInput {
   return { OR: [...(letters.length ? [{ leadGrade: { in: letters } }] : []), ...(keys.includes('none') ? [{ leadGrade: { notIn: LETTERS } }] : [])] };
 }
 
-type Row = { customerId: string; lastMessageAt: Date; lastOutboundAt: Date | null; unread: bigint | number };
+type Row = { customerId: string; lastMessageAt: Date; unread: bigint | number };
 
 function ownerCondition(user: Actor, ownerId: string) {
   if (user.role !== 'ADMIN') return Prisma.sql`AND c.ownerId = ${user.id}`;
@@ -83,7 +75,7 @@ function ownerCondition(user: Actor, ownerId: string) {
   return ownerId ? Prisma.sql`AND c.ownerId = ${ownerId}` : Prisma.empty;
 }
 
-function conversationRows(user: Actor, query: z.infer<typeof inboxQuery>, page: { take: number; skip: number }, replies: ReplySnapshot) {
+async function conversationRows(user: Actor, query: z.infer<typeof inboxQuery>, page: { take: number; skip: number }, replies: ReplySnapshot) {
   const like = `%${query.q.replace(/[\\%_]/g, char => `\\${char}`)}%`;
   const tagged = Prisma.sql`EXISTS (SELECT 1 FROM CustomerTagLink l JOIN CustomerTag g ON g.id = l.tagId WHERE l.customerId = c.id AND g.name LIKE ${like})`;
   const search = query.q ? Prisma.sql`AND (c.name LIKE ${like} OR c.remarkName LIKE ${like} OR c.email LIKE ${like} OR c.companyName LIKE ${like} OR c.country LIKE ${like} OR c.whatsapp LIKE ${like} OR c.phone LIKE ${like} OR ${tagged})` : Prisma.empty;
@@ -91,46 +83,26 @@ function conversationRows(user: Actor, query: z.infer<typeof inboxQuery>, page: 
   const awaiting = query.filter==='follow'?Prisma.sql`AND EXISTS(SELECT 1 FROM Task ft WHERE ft.customerId=c.id AND ft.type='FOLLOW_UP' AND ft.status<>'DONE' AND ft.deletedAt IS NULL AND (ft.automationKey IS NULL OR ft.automationKey LIKE 'follow:%'))`:query.filter === 'awaiting'
     ? replies.size ? Prisma.sql`AND c.id IN (${Prisma.join([...replies.keys()])})` : Prisma.sql`AND 1=0`
     : Prisma.empty;
-  const unread = query.filter === 'unread' ? Prisma.sql`HAVING COUNT(u.id) > 0` : Prisma.empty;
-  // Unread messages are joined and counted rather than looked up in a correlated subquery: MariaDB 11 rejects
-  // subqueries that refer to a derived table's columns (error 1054), MySQL 8 and MariaDB 10 accept both forms.
+  const {waStatsSql}=await import('./inbox-rooms-service');
+  const activity=waStatsSql(user,Prisma.sql`${ownerCondition(user,query.ownerId)} ${search} ${tag} ${gradeCondition(query.grades)} ${awaiting}`);
   return db.$queryRaw<Row[]>(Prisma.sql`
-    SELECT t.customerId, t.lastMessageAt, t.lastOutboundAt, COUNT(u.id) AS unread
-    FROM ${LATEST} t
-    JOIN Customer c ON c.id = t.customerId
-    LEFT JOIN WhatsAppReadState r ON r.customerId = t.customerId AND r.userId = ${user.id}
-    ${unreadJoin('LEFT')}
-    WHERE c.deletedAt IS NULL ${ownerCondition(user, query.ownerId)} ${search} ${tag} ${gradeCondition(query.grades)} ${awaiting}
-    GROUP BY t.customerId, t.lastMessageAt, t.lastOutboundAt
-    ${unread}
-    ORDER BY t.lastMessageAt DESC, t.customerId ASC
+    SELECT rooms.customerId,MAX(rooms.lastAt) AS lastMessageAt,SUM(rooms.unread) AS unread
+    FROM (${activity}) rooms GROUP BY rooms.customerId
+    ${query.filter==='unread'?Prisma.sql`HAVING SUM(rooms.unread)>0`:Prisma.empty}
+    ORDER BY lastMessageAt DESC,rooms.customerId ASC
     LIMIT ${page.take} OFFSET ${page.skip}`);
 }
 
-/** Conversations with unread customer messages among this person's own customers (the sidebar badge). */
+/** Conversations with unread customer messages among this person's own customers (legacy personal WhatsApp count). */
 export async function unreadConversationCount(user: Actor) {
-  const rows = await db.$queryRaw<{ total: bigint | number }[]>(Prisma.sql`
-    SELECT COUNT(DISTINCT t.customerId) AS total
-    FROM ${LATEST} t
-    JOIN Customer c ON c.id = t.customerId
-    LEFT JOIN WhatsAppReadState r ON r.customerId = t.customerId AND r.userId = ${user.id}
-    ${unreadJoin('INNER')}
-    WHERE c.deletedAt IS NULL AND c.ownerId = ${user.id}`);
-  return Number(rows[0]?.total ?? 0);
+  const {ownUnread}=await import('./inbox-rooms-service');
+  return (await ownUnread(user)).length;
 }
 
-/** Newest unread customer message per conversation, for the notification feed (own customers only). */
+/** Newest unread live message per visible business room, independent of other rooms. */
 export async function unreadMessagesSince(user: Actor, since: Date) {
-  return db.$queryRaw<{ id: string; customerId: string; name: string; content: string; messageType: string; sentAt: Date }[]>(Prisma.sql`
-    SELECT m.id, m.customerId, c.name, m.\`text\` AS content, m.messageType, m.sentAt
-    FROM WhatsAppMessage m
-    JOIN Customer c ON c.id = m.customerId
-    LEFT JOIN WhatsAppReadState r ON r.customerId = m.customerId AND r.userId = ${user.id}
-    WHERE c.deletedAt IS NULL AND c.ownerId = ${user.id} AND m.direction = 'INBOUND' AND m.source IN ${LIVE_SOURCES} AND m.sentAt >= ${since}
-      AND m.sentAt > COALESCE(r.readAt, ${EPOCH})
-      AND NOT EXISTS (SELECT 1 FROM WhatsAppMessage o WHERE o.customerId = m.customerId AND o.direction = 'OUTBOUND' AND o.sentAt >= m.sentAt)
-      AND NOT EXISTS (SELECT 1 FROM WhatsAppMessage n WHERE n.customerId = m.customerId AND n.direction = 'INBOUND' AND n.source IN ${LIVE_SOURCES} AND (n.sentAt > m.sentAt OR (n.sentAt = m.sentAt AND n.id > m.id)))
-    ORDER BY m.sentAt DESC LIMIT 20`);
+  const {ownMessages}=await import('./inbox-rooms-service');
+  return ownMessages(user,since);
 }
 
 /** Live-number service windows for a page of customers (only the configured Gupshup business number counts). */
@@ -138,7 +110,7 @@ async function windows(customerIds: string[]) {
   const accountId = gupshupSource();
   if (!accountId || !customerIds.length) return new Map<string, Date>();
   const rows = await db.whatsAppConversation.findMany({ where: { lastCustomerMessageAt: { not: null },
-    contact: { provider: 'gupshup', accountId, customerId: { in: customerIds }, status: { in: ['MATCHED', 'MANUAL'] } } },
+    contact: { ...await allowedWaContacts(),provider: 'gupshup', accountId, customerId: { in: customerIds }, status: { in: ['MATCHED', 'MANUAL'] } } },
     select: { lastCustomerMessageAt: true, contact: { select: { customerId: true } } } });
   const latest = new Map<string, Date>();
   for (const row of rows) {
@@ -221,7 +193,7 @@ export async function inboxConversations(user: Actor, input: unknown): Promise<I
       query.filter === 'pending' ? pendingCustomers(user, query, now, pendingWhere) : todoCustomers(user, listWhere(user, query), query, PAGE_SIZE, now, replies),
       salesOptions(user),
     ]);
-    const unmatchedTotal = user.role === 'ADMIN' ? await db.whatsAppUnmatchedMessage.count({ where: { status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } } }) : 0;
+    const unmatchedTotal = user.role === 'ADMIN' ? await db.whatsAppUnmatchedMessage.count({ where: { ...await allowedUnmatched(),status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } } }) : 0;
     return { query, conversations: [], ...totals, ...('pending' in page ? { pending: page.pending } : { todo: page.todo }), hasMore: page.hasMore, unmatchedTotal, numbers: [], sales };
   }
   const rows = await conversationRows(user, query, { take: PAGE_SIZE + 1, skip: (query.page - 1) * PAGE_SIZE }, replies);
@@ -229,7 +201,7 @@ export async function inboxConversations(user: Actor, input: unknown): Promise<I
   const [customers, live, tags] = await Promise.all([
     ids.length ? db.customer.findMany({ where: { AND: [scope(user), { id: { in: ids } }] }, select: { id: true, name: true, companyName: true, country: true, countryCode: true, stage: true, leadGrade: true, leadGradeReason: true,
       firstContactDueAt: true, firstContactAt: true, inquiryAt: true, createdAt: true, owner: { select: { id: true, name: true } },
-      whatsappMessages: { orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1, select: { content: true, direction: true, messageType: true, status: true, fileName: true } } } }) : [],
+      whatsappMessages: { where:await readableHistoryMessages(db,ids),orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1, select: { content: true, direction: true, messageType: true, status: true, fileName: true } } } }) : [],
     windows(ids),
     tagsOf(ids),
   ]);
@@ -248,7 +220,7 @@ export async function inboxConversations(user: Actor, input: unknown): Promise<I
       window: { status: window.conversationWindowStatus, expiresAt: window.conversationWindowExpiresAt }, tags: tags.get(customer.id) ?? [],
       grade: customer.leadGrade, gradeReason: customer.leadGradeReason }];
   });
-  const unmatched = user.role === 'ADMIN' ? await db.whatsAppUnmatchedMessage.count({ where: { status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } } }) : 0;
+  const unmatched = user.role === 'ADMIN' ? await db.whatsAppUnmatchedMessage.count({ where: { ...await allowedUnmatched(),status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } } }) : 0;
   return { query, conversations, ...totals, hasMore: rows.length > PAGE_SIZE, unmatchedTotal: unmatched, numbers: [], sales: await salesOptions(user) };
 }
 
@@ -260,7 +232,7 @@ async function salesOptions(user: Actor) {
 /** Numbers whose messages could not be tied to one customer (shared or invalid numbers). Administrators link them. */
 async function unmatchedNumbers(user: Actor) {
   requireAdmin(user, '未关联号码由管理员处理');
-  const items = await db.whatsAppUnmatchedMessage.findMany({ where: { status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } },
+  const items = await db.whatsAppUnmatchedMessage.findMany({ where: { ...await allowedUnmatched(),status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } },
     orderBy: { sentAt: 'desc' }, take: 301, select: { id: true, canonicalConversationId:true,provider:true,providerAccountId:true, peerPhone: true, peerName: true, content: true, sentAt: true, reason: true, conversationId: true } });
   const numbers = new Map<string, UnmatchedNumber>();
   for (const item of items) {
@@ -276,7 +248,7 @@ async function unmatchedNumbers(user: Actor) {
 export async function linkCandidates(user: Actor, input: unknown) {
   requireAdmin(user, '未关联号码由管理员处理');
   const v = z.object({ key: z.string().trim().min(1).max(191), q: z.string().trim().max(100).default('') }).parse(input);
-  const phone = v.key.startsWith('thread:')?(await db.whatsAppUnmatchedMessage.findFirst({where:{canonicalConversationId:v.key.slice(7),status:'PENDING'}}))?.peerPhone:canonicalPhone(v.key, undefined, true);
+  const phone = v.key.startsWith('thread:')?(await db.whatsAppUnmatchedMessage.findFirst({where:{...await allowedUnmatched(),canonicalConversationId:v.key.slice(7),status:'PENDING'}}))?.peerPhone:canonicalPhone(v.key, undefined, true);
   const select = { id: true, name: true, companyName: true, country: true, stage: true, owner: { select: { name: true } } } as const;
   const [byPhone, bySearch] = await Promise.all([
     phone ? db.customer.findMany({ where: { deletedAt: null, OR: [{ phoneE164: phone }, { whatsappNormalized: phone.slice(1) }, { contactIdentities: { some: { kind: 'PHONE', normalized: phone } } }] }, select, take: 10 }) : [],
@@ -289,12 +261,14 @@ export async function linkCandidates(user: Actor, input: unknown) {
 /** Links every pending message from one number to the chosen customer; later messages follow automatically. */
 export async function linkUnmatchedNumber(user: Actor, input: unknown) {
   requireAdmin(user, '未关联号码由管理员处理');
-  const v=z.object({key:z.string().min(1).max(191),action:z.enum(['link','create','ignore','reject']).default('link'),customerId:z.string().min(1).max(191).optional()}).parse(input);
+  const v=z.object({expected:z.array(z.object({id:z.string().min(1).max(191),version:z.string().datetime()})).max(200).optional(),key:z.string().min(1).max(191),action:z.enum(['link','create','ignore','reject']).default('link'),customerId:z.string().min(1).max(191).optional()}).parse(input);
   return retryTransaction(()=>db.$transaction(async tx=>{
     await lockIdentity(tx);
-    const items=await tx.whatsAppUnmatchedMessage.findMany({where:{status:'PENDING',provider:{in:['gupshup','cloud_api']},
+    const items=await tx.whatsAppUnmatchedMessage.findMany({where:{...await allowedUnmatched(tx),status:'PENDING',provider:{in:['gupshup','cloud_api']},
       ...(v.key.startsWith('thread:')?{canonicalConversationId:v.key.slice(7)}:{OR:[{peerPhone:v.key},{conversationId:v.key}]})},
       orderBy:[{sentAt:'asc'},{id:'asc'}],take:201});
+    if(v.expected&&(items.length!==v.expected.length||items.some(i=>!v.expected!.some(e=>e.id===i.id&&e.version===i.updatedAt.toISOString()))))
+      throw new HttpError(409,'未关联消息已变化，请重新核对');
     const first=items[0];
     if(!first)throw new HttpError(404,'这个号码没有待关联的消息');
     if(items.some(i=>i.provider!==first.provider||i.providerAccountId!==first.providerAccountId||i.conversationId!==first.conversationId))
@@ -323,36 +297,64 @@ export async function retryUnmatchedNumbers(user:Actor,input:unknown) {
   requireAdmin(user);
   z.object({}).strict().parse(input??{});
   const result=await reconcilePendingIdentityMessages({limit:200},user);
-  const remaining=await db.whatsAppUnmatchedMessage.count({where:{status:'PENDING',provider:{in:['gupshup','cloud_api']}}});
+  const remaining=await db.whatsAppUnmatchedMessage.count({where:{...await allowedUnmatched(),status:'PENDING',provider:{in:['gupshup','cloud_api']}}});
   return {createdCustomers:0,imported:result.imported,remaining};
 }
 
-const threadQuery = z.object({ focus:z.literal('1').optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), before: z.string().trim().min(1).max(191).optional() });
+const threadQuery = z.object({ businessKey:z.string().length(64).optional(),archive:z.string().min(1).max(191).optional(),focus:z.literal('1').optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), before: z.string().trim().min(1).max(191).optional() });
 
 /** One conversation: messages (oldest first), the customer's profile and what the composer may do. */
 export async function inboxThread(user: Actor, input: unknown) {
-  const {customerId,before,focus,conversationId:selected}=threadQuery.parse(input);
+  const {customerId,before,focus,conversationId:selected,businessKey:requested,archive:provided}=threadQuery.parse(input);
   await accessible(customerId, user);
-  let conversationId=selected;
-  // The interactive inbox pins a room before enabling the composer. Preserve the original
-  // aggregate read contract for older callers and archives without a conversation key.
-  if(focus && !conversationId){
+  let conversationId=selected, archive=provided;
+  if(archive&&(conversationId||requested))throw new HttpError(409,'历史记录与指定账号不匹配');
+  // Pin a concrete conversation, even when there is only one. Never combine messages
+  // from the default sender, an archive and a different business account.
+  const account = requested
+    ? (await waBusinesses(user, db, true)).find(o => o.mode !== 'REVOKED' && o.key === requested)
+    : undefined;
+  if(requested&&!account)throw new HttpError(403,'业务号已停用或无权访问');
+  if(!conversationId&&!archive){
     const rooms=await db.whatsAppConversation.findMany({
-      where:{contact:{customerId,status:{in:['MATCHED','MANUAL']}}},
-      select:{id:true},orderBy:[{lastMessageAt:'desc'},{id:'asc'}],take:2});
-    if(rooms.length>1){
-      const waiting=(await pendingReplies({ ...scope(user), id: customerId })).get(customerId);
-      conversationId=waiting?.find(room=>room.conversationId)?.conversationId||rooms[0].id;
+      where:{contact:{customerId,status:{in:['MATCHED','MANUAL']},...(account?{provider:account.provider,accountId:account.accountId}:{}),
+        ...await allowedWaContacts()}},
+      select:{id:true},orderBy:[{lastMessageAt:'desc'},{id:'asc'}]});
+    if(!focus&&rooms.length>1)throw new HttpError(409,'客户关联多个会话，请选择业务号和会话');
+    if(rooms.length){
+      const waiting=rooms.length>1?(await pendingReplies({...scope(user),id:customerId})).get(customerId):undefined;
+      conversationId=waiting?.find(w=>rooms.some(r=>r.id===w.conversationId))?.conversationId||rooms[0].id;
+    }else if(!account){
+      const peers=await db.whatsAppMessage.findMany({where:{customerId,conversationId:null,...await readableHistoryMessages(db,[customerId])},
+        distinct:['source','providerAccountId','waId'],orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true},take:2});
+      if(!focus&&peers.length>1)throw new HttpError(409,'客户关联多个历史号码，请从列表选择具体会话');
+      archive=peers[0]?.id;
     }
   }
+  const history=archive?await archiveSelector(user,customerId,archive):undefined;
+  const archiveAccount = history
+    ? (await waBusinesses(user, db, history)).find(o => o.key === businessKey(history.source, history.providerAccountId || 'archive'))
+    : undefined;
+  if (archiveAccount?.mode === 'REVOKED') throw new HttpError(403, '此业务号已停用');
+  // An archive has a receiving identity but never a usable sending credential.
+  const historyAlias = history ? archiveAccount?.alias || '历史 WhatsApp ' + maskAccount(history.providerAccountId || '') : '';
+  const first=!conversationId&&!history;
+  const connected = first && !requested
+    ? (await waBusinesses(user, db, true)).filter(o => o.mode !== 'REVOKED' && o.connected)
+    : [];
+  const picked=requested||(first&&connected.length===1?connected[0].key:undefined);
+  const timeline=conversationId||(history?(await db.whatsAppMessage.aggregate({where:history,_min:{id:true}}))._min.id:null);
+  if (history && !timeline) throw new HttpError(409, '历史会话已变更，请重新打开');
+  if (history && timeline) archive = timeline;
+  const revision=await waRoomRevision(timeline);
   const [chat, customer, task, events, tags, mark, deals, suggestion] = await Promise.all([
-    listWhatsAppMessages(customerId, user, before,conversationId),
+    listWhatsAppMessages(customerId,user,before,conversationId,picked,history,first),
     db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { id: true, name: true, companyName: true, country: true, countryCode: true, city: true,
       whatsapp: true, phone: true, phoneE164: true, language: true, contactTimezone:true, remarkName:true,stage: true, source: true, notes:true, manualFields:true, purchaseType: true, productInterest: true, productModel: true,
       quantity: true, inquiryAt: true, createdAt: true, whatsappOptInStatus: true, owner: { select: { id: true, name: true } },
       aiSummary: true, aiNextAction: true, aiLastAnalyzedAt: true, leadGrade: true, leadGradeReason: true, leadGradeSource: true, leadGradedAt: true,
       invalidReason: true, currency: true, autoTranslate: true } }),
-    db.task.findFirst({ where: { customerId, deletedAt: null, status: { not: 'DONE' } }, orderBy: { dueDate: 'asc' }, select: { id: true, title: true, dueDate: true } }),
+    db.task.findFirst({ where: { customerId, AND:await visibleLegacyTasks(user), status: { not: 'DONE' } }, orderBy: { dueDate: 'asc' }, select: { id: true, title: true, dueDate: true } }),
     db.stageHistory.findMany({ where: { customerId }, orderBy: { changedAt: 'desc' }, take: 4, select: { id: true, fromStage: true, toStage: true, changedAt: true, note: true, changedBy: true } }),
     tagsOf([customerId]),
     db.pendingMark.findUnique({ where: { customerId }, select: { note: true, dueAt: true } }),
@@ -364,16 +366,19 @@ export async function inboxThread(user: Actor, input: unknown) {
   // Who changed the stage: a person's name, or 系统 for message facts and deals recorded automatically.
   const people = new Map((await db.user.findMany({ where: { id: { in: [...new Set(events.map(e => e.changedBy))] } }, select: { id: true, name: true } })).map(u => [u.id, u.name]));
   const stageEvents = events.map(({ changedBy, ...e }) => ({ ...e, by: e.note.startsWith('SYSTEM') ? '系统' : people.get(changedBy) ?? '—' }));
-  const translated = await storedTranslations(chat.messages.map(message => message.id));
+  const translated = await storedTranslations(chat.messages.filter(m=>m.messageType!=='DELETED').map(message => message.id));
   const messages = chat.messages.map(message => ({ id: message.id, direction: message.direction, messageType: message.messageType, content: message.content,
     status: message.status, source: message.source, sentAt: message.sentAt, fileName: message.fileName, mimeType: message.mimeType,
     attachmentMetadata: message.attachmentMetadata, mediaHref: messageMediaHref(message), translation: translated.get(message.id) ?? null }));
   const {notes,manualFields,...visibleCustomer}=customer;
-  return { activeRoom:conversationId,customer: { ...visibleCustomer, purchaseType:effectivePurchase({notes,manualFields,purchaseType:customer.purchaseType}), productInterest:choiceText(customer.productInterest), legacy: isLegacyCustomer(customer), hasDeal: deals > 0 }, nextTask: task, stageEvents, tags: tags.get(customerId) ?? [], pendingMark: mark,
-    gradeSuggestion: suggestion && suggestion.gradeSuggestion && suggestion.gradeSuggestion !== customer.leadGrade ? suggestion : null,
+  const hidden=(await restrictedWaHistory([customerId])).has(customerId);
+  if(hidden){visibleCustomer.aiSummary='';visibleCustomer.aiNextAction='';visibleCustomer.aiLastAnalyzedAt=null;}
+  if(revision!==await waRoomRevision(timeline))throw new HttpError(409,'会话内容已更新，请刷新后重新核对');
+  return { activeRoom:conversationId,archive,customer: { ...visibleCustomer, purchaseType:effectivePurchase({notes,manualFields,purchaseType:customer.purchaseType}), productInterest:choiceText(customer.productInterest), legacy: isLegacyCustomer(customer), hasDeal: deals > 0 }, nextTask: task, stageEvents, tags: tags.get(customerId) ?? [], pendingMark: mark,
+    gradeSuggestion: !hidden && suggestion && suggestion.gradeSuggestion && suggestion.gradeSuggestion !== customer.leadGrade ? suggestion : null,
     messages, nextCursor: chat.nextCursor,
     window: { status: chat.conversationWindowStatus, expiresAt: chat.conversationWindowExpiresAt, lastCustomerMessageAt: chat.lastCustomerMessageAt },
-    sending: { recipient:chat.recipient,configured: chat.configured, businessNumber: chat.providerAccountId,provider:chat.provider, templates: templatesConfigured(), optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
-    // AI drafts, translation and summaries need DeepSeek; the chat shows why when it is missing.
-    ai: { configured: !!process.env.DEEPSEEK_API_KEY?.trim(),scenes:await sceneStates() } };
+    sending: { revision,recipient:chat.recipient,configured: chat.configured, businessNumber:chat.businessNumber,provider:chat.provider, templates:chat.templates,
+      businessKey:chat.businessKey,businessVersion:chat.businessVersion,alias:historyAlias || chat.alias,brand:archiveAccount?.brand || chat.brand,reason:chat.reason, optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
+    ai: await sceneStates().then(scenes=>({configured:scenes.reply_draft,scenes})) };
 }

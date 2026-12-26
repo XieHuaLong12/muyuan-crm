@@ -7,7 +7,8 @@ import { lockCustomer } from '../contact-identity-service';
 import { addFollowUpInTx, patchCustomerFactsInTx } from '../customer-service';
 import { tagCustomerInTx, tagsOf } from '../customer-tag-service';
 import { moveCustomerStageInTx } from '../bos-crm-service';
-import { createTaskInTx, taskScope, updateTaskInTx } from '../task-service';
+import { visibleLegacyTasks } from '../wa-legacy-visibility';
+import { createTaskInTx, updateTaskInTx } from '../task-service';
 import { syncCustomerWorkflow } from '../workflow-service';
 import { reviewDraftInTx } from '../daily-review-service';
 import { asPlan, changed, distinct, epoch, type Plan, unavailable } from './actions-plan-service';
@@ -34,7 +35,7 @@ export async function checkRows(tx:Tx,user:Actor,plans:Plan[]) {
   const linkedTags=await tagsOf(tagTargets,tx);
   const customers=ids.length?await tx.customer.findMany({where:{id:{in:ids},...scope(user)},select:{id:true,updatedAt:true,quantity:true,
     purchaseType:true,language:true,country:true,city:true,productModel:true,productInterest:true,purchaseTimeline:true,notes:true}}):[];
-  const tasks=taskIds.length?await tx.task.findMany({where:{...taskScope(user),id:{in:taskIds}},include:{reminders:true}}):[];
+  const tasks=taskIds.length?await tx.task.findMany({where:{...await visibleLegacyTasks(user,tx),id:{in:taskIds}},include:{reminders:true}}):[];
   const logs=logIds.length?await tx.personalWorkLog.findMany({where:{id:{in:logIds},ownerId:user.id,archivedAt:null}}):[];
   const proofs=proofIds.length?await tx.assistantTagProof.findMany({where:{itemId:{in:proofIds}},include:{link:{select:{tag:{select:{name:true}}}}}}):[];
   if(customers.length!==ids.length || tasks.length!==taskIds.length || logs.length!==logIds.length) throw unavailable();

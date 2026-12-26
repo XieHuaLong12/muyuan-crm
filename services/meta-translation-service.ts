@@ -17,7 +17,7 @@ export async function saveTranslationSettings(input:unknown){
  return translationSettings();
 }
 export async function translator(){
- const setting=await db.translationSetting.findUnique({where:{id:'meta'}});
+ const setting=process.env.CRM_BLOCK_EXTERNAL==='1'?null:await db.translationSetting.findUnique({where:{id:'meta'}});
  const cache=new Map<string,Promise<{text:string;pending:boolean}>>();
  const translate=(value:string,protectedValues:string[]=[])=>{
   if(!value)return Promise.resolve({text:'',pending:false});

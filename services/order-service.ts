@@ -1,3 +1,4 @@
+import {quoteResults} from './crm-quote-result-service';
 import { freezeOrderAttribution, type DealTimeSource } from './order-attribution-service';
 import { hideClickId } from './ctwa-attribution-service';
 import { quotationAmount } from '@/lib/quotation-amount';
@@ -210,12 +211,13 @@ export async function orderDetail(user: Actor, id: string) {
   const { timezone } = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true } });
 
   const quotations = await db.quotation.findMany({
-    where: { customerId: order.customerId },
+    where: { customerId: order.customerId, customer:scope(user) },
     orderBy: { createdAt: 'desc' },
     take: 10,
-    select: { id: true, quoteNumber: true, product: true, quantity: true, unitPrice: true, totalAmount: true, currency: true, status: true, sentAt: true, createdAt: true },
+    select: { id: true, quoteNumber: true, product: true, quantity: true, unitPrice: true, totalAmount: true, currency: true, status: true, sentAt: true, createdAt: true,updatedAt:true,validUntil:true },
   });
 
+  const results=await quoteResults(quotations,timezone);
   hideClickId(order.attribution?.snapshot);
   return {
     id: order.id,
@@ -249,9 +251,9 @@ export async function orderDetail(user: Actor, id: string) {
           quantity: order.deal.quantity,
         }
       : null,
-    attribution: order.attribution,
+    attribution: user.role==='ADMIN'?order.attribution:null,
     quotations: quotations.map(q => ({
-      id: q.id,
+      id: q.id,outcomeLabel:results.get(q.id)!.label,
       quoteNumber: q.quoteNumber,
       product: q.product,
       quantity: q.quantity,

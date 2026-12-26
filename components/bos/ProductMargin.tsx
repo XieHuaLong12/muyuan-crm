@@ -225,7 +225,7 @@ export function ProductMargin({ data }: { data: MarginData }) {
           {rows.map(item => (
             <tr key={item.variantId} className={item.isLowMargin ? 'bos-row-review' : undefined}>
               <td>
-                <Link href={`/products/${item.productId}`}><strong>{item.model}</strong></Link>
+                <Link prefetch={false} href={`/products/${item.productId}`}><strong>{item.model}</strong></Link>
                 <small>{item.size}{item.label ? ` · ${item.label}` : ''}</small>
                 <small>{item.sku}</small>
               </td>

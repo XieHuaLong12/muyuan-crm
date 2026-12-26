@@ -133,7 +133,7 @@ export function FreightLibrary({ initialRates, isAdmin, fx }: { initialRates: Fr
         </div>
         {message && <p className="bos-quote-message" role="status">{message}</p>}
         {!editing && error && <p className="bos-sales-error" role="alert">{error}</p>}
-        <Table caption="运费库" headings={['目的国', '方式 / 条款', '运价', '计费规则', '时效', '备注', ...(isAdmin ? ['操作'] : [])]}>
+        {shown.length > 0 && <Table caption="运费库" headings={['目的国', '方式 / 条款', '运价', '计费规则', '时效', '备注', ...(isAdmin ? ['操作'] : [])]}>
           {shown.map(rate => {
             const basis = FREIGHT_BASIS_LABELS[rate.basis];
             return (
@@ -162,7 +162,7 @@ export function FreightLibrary({ initialRates, isAdmin, fx }: { initialRates: Fr
               </tr>
             );
           })}
-        </Table>
+        </Table>}
         {!shown.length && (filter === 'ACTIVE'
           ? <EmptyState title="还没有运价" description={isAdmin ? '点右上角「新增运价」，例如 法国 · 海运 DDP · 22 CNY/kg，或 印度 · 海运 DDP · 550 USD/CBM。' : '运费库由管理员维护，添加后报价时会自动出现。'} action={isAdmin ? <Button variant="primary" onClick={() => open('new')}><Plus size={15} /> 新增运价</Button> : undefined} />
           : <EmptyState title="没有归档的运价" description="归档的运价不会出现在报价里，可随时恢复。" />)}

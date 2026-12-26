@@ -1,3 +1,5 @@
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import { sceneStates } from './ai/gateway';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
@@ -56,11 +58,12 @@ const loadScripts = (client: Tx | typeof db) => client.outreachScript.findMany({
   content: true, status: true, templateName: true, buttonQualities: true, firstSentAt: true }, orderBy: { code: 'asc' } });
 
 async function loadMessages(client: Tx | typeof db, customerId: string) {
-  const rows = await client.whatsAppMessage.findMany({ where: { customerId, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
+  const allowed=await allowedWaMessages(client);
+  const rows = await client.whatsAppMessage.findMany({ where: { ...allowed,customerId, direction: { in: ['INBOUND', 'OUTBOUND'] }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
     select: { id: true, direction: true, sentAt: true, content: true, messageType: true, requestId: true, sentById: true, source: true, providerAccountId: true },
     orderBy: [{ sentAt: 'asc' }, { id: 'asc' }] });
   const templates = rows.filter(r => r.messageType.toUpperCase() === 'TEMPLATE').map(r => r.id);
-  const raws = templates.length ? await client.whatsAppMessage.findMany({ where: { id: { in: templates } }, select: { id: true, raw: true } }) : [];
+  const raws = templates.length ? await client.whatsAppMessage.findMany({ where: { ...allowed,id: { in: templates } }, select: { id: true, raw: true } }) : [];
   const names = new Map(raws.map(r => {
     try { return [r.id, String((JSON.parse(r.raw) as { template?: { name?: unknown } }).template?.name ?? '') || null] as const; } catch { return [r.id, null] as const; }
   }));
@@ -136,7 +139,7 @@ export type Reconciled = { state: string; next: Position | ''; cycle: number; ne
  */
 async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { config: OutreachConfig; startedAt: Date; states:Awaited<ReturnType<typeof sceneStates>> }): Promise<Reconciled | null> {
   await lockCustomer(tx, customerId);
-  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true, name: true, ownerId: true, leadGrade: true, ...languageFields, stage: true,
+  const customer = await tx.customer.findUnique({ where: { ...await visibleWaHistory(tx),id: customerId }, select: { id: true, name: true, ownerId: true, leadGrade: true, ...languageFields, productInterest: true, historyState: true, stage: true,
     deletedAt: true, createdAt: true, inquiryAt: true, updatedAt: true, whatsappOptInStatus: true, outreachState: true, outreachNext: true, outreachDueAt: true, replyScriptCode: true, bestReplyQuality: true } });
   if (!customer || customer.deletedAt) return null;
   const { config, startedAt } = setup;
@@ -200,6 +203,22 @@ async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { confi
       ? await tx.outreachTouch.update({ where: { id: stored.id }, data: { ...derived, ...resolution, ...(stored.judgeStatus === 'VOID' ? { judgeStatus: stored.humanEdited ? 'DONE' : 'PENDING' } : {}) } })
       : await tx.outreachTouch.create({ data: { groupKey: touch.key, customerId, ...derived, ...(resolution as { judgeStatus: string }) } });
     if (row.scriptId) lockScripts.add(row.scriptId);
+    // Capture once while the existing customer lock is held. Never backfill a historical touch
+    // with today's country, product or campaign, or move an exposure after a later correction.
+    if(!stored && row.code==='T0' && row.cycle===0 && !customer.historyState && row.sentAt<=now){
+      const lead=await tx.customerLeadAttribution.findFirst({
+        where:{customerId,status:'MATCHED',occurredAt:{lte:row.sentAt}},
+        orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],select:{id:true,adId:true},
+      });
+      await tx.outreachExposure.createMany({skipDuplicates:true,data:[{
+        customerId,groupKey:row.groupKey,firstAt:row.sentAt,recordedAt:now,
+        assignedAt:assignment?.assignedAt,assignedScriptId:assignment?.scriptId,
+        assignedCode:scripts.find(s=>s.id===assignment?.scriptId)?.code,
+        observedScriptId:row.scriptId,observedCode:scripts.find(s=>s.id===row.scriptId)?.code,
+        matchType:row.matchType,grade:row.grade,language:row.language,channel:row.channel,
+        country:customer.country,product:customer.productInterest,leadAttributionId:lead?.id,adId:lead?.adId,
+      }]});
+    }
     if (assignment && assignment.touchId !== row.id) await tx.outreachAssignment.update({ where: { id: assignment.id }, data: { touchId: row.id } });
     // (NOT x in SQL skips NULL, so an unlinked reply is matched explicitly.)
     if (reply) await tx.outreachReply.updateMany({ where: { id: reply.id, OR: [{ touchId: null }, { touchId: { not: row.id } }] }, data: { touchId: row.id } });
@@ -332,14 +351,15 @@ export async function outreachAfterSend(customerId: string) {
 export async function outreachSweep(limit = 40, now = new Date()) {
   await outreachSetup();
   const staleClaim = new Date(now.getTime() - STALE_CLAIM_MS);
+  const visible=await visibleWaHistory();
   const pendingWhere = { judgeStatus: 'PENDING', OR: [{ judgedAt: null }, { judgedAt: { lt: staleClaim } }] };
   // 新客户 only; 旧客户 are visited once more while they still hold an open follow-up task, which closes it.
   const [due, touches, replies, never, leftover] = await Promise.all([
-    db.customer.findMany({ where: { AND: [currentCustomers, { deletedAt: null, outreachDueAt: { lte: now } }] }, select: { id: true }, orderBy: { outreachDueAt: 'asc' }, take: limit }),
-    db.outreachTouch.findMany({ where: { ...pendingWhere, customer: currentCustomers }, select: { customerId: true }, distinct: ['customerId'], take: limit }),
-    db.outreachReply.findMany({ where: { ...pendingWhere, customer: currentCustomers }, select: { customerId: true }, distinct: ['customerId'], take: limit }),
-    db.customer.findMany({ where: { AND: [currentCustomers, { deletedAt: null, outreachState: '' }] }, select: { id: true }, orderBy: { createdAt: 'desc' }, take: limit }),
-    db.customer.findMany({ where: { AND: [legacyCustomers, { deletedAt: null, tasks: { some: { deletedAt: null, status: { not: 'DONE' }, automationKey: { startsWith: 'outreach:' } } } }] },
+    db.customer.findMany({ where: { AND: [currentCustomers,visible, { deletedAt: null, outreachDueAt: { lte: now } }] }, select: { id: true }, orderBy: { outreachDueAt: 'asc' }, take: limit }),
+    db.outreachTouch.findMany({ where: { ...pendingWhere, customer: {AND:[currentCustomers,visible]} }, select: { customerId: true }, distinct: ['customerId'], take: limit }),
+    db.outreachReply.findMany({ where: { ...pendingWhere, customer: {AND:[currentCustomers,visible]} }, select: { customerId: true }, distinct: ['customerId'], take: limit }),
+    db.customer.findMany({ where: { AND: [currentCustomers,visible, { deletedAt: null, outreachState: '' }] }, select: { id: true }, orderBy: { createdAt: 'desc' }, take: limit }),
+    db.customer.findMany({ where: { AND: [legacyCustomers,visible, { deletedAt: null, tasks: { some: { deletedAt: null, status: { not: 'DONE' }, automationKey: { startsWith: 'outreach:' } } } }] },
       select: { id: true }, take: limit }),
   ]);
   const ids = [...new Set([...due.map(c => c.id), ...touches.map(t => t.customerId), ...replies.map(r => r.customerId), ...never.map(c => c.id), ...leftover.map(c => c.id)])].slice(0, limit * 2);
@@ -363,7 +383,7 @@ export async function outreachSendGuard(customerId: string, kind: 'TEMPLATE' | '
   if (customer?.outreachState === 'STOPPED') throw new HttpError(409, '客户已要求停止联系，BOS 不再向这位客户发送主动消息');
   if (kind !== 'TEMPLATE') return;
   const { config } = await outreachSetup();
-  const [{ messages }, replies, scripts] = await Promise.all([loadMessages(db, customerId), db.outreachReply.findMany({ where: { customerId } }), loadScripts(db)]);
+  const [{ messages }, replies, scripts] = await Promise.all([loadMessages(db, customerId), db.outreachReply.findMany({ where: { customerId, customer:await visibleWaHistory() } }), loadScripts(db)]);
   const groups = groupMessages(messages, config.groupMinutes);
   const stored = new Map(replies.map(r => [r.groupKey, r]));
   const d = deriveOutreach(groups, key => { const g = groups.find(x => x.key === key)!; return verdictFor(g, stored.get(key), scripts); }, config, now);

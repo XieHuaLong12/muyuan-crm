@@ -11,13 +11,13 @@ const OPTIONS = [{ key: 'today', label: '今天' }, { key: 'week', label: '本�
 export function PeriodPicker({ basePath, selected, keep = {} }: { basePath: string; selected: { range: string; startKey: string; endKey: string }; keep?: Record<string, string> }) {
   const href = (range: string) => `${basePath}?${new URLSearchParams({ ...keep, range })}`;
   return (
-    <div className="cockpit-filter" aria-label="时间筛选">
+    <div className="cockpit-filter" role="group" aria-label="时间筛选">
       <CalendarDays size={16} />
       <div className="cockpit-filter-links">
         {OPTIONS.map(option => <Link key={option.key} href={href(option.key)} aria-current={selected.range === option.key ? 'page' : undefined}>{option.label}</Link>)}
       </div>
-      <details className="cockpit-custom" open={selected.range === 'custom'}>
-        <summary>自定义</summary>
+      <details className="cockpit-custom" data-current={selected.range==='custom'||undefined}>
+        <summary aria-label={selected.range==='custom'?'自定义 · '+selected.startKey+' 至 '+selected.endKey:'自定义'}>自定义</summary>
         <form action={basePath}>
           {Object.entries(keep).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
           <input type="hidden" name="range" value="custom" />

@@ -115,6 +115,7 @@ export function LeadHistory({
         return (
           <article
             className="lead-history"
+            id={'submission-'+s.id}
             key={s.id}
           >
             <strong>

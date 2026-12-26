@@ -1,7 +1,9 @@
+import { legacyWaRows } from './wa-legacy-visibility';
+import {singleMessageScope} from './inbox-context-service';
 import { runAi } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { Actor } from '@/lib/auth';
+import { Actor,HttpError,scope } from '@/lib/auth';
 import { accessible } from './customer-service';
 
 
@@ -66,15 +68,26 @@ const translated = z.object({ translation: z.string().trim().min(1).max(4000), l
 
 /** The salesperson writes Chinese; the customer reads their own language. The result goes into the input box, not out. */
 export async function translateForCustomer(user: Actor, input: unknown) {
-  const { customerId, text,operationId } = z.object({ operationId:z.string().trim().min(1).max(128).optional(),customerId: z.string().trim().min(1).max(191), text: z.string().trim().min(1, '请先输入要翻译的内容').max(2000) }).parse(input);
+  const { customerId, text,operationId,conversationId } = z.object({conversationId:z.string().min(1).max(191).optional(), operationId:z.string().trim().min(1).max(128).optional(),customerId: z.string().trim().min(1).max(191), text: z.string().trim().min(1, '请先输入要翻译的内容').max(2000) }).parse(input);
 
-  await accessible(customerId, user);
-  const customer = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { language: true, country: true,
-    whatsappMessages: { where: { direction: 'INBOUND' }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 5, select: { content: true } } } });
+  await accessible(customerId,user);
+  const material=async()=>{
+    const room=await singleMessageScope(customerId,user,conversationId);
+    const customer=await db.customer.findFirst({where:{id:customerId,...scope(user)},select:{language:true,country:true,
+      whatsappMessages:{where:{AND:[room,await legacyWaRows(customerId,user)],direction:'INBOUND'},
+        orderBy:[{sentAt:'desc'},{id:'desc'}],take:5,select:{id:true,content:true,source:true,providerAccountId:true,conversationId:true}}}});
+    if(!customer)throw new HttpError(404,'无权读取客户');
+    return customer;
+  };
+  const customer=await material();
+  const recheck=async()=>{
+    if(JSON.stringify(customer)!==JSON.stringify(await material()))throw new HttpError(409,'会话或业务号权限已变化，请重新翻译');
+  };
   const {data:result} = await runAi({scene:'translate_out',actorId:user.id,operationId,systemPrompt:TRANSLATE_PROMPT,context:{
     text, customerLanguage: customer.language, customerCountry: customer.country,
     recentCustomerMessages: customer.whatsappMessages.map(m => m.content.slice(0, 500)).filter(content => content && !/^\[[^\]]*\]$/.test(content)),
-  },parse:value => translated.parse(value),timeoutMs:20000,before:async()=>{await accessible(customerId,user);}});
+  },parse:value => translated.parse(value),timeoutMs:20000,before:recheck});
+  await recheck();
   return { text: result.translation, language: result.language };
 }
 
@@ -83,6 +96,12 @@ const INBOUND_PROMPT = `Translate the customer's WhatsApp message into simplifie
 /** Chinese for a customer's message, when the separate translation service is not set up. */
 export async function translateToChinese(text:string,user:Actor,customerId:string,messageId:string,queuedAt?:Date) {
 
-  const {data:result} = await runAi({scene:'translate_in',actorId:user.id,shared:true,operationId:'translation:'+messageId,queuedAt,systemPrompt:INBOUND_PROMPT,context:{ message: text.slice(0, 4000) },parse:value=> z.object({ translation: z.string().trim().min(1).max(8000) }).parse(value),timeoutMs:20000,before:async()=>{await accessible(customerId,user);}});
+  const recheck=async()=>{
+    const current=await db.whatsAppMessage.findFirst({where:{...await legacyWaRows(customerId,user),id:messageId},select:{content:true}});
+    if(!current||current.content!==text)throw new HttpError(403,'原消息已变化、不可读或业务号已停用');
+  };
+  await recheck();
+  const {data:result} = await runAi({scene:'translate_in',actorId:user.id,shared:true,operationId:'translation:'+messageId,queuedAt,systemPrompt:INBOUND_PROMPT,context:{ message: text.slice(0, 4000) },parse:value=> z.object({ translation: z.string().trim().min(1).max(8000) }).parse(value),timeoutMs:20000,before:recheck});
+  await recheck();
   return result.translation;
 }
