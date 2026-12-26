@@ -49,7 +49,7 @@ function SectionTabs({ path, role }: { path: string; role: string }) {
 
 export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
   const path = usePathname();
-  const page = ({'/customers':'客户管理','/customers/legacy':'旧客户','/analytics/ads':'广告分析','/command-center/customers':'客户分析','/messages':'聊天中心'} as Record<string,string>)[path];
+  const page = ({'/workbench':'今日工作台','/customers':'客户管理','/customers/legacy':'旧客户','/analytics/ads':'广告分析','/command-center/customers':'客户分析','/messages':'聊天中心'} as Record<string,string>)[path];
   const [feed, setFeed] = useState<NotificationFeed>();
   const [error, setError] = useState('');
   const admin = boot.user.role === 'ADMIN';
@@ -90,19 +90,19 @@ export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.
       <Sidebar name={boot.user.name} role={boot.user.role} badges={badges} />
       <div className="bos-main-frame">
         <div className="bos-topbar">
-          <span className="bos-topbar-label">LVANJU　/　{page&&<><strong>{page}</strong>　<small>V3.0</small></>} <span>{!page&&(admin ? '管理员 · 团队经营' : '销售 · 我的工作空间')}</span></span>
+          <span className="bos-topbar-label">LVANJU　/　{page&&<><strong>{page}</strong>　<small>V3.1</small></>} <span>{!page&&(admin ? '管理员 · 团队经营' : '销售 · 我的工作空间')}</span></span>
           {!page&&<form action="/customers"><Search name="q" label={admin ? '搜索团队客户' : '搜索我的客户'} placeholder="搜索客户、公司或联系方式" /></form>}
           {admin && !!counts?.pool && (
             <Link href="/customers?assign=pending" className={`bos-lead-notice${poolLate ? ' is-urgent' : ''}`} title={poolLate ? `最早的线索已等待 ${poolWait} 分钟` : undefined}>
               待分配 {counts.pool}{poolLate && <span className="bos-lead-notice-detail"> · 已等 {poolWait} 分钟</span>}
             </Link>
           )}
-          {admin && !!counts?.pendingFirstContact && (
+          {!page && admin && !!counts?.pendingFirstContact && (
             <Link href="/sales?queue=new" className={`bos-lead-notice${counts.overdueFirstContact ? ' is-urgent' : ''}`}>
               待首联 {counts.pendingFirstContact}{!!counts.overdueFirstContact && <span className="bos-lead-notice-detail"> · 超时 {counts.overdueFirstContact}</span>}
             </Link>
           )}
-          {!admin && !!counts?.today && (
+          {!page && !admin && !!counts?.today && (
             <Link href="/sales" className={`bos-lead-notice${counts.todayOverdue ? ' is-urgent' : ''}`} title="今日工作：待首联、到期跟进和到期待办的客户">
               今日待办 {counts.today}{!!counts.todayOverdue && <span className="bos-lead-notice-detail"> · 超时 {counts.todayOverdue}</span>}
             </Link>

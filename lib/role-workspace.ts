@@ -1,5 +1,5 @@
-/** Administrators land on the work calendar's today view (the operations lead's workbench); sales on today's follow-ups. */
-export const workspaceHome = (role: string) => role === 'ADMIN' ? '/ideas' : '/sales';
+/** The same entry point uses the signed-in user's server-side customer scope. */
+export const workspaceHome = (role: string) => role === 'ADMIN' || role === 'SALES' ? '/workbench' : '/sales';
 
 export type NavIcon = 'workbench' | 'scripts' | 'dashboard' | 'customers' | 'messages' | 'tasks' | 'orders' | 'growth' | 'team' | 'settings' | 'today' | 'products' | 'performance';
 /** A page inside a section. `match` lists the path prefixes that belong to it (defaults to `href`). */
@@ -24,7 +24,8 @@ const customerTabs = [
 ] as const;
 
 const adminSections: readonly NavSection[] = [
-  { href: '/ideas', label: '工作台', icon: 'workbench', tabs: [
+  { href: '/workbench', label: '工作台', icon: 'workbench', tabs: [
+    { href: '/workbench', label: '今日工作' },
     { href: '/ideas', label: '想法墙' },
     ...scriptTabs,
   ] },
@@ -67,7 +68,8 @@ const adminSections: readonly NavSection[] = [
 ];
 
 const salesSections: readonly NavSection[] = [
-  { href: '/sales', label: '今日工作', icon: 'today', badge: 'today', tabs: [
+  { href: '/workbench', label: '今日工作', icon: 'today', tabs: [
+    { href: '/workbench', label: '工作台' },
     { href: '/sales', label: '今日跟进' },
     { href: '/tasks', label: '全部待办' },
     { href: '/ideas', label: '想法墙' },
@@ -96,8 +98,8 @@ export function workspaceNavigation(role: string) {
  * On a phone the navigation is a bar at the bottom of the screen: four sections one tap away under short names, and
  * every other section behind 更多. The sections and their tabs are the sidebar's, so both always lead to the same pages.
  */
-const adminPhoneBar = [['/ideas', '工作台'], ['/messages', '消息'], ['/customers', '客户'], ['/command-center', '数据']] as const;
-const salesPhoneBar = [['/sales', '今日'], ['/messages', '消息'], ['/customers', '客户'], ['/products', '报价']] as const;
+const adminPhoneBar = [['/workbench', '工作台'], ['/messages', '消息'], ['/customers', '客户'], ['/command-center', '数据']] as const;
+const salesPhoneBar = [['/workbench', '今日'], ['/messages', '消息'], ['/customers', '客户'], ['/products', '报价']] as const;
 
 export function phoneNavigation(role: string) {
   const sections = workspaceNavigation(role);

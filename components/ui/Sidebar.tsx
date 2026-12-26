@@ -23,9 +23,9 @@ export function Sidebar({name,role,badges={}}:{name:string;role:string;badges?:N
  const [passwordOpen,setPasswordOpen]=useState(false);
  async function logout(){try{await signOut();router.push('/login');}catch(e){setError((e as Error).message);}}
  const active=activeWorkspaceLink(path,role),isAdmin=role==='ADMIN';
- const hot=[{href:'/customers',label:'客户管理',icon:Users},...(isAdmin?[{href:'/analytics/ads',label:'广告分析',icon:TrendingUp},{href:'/command-center/customers',label:'客户分析',icon:ChartPie}]:[]),{href:'/messages',label:'聊天中心',icon:MessageCircle}];
+ const hot=[{href:'/workbench',label:'今日工作台',icon:CalendarDays},{href:'/customers',label:'客户管理',icon:Users},...(isAdmin?[{href:'/analytics/ads',label:'广告分析',icon:TrendingUp},{href:'/command-center/customers',label:'客户分析',icon:ChartPie}]:[]),{href:'/messages',label:'聊天中心',icon:MessageCircle}];
  const v3=hot.some(v=>v.href===path)||path==='/customers/legacy';
- const links=[{href:'/customers?work=todo',label:'我的待办',icon:ListChecks},{href:'/customers?board=1',label:'销售看板',icon:LayoutDashboard},{href:'/customers?work=star',label:'星标客户',icon:Star},{href:'/customers/legacy',label:'旧客户',icon:Users}];
+ const links=[{href:'/sales',label:'跟进队列',icon:ListChecks},{href:'/ideas',label:'想法墙',icon:MessageSquareQuote},{href:'/customers?board=1',label:'销售看板',icon:LayoutDashboard},{href:'/customers?work=star',label:'星标客户',icon:Star},{href:'/customers/legacy',label:'旧客户',icon:Users}];
  const other=workspaceNavigation(role).filter(item=>!v3||!hot.some(v=>v.href===item.href));
  const dialog=useRef<HTMLDialogElement>(null);
  const [input,setInput]=useState('');

@@ -1,3 +1,5 @@
+> **V3.1 起**，构建和启动均不再执行数据库写入。新版本如带有迁移，请先按 [部署与验收说明](docs/crm-v3/RELEASE-3.1.md) 单独升级数据库。
+
 > 当前 LVANJU BOS 使用 Next.js 15.5 / React 19 / Prisma 6.19 / MySQL。下面的 V1 SQLite 说明保留作历史参考，当前部署请以 [身份链实现与部署报告](docs/IDENTITY_CHAIN.md) 和 `.env.example` 为准。
 
 **[木远 AI 智能工作助手 V1.3](docs/AI_ASSISTANT_V1_3.md)**　登录后用右下角绿色助手或 `/assistant` 查询客户、分析证据、制作画布与导出文件。业务修改与可逆操作都需预览并确认。默认关闭，启用前阅读 [模型及预算管理](docs/AI_MODEL_MANAGEMENT_V1.md)、[工具权限表](docs/AI_ASSISTANT_TOOLS.md) 和 [合并影响分析](docs/AI_ASSISTANT_IMPACT.md)。

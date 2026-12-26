@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { adAccountAliases, latestChecks } from '@/lib/ad-account';
 import { HttpError, requireAdmin, type Actor } from '@/lib/auth';
 import { adDate, adDayCount, shiftAdDate } from '@/lib/ad-dates';
 import { db } from '@/lib/db';
@@ -38,15 +39,17 @@ export async function adHistoryCoverage(input: unknown, user: Actor) {
   const request = await historyWindow(input, user);
   const { accountId, from, to } = request;
   const recordings = await db.metaAdCoverage.findMany({
-    where: { accountId, metricDate: { gte: new Date(from), lte: new Date(to) }, grain: { in: [...grains] } },
-    select: { grain: true, metricDate: true, status: true, rowCount: true, syncedAt: true },
+    where: { accountId: { in: adAccountAliases(accountId) }, metricDate: { gte: new Date(from), lte: new Date(to) }, grain: { in: [...grains] } },
+    select: { accountId: true, grain: true, metricDate: true, status: true, rowCount: true, syncedAt: true },
   });
-  const byDay = new Map(recordings.map(row => [row.metricDate.toISOString().slice(0, 10) + row.grain, row]));
+  const byDay = new Map(grains.flatMap(grain =>
+    [...latestChecks(recordings.filter(r => r.grain === grain)).values()]
+      .map(row => [row.metricDate.toISOString().slice(0, 10) + grain, row] as const)));
   const days = Array.from({ length: adDayCount(from, to) }, (_, i) => {
     const date = shiftAdDate(from, i);
     const results = grains.map(grain => {
       const row = byDay.get(date + grain);
-      return { grain, status: row?.status ?? 'UNKNOWN', rowCount: row?.rowCount ?? null, syncedAt: row?.syncedAt.toISOString() ?? null };
+      return { grain, status: row?.status === 'COMPLETE' ? 'OK' : row?.status ?? 'UNKNOWN', rowCount: row?.rowCount ?? null, syncedAt: row?.syncedAt.toISOString() ?? null };
     });
     return { date, complete: results.every(g => g.status === 'OK'), results };
   });

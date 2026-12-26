@@ -4,8 +4,9 @@
  "private": true,
  "scripts": {
   "dev": "next dev --hostname 127.0.0.1",
-  "build": "prisma generate && node scripts/production-init.mjs && next build",
-  "start": "node scripts/production-init.mjs && next start",
+  "build": "prisma generate && next build",
+  "start": "next start",
+  "db:deploy": "prisma generate && node scripts/production-init.mjs",
   "lint": "eslint .",
   "db:migrate": "prisma migrate dev",
   "db:seed": "node --env-file=.env node_modules/tsx/dist/cli.mjs prisma/seed.ts",

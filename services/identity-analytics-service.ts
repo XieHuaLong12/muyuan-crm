@@ -1,4 +1,5 @@
 import { adAccountKey, adAccountAliases, accountDay, checkedDays, distinctFacts } from '@/lib/ad-account';
+import { accountCoverage } from '@/lib/ad-quality';
 import { runAi, sceneStates } from './ai/gateway';
 import { identityKey } from '@/lib/contact-identity';
 import { Prisma } from '@prisma/client';
@@ -106,20 +107,52 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   const storedMetrics=canUseSpend?await db.adDailyMetric.groupBy({by:['adId','currency','accountId','metricDate'],where:{...account,grain,metricDate:{gte:new Date(`${window.from}T00:00:00Z`),lte:new Date(`${window.to}T00:00:00Z`)},
     ...(q.country?{country:q.country}:{}),...(q.platform!=='ALL'?{platform:q.platform}:{})},_max:{syncedAt:true},_sum:{spend:true,impressions:true,clicks:true,leads:true}}):[];
   const metrics=distinctFacts(storedMetrics);
-  const dimensions=await db.adDimension.findMany({where:{...account,adId:{in:[...new Set([...metrics.map(m=>m.adId),...leads.map(l=>l.adId).filter((v):v is string=>!!v)])]}},take:10001});
+  const scopedDimension = canUseSpend && !!(q.adId || q.campaignId || q.adsetId);
+  const dimensionFilter = {
+    ...(q.adId ? { adId: q.adId } : {}), ...(q.campaignId ? { campaignId: q.campaignId } : {}),
+    ...(q.adsetId ? { adsetId: q.adsetId } : {}),
+  };
+  const dimensions = await db.adDimension.findMany({
+    where: { ...account, OR: [
+      { adId: { in: [...new Set([...metrics.map(m => m.adId), ...leads.flatMap(l => l.adId ? [l.adId] : [])])] } },
+      ...(scopedDimension ? [dimensionFilter] : []),
+    ] },
+    orderBy: [{syncedAt: 'asc'}, {id: 'asc'}], take: 10001,
+  });
   if(dimensions.length>10000||storedMetrics.length>100000)throw new HttpError(400,'范围过大，请选择单个账户或缩短日期');
-  const accountIds=[...new Set([...(q.accountId?[q.accountId]:[]),...metrics.map(m=>m.accountId),...leads.flatMap(l=>l.accountId?[l.accountId]:[])].map(adAccountKey))];
+  // A campaign/ad filter must not inherit gaps from unrelated accounts.
+  // A day with zero returned ads still has coverage, and a failed date can have no facts at all.
+  const dim = new Map(dimensions.map(d => [d.adId, d]));
+  const byAccount = new Map(dimensions.map(d => [JSON.stringify([adAccountKey(d.accountId), d.adId]), d]));
+  const scopedMetrics = metrics.filter(m => {
+    const d = byAccount.get(JSON.stringify([adAccountKey(m.accountId), m.adId]));
+    return (!q.adId || m.adId === q.adId) && (!q.campaignId || d?.campaignId === q.campaignId)
+      && (!q.adsetId || d?.adsetId === q.adsetId) && (!q.creativeId || d?.creativeId === q.creativeId);
+  });
+  const accounts = new Set([...(q.accountId ? [q.accountId] : []), ...scopedMetrics.map(m => m.accountId),
+    ...leads.flatMap(l => l.accountId ? [l.accountId] : [])].map(adAccountKey));
+  if (scopedDimension) {
+    for (const d of byAccount.values()) {
+      if ((!q.adId || d.adId === q.adId) && (!q.campaignId || d.campaignId === q.campaignId)
+          && (!q.adsetId || d.adsetId === q.adsetId)) accounts.add(adAccountKey(d.accountId));
+    }
+  }
+  const allAccounts = !q.accountId && !scopedDimension && grain === 'AD';
   const checks=canUseSpend ? await db.metaAdCoverage.findMany({
-    where:{...calendar,accountId:{in:accountIds.flatMap(adAccountAliases)},grain},
+    where:{...calendar,...(allAccounts ? {} : {accountId:{in:[...accounts].flatMap(adAccountAliases)}}),grain},
     select:{accountId:true,status:true,metricDate:true,syncedAt:true},
   }) : [];
+  for (const row of checks) accounts.add(adAccountKey(row.accountId));
+  const accountIds = [...accounts];
+  if (canUseSpend && accountIds.length * window.days > 100000) throw new HttpError(400, '范围过大，请选择单个账户或缩短日期');
+  const coverageByAccount = canUseSpend ? accountCoverage(accountIds, checks, window.from, window.days) : [];
   const knownDays=checkedDays(checks);
   const confirmed=knownDays.size;
   const expected=canUseSpend ? accountIds.length*window.days : 0;
   const incomplete=confirmed<expected;
   const lastConfirmedDate=[...knownDays.values()].map(c=>c.metricDate.toISOString().slice(0,10)).sort().at(-1)??null;
   const daily=new Map<string,Prisma.Decimal>();
-  const dim=new Map(dimensions.map(d=>[d.adId,d]));
+
   const grouping=(v:{adId:string|null;campaignId?:string|null;adsetId?:string|null;creativeId?:string|null})=>{
     const ad=v.adId?dim.get(v.adId):null;
     return q.group==='campaign'?v.campaignId||ad?.campaignId||'UNATTRIBUTED':q.group==='adset'?v.adsetId||ad?.adsetId||'UNATTRIBUTED':q.group==='creative'?v.creativeId||'UNKNOWN_CREATIVE':v.adId||'UNATTRIBUTED';
@@ -144,7 +177,8 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   };
   // Match the actual ad before grouping: another ad in the same campaign can have a different currency.
   const spendByAd = new Map<string, Map<string, Row>>();
-  for(const m of metrics){const d=dim.get(m.adId);if(q.adId&&m.adId!==q.adId||q.campaignId&&d?.campaignId!==q.campaignId||q.adsetId&&d?.adsetId!==q.adsetId||q.creativeId&&d?.creativeId!==q.creativeId)continue;
+  for (const m of scopedMetrics) {
+    const d = byAccount.get(JSON.stringify([adAccountKey(m.accountId), m.adId]));
     const g=grouping({...d,adId:m.adId,creativeId:q.group==='creative'?d?.creativeId:null});
     const name=q.group==='campaign'?d?.campaignName:q.group==='adset'?d?.adsetName:q.group==='creative'?d?.creativeName:d?.adName;
     const row = get(g, m.currency, name || '');
@@ -164,7 +198,21 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     const currencies = adId ? spendByAd.get(adId) : null;
     return currencies?.size === 1 ? currencies.keys().next().value ?? null : null;
   };
-  for(const lead of leads)get(grouping(lead),currencyFor(lead.adId),q.group==='campaign'?lead.campaignName||'':q.group==='adset'?lead.adsetName||'':q.group==='creative'?lead.creativeName||'':lead.adName||'').leads++;
+  const touches = new Map<string, { day: string; ad: string; channel: string; group: string;
+    currency: string | null; selected: boolean }[]>();
+  for (const lead of leads) {
+    const group = grouping(lead);
+    const currency = currencyFor(lead.adId);
+    get(group, currency, q.group === 'campaign' ? lead.campaignName || '' : q.group === 'adset' ? lead.adsetName || ''
+      : q.group === 'creative' ? lead.creativeName || '' : lead.adName || '').leads++;
+    if (!lead.customerId) continue;
+    const list = touches.get(lead.customerId) ?? [];
+    const channel = lead.source === 'CTWA' ? 'WhatsApp' : /^(facebook|fb)$/i.test(lead.platform || '') ? 'Facebook'
+      : /^(instagram|ig)$/i.test(lead.platform || '') ? 'Instagram' : '未知';
+    list.push({ day: dayKey(lead.occurredAt!, window.timezone), ad: lead.adName || lead.adId || '未归因',
+      channel, group, currency, selected: cohort.get(lead.customerId)?.id === lead.id });
+    touches.set(lead.customerId, list);
+  }
   for(const [customerId,lead] of cohort){const row=get(grouping(lead),currencyFor(lead.adId));const c=lead.customer!;row.customers.add(customerId);row.customerIds.push(customerId);
     if(c.contactedAt||c.firstContactAt||c.manualContactAt)row.contacted.add(customerId);if(c.firstReplyAt)row.replied.add(customerId);if(isQualified(c))row.qualified.add(customerId);
     const final=c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;
@@ -240,8 +288,19 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   });
   const selectedOrders=new Set(result.flatMap(r=>r.orderIds));
   const details=orders.filter(o=>selectedOrders.has(o.id)).map(o=>({id:o.id,orderNo:o.orderNo,customerId:o.customerId,amount:o.deal?.dealAmount.toFixed(2)??null,currency:o.deal?.currency||o.currency,source:o.attribution?.lastLeadKey||'',ad:o.attribution?.adId||'',attributed:o.attribution?.status==='ATTRIBUTED'}));
-  const people=[...cohort].map(([id,l])=>({id,name:l.customer!.name,day:dayKey(l.occurredAt!,window.timezone),channel:l.source==='CTWA'?'WhatsApp':/^(facebook|fb)$/i.test(l.platform||'')?'Facebook':/^(instagram|ig)$/i.test(l.platform||'')?'Instagram':'未知'}));
-  return {people,details,incomplete,confirmed,expected,lastConfirmedDate,daily:Object.fromEntries([...daily].map(([key,amount])=>[key,amount.toNumber()] as const)),rows:result,summaries,qualityCounts,customerTypes,spendStatus:canUseSpend?(spendByAd.size?'AVAILABLE':'NO_SYNCED_DATA'):user.role==='ADMIN'?q.group==='creative'||q.creativeId?'UNAVAILABLE_FOR_CREATIVE_HISTORY':'UNAVAILABLE_FOR_FILTER':'RESTRICTED',cohortCustomers:cohort.size,
+  // Keep customer-level drilldowns outside the aggregate rows sent to the insight model.
+  const people = [...cohort].map(([id, lead]) => {
+    const c = lead.customer!;
+    const row = get(grouping(lead), currencyFor(lead.adId));
+    const history = touches.get(id)!;
+    const touch = history.find(t => t.selected)!;
+    return { id, name: c.name, day: touch.day, channel: touch.channel,
+      acquisition: {
+        history, stage: c.stage, contacted: row.contacted.has(id), replied: row.replied.has(id),
+        qualified: row.qualified.has(id), wholesale: row.wholesale.has(id), quoted: row.quoted.has(id),
+      } };
+  });
+  return {people,details,coverageByAccount,grain,incomplete,confirmed,expected,lastConfirmedDate,daily:Object.fromEntries([...daily].map(([key,amount])=>[key,amount.toNumber()] as const)),rows:result,summaries,qualityCounts,customerTypes,spendStatus:canUseSpend?(spendByAd.size?'AVAILABLE':'NO_SYNCED_DATA'):user.role==='ADMIN'?q.group==='creative'||q.creativeId?'UNAVAILABLE_FOR_CREATIVE_HISTORY':'UNAVAILABLE_FOR_FILTER':'RESTRICTED',cohortCustomers:cohort.size,
     coverage:{ledgerLeads:leads.length,unattributedLeads:leads.filter(l=>!l.adId).length},reportingTimezone:'Meta ad account calendar dates; CRM cohorts use company timezone'};
 }
 
