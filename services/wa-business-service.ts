@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { requireAdmin,scope,HttpError,type Actor } from '@/lib/auth';
 import { gupshupSource } from '@/lib/gupshup';
+import { webAccountForms } from '@/lib/whatsapp-web-sync';
+import { retryTransaction } from '@/lib/transaction-retry';
+import { lockIdentity } from './contact-identity-service';
 
 export const businessKey=(provider:string,account:string)=>createHash('sha256').update(JSON.stringify([provider,account])).digest('hex');
 export const maskAccount=(id:string)=>id?(/^[a-zA-Z]{1,5}$/.test(id)?id:'•••• '+id.slice(-4)):'历史号码待核对';
@@ -18,18 +21,22 @@ export type WaBusiness={
 /** Only already-authorized customer histories are visible. Policies can restrict a number to reading,
  * or revoke it. A disconnected historical room can never borrow a token from another account. */
 export async function waBusinesses(user:Actor,tx:Prisma.TransactionClient=db,lookupOnly=false):Promise<WaBusiness[]>{
-  const [policies,allCloud,histories,archives]=await Promise.all([
+  const [policies,allCloud,histories,archives,webDevices]=await Promise.all([
     tx.inboxBusinessPolicy.findMany(),
     tx.whatsAppIntegration.findMany({select:{id:true,status:true,phoneNumberId:true,verifiedName:true,displayPhoneNumber:true,tokenExpiresAt:true,lastVerifiedAt:true,encryptedAccessToken:true}}),
     tx.whatsAppContact.findMany({where:{customer:scope(user),status:{in:['MANUAL','MATCHED']}},
       distinct:['provider','accountId'],select:{provider:true,accountId:true}}),
     lookupOnly?[]:tx.whatsAppMessage.groupBy({by:['source','providerAccountId'],where:{
       customer:scope(user),conversationId:null,providerAccountId:{not:null},source:{in:['gupshup','cloud_api']}}}),
+    // A bridge with pending records only still needs an administrator's stop control.
+    user.role!=='ADMIN'||lookupOnly?[]:tx.whatsAppSyncToken.findMany({where:{revokedAt:null,expiresAt:{gt:new Date()}},
+      distinct:['accountPhone'],select:{accountPhone:true}}),
   ]);
   const numbers=new Map<string,{provider:string;accountId:string}>();
   function add(provider:string,accountId:string){
     if(accountId)numbers.set(businessKey(provider,accountId),{provider,accountId});
   }
+  webDevices.forEach(r=>add('whatsapp_web',r.accountPhone));
   histories.forEach(r=>add(r.provider,r.accountId));
   archives.forEach(r=>add(r.source,r.providerAccountId||''));
   if(user.role==='ADMIN')policies.forEach(p=>add(p.provider,p.accountId));
@@ -68,9 +75,15 @@ export async function changeWaBusiness(user:Actor,raw:unknown){
   const values={alias:input.alias,brand:input.brand,mode:input.mode,updatedBy:user.id};
   const stale=()=>new HttpError(409,'业务号配置已变化，请重新载入');
   if(account.version!==input.version)throw stale();
-  await db.$transaction(async tx=>{
+  await retryTransaction(()=>db.$transaction(async tx=>{
+    if(provider==='whatsapp_web')await lockIdentity(tx);
     if(input.version===0)await tx.inboxBusinessPolicy.create({data:{key,provider,accountId,...values}});
     else if(!(await tx.inboxBusinessPolicy.updateMany({where:{key,version:input.version},data:{...values,version:{increment:1}}})).count)throw stale();
+    if(provider==='whatsapp_web'&&(input.mode==='REVOKED'||account.mode==='REVOKED')){
+      // Also seal pre-upgrade tokens when restoring a previously disabled bridge.
+      await tx.whatsAppSyncToken.updateMany({where:{accountPhone:{in:webAccountForms(accountId)},revokedAt:null},
+        data:{revokedAt:new Date()}});
+    }
     if(input.mode==='REVOKED'){
       if(provider==='cloud_api')await tx.whatsAppIntegration.updateMany({where:{phoneNumberId:accountId},
         data:{encryptedAccessToken:'',status:'DISCONNECTED',tokenExpiresAt:null,subscribedAt:null}});
@@ -82,7 +95,7 @@ export async function changeWaBusiness(user:Actor,raw:unknown){
     }
     await tx.inboxOperation.create({data:{key:businessKey(key,String(input.version+1)),assetId:key,userId:user.id,threadId:key,
       audience:'INTERNAL',action:'ACCOUNT_POLICY',reference:account.mode+' → '+input.mode,snapshot:key}});
-  }).catch(e=>{if(e?.code==='P2002')throw stale();throw e;});
+  })).catch(e=>{if(e?.code==='P2002')throw stale();throw e;});
   return waProjection(await waBusinesses(user));
 }
 

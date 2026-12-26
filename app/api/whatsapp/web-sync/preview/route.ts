@@ -6,6 +6,6 @@ export async function OPTIONS(req:NextRequest){return handle(async()=>options(re
 export async function POST(req:NextRequest){
   let origin:string;
   try{origin=extensionOrigin(req);}catch{return handle(async()=>{extensionOrigin(req);return ok(null);});}
-  const response=await handle(async()=>{const {device,user}=await authSyncToken(req.headers.get('authorization'));return ok(await previewWebSync(await syncBody(req),user,device.accountPhone));});
+  const response=await handle(async()=>{const {device,user}=await authSyncToken(req.headers.get('authorization'));return ok(await previewWebSync(await syncBody(req),user,device.accountPhone,device.id));});
   return withCors(response,origin);
 }
