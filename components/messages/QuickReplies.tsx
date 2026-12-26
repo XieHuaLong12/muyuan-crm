@@ -23,7 +23,7 @@ function Preview({ text, values }: { text: string; values: { customer: string; m
  * A click, or ↑↓ and Enter, fills the input box in the customer's language — it is never sent from here.
  */
 export const QuickRepliesPanel = forwardRef<QuickRepliesHandle, {
-  customerId?:string;preferred?:string; query: string | null; canChat: boolean; onPick: (reply: FilledReply) => void; onClose: () => void;
+  customerId?:string;preferred?:string; query: string | null; canChat: boolean; onPick: (reply: FilledReply) => boolean; onClose: () => void;
 }>(function QuickRepliesPanel({ customerId,preferred, query, canChat, onPick, onClose }, ref) {
   const [list, setList] = useState<List>();
   const [error, setError] = useState('');
@@ -45,8 +45,8 @@ export const QuickRepliesPanel = forwardRef<QuickRepliesHandle, {
 
   function pick(reply: Reply) {
     const chosen = replyFor(reply, language);
-    onPick({ text: fillVariables(chosen.text, values), zh: fillVariables(reply.zh, values), language: chosen.language, missing: chosen.missing });
-    void api(`quick-replies/${reply.id}/use`, 'POST').catch(() => undefined);
+    const inserted=onPick({ text: fillVariables(chosen.text, values), zh: fillVariables(reply.zh, values), language: chosen.language, missing: chosen.missing });
+    if(inserted)void api(`quick-replies/${reply.id}/use`, 'POST').catch(() => undefined);
   }
   /** ↑↓ move, Enter fills, Esc closes. Enter never falls through to sending, even before the list has loaded. */
   function key(e: KeyboardEvent<HTMLElement>) {

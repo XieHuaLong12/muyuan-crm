@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next';
 
 // Lets phones install the CRM to the home screen and open it full screen like an app (see docs/MOBILE_APP.md).
-// The colors follow the mobile header (v2 sidebar) and the BOS page background.
+// The home-screen icon and theme colors follow the common CRM shell.
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',

@@ -16,8 +16,8 @@ export function PeriodPicker({ basePath, selected, keep = {} }: { basePath: stri
       <div className="cockpit-filter-links">
         {OPTIONS.map(option => <Link key={option.key} href={href(option.key)} aria-current={selected.range === option.key ? 'page' : undefined}>{option.label}</Link>)}
       </div>
-      <details className="cockpit-custom" open={selected.range === 'custom'}>
-        <summary>自定义</summary>
+      <details className="cockpit-custom" data-current={selected.range==='custom'||undefined}>
+        <summary aria-label={selected.range==='custom'?'自定义 · '+selected.startKey+' 至 '+selected.endKey:'自定义'}>自定义</summary>
         <form action={basePath}>
           {Object.entries(keep).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
           <input type="hidden" name="range" value="custom" />

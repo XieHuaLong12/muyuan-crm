@@ -34,13 +34,13 @@ const tabs={chat:'对话',canvas:'画布',actions:'操作'} as const;
 type Scope='current'|'checked'|'page'|'result'|'none';
 type Tool=keyof typeof READ_TOOLS;
 
-export function AssistantHost({boot}:{boot:Bootstrap}){
+export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>void}){
   const router=useRouter(),url=useSearchParams(),{context,path,name}=useLiveContext();
   const key='bos-assistant:'+boot.user.id,direct=path==='/assistant';
   const [ui,set]=useState<State>(()=>{
     const cached=restore(key),thread=url.get('thread')||undefined,artifact=url.get('artifact')||undefined;
     if(direct&&thread)return {...initial,thread,artifact,mode:'full',tab:artifact?'canvas':'chat'};
-    return direct?{...cached,mode:'full'}:cached;
+    return direct?{...cached,mode:'full'}:onDismiss?{...cached,mode:'side',tab:'chat'}:cached;
   });
   const {mode,tab,thread,artifact,target,node}=ui;
   const admin=boot.user.role==='ADMIN',canvas=!!boot.assistant?.canvas;
@@ -56,6 +56,7 @@ export function AssistantHost({boot}:{boot:Bootstrap}){
   const refresh=()=>bump(i=>i+1);
   const close=()=>{
     if(direct){remember(key,{...ui,mode:'hidden'});router.push('/customers');return;}
+    if(onDismiss){remember(key,{...ui,mode:'hidden'});onDismiss();return;}
     patch({mode:'hidden'});toggle(false);query(undefined);
     requestAnimationFrame(()=>trigger.current?.focus());
   };
@@ -222,8 +223,9 @@ export function AssistantHost({boot}:{boot:Bootstrap}){
   const tools={current:chosen,choose,work,compose,open,canvas,changed};
   if(!active)return <button ref={trigger} type="button" className="ma-launch" aria-label="打开木远智能助手" title="木远智能助手"
     onClick={()=>{select(window.getSelection()?.toString().trim().slice(0,500)||'');patch({tab:'chat'});display('quick');}}><Sparkles size={23}/></button>;
-  const focusTrap=mode==='full'||window.matchMedia('(max-width:760px)').matches;
-  return <section ref={shell} role="dialog" aria-modal={focusTrap} tabIndex={-1} aria-label="木远智能助手"
+  const embedded=direct&&mode==='full';
+  const focusTrap=!embedded&&(mode==='full'||window.matchMedia('(max-width:760px)').matches);
+  return <section ref={shell} role={embedded?'region':'dialog'} aria-modal={focusTrap||undefined} tabIndex={-1} aria-label="木远智能助手"
     onClickCapture={e=>{
       const link=(e.target as Element).closest<HTMLAnchorElement>('a[href^="/"]');
       if(link&&link.target!=='_blank'&&!e.metaKey&&!e.ctrlKey){
@@ -231,7 +233,7 @@ export function AssistantHost({boot}:{boot:Bootstrap}){
         remember(key,next);set(next);
       }
     }}
-    className={'ma-host ma-'+mode+' ma-show-'+tab} style={{'--ma-width':ui.width+'px'} as CSSProperties} onKeyDown={e=>{
+    className={'ma-host ma-'+mode+' ma-show-'+tab+(embedded?' ma-embedded mu-full':'')} style={{'--ma-width':ui.width+'px'} as CSSProperties} onKeyDown={e=>{
       if(e.defaultPrevented||e.nativeEvent.isComposing)return;
       if(e.key==='Escape'){
         if(menu)toggle(false);else if(form)query(undefined);else if(tab!=='chat')patch({tab:'chat'});else close();
@@ -250,7 +252,7 @@ export function AssistantHost({boot}:{boot:Bootstrap}){
       <Button variant="ghost" aria-label="会话历史" aria-expanded={menu} disabled={busy} onClick={()=>toggle(!menu)}><History size={18}/></Button>
       <button type="button" className="ma-title" disabled={busy} onClick={()=>toggle(!menu)}><span>{details?.thread.title==='新对话'?'木远智能助手':details?.thread.title||'木远智能助手'}</span><ChevronDown size={14}/></button>
       <Button variant="ghost" aria-label="新建对话" disabled={busy} onClick={start}><Plus size={18}/></Button>
-      <Button variant="ghost" className="ma-desktop" aria-label={mode==='side'?'收为小窗':'侧边协作'} onClick={()=>{display(mode==='side'?'quick':'side');patch({tab:'chat'});}}>{mode==='side'?<Minimize2 size={17}/>:<PanelRightOpen size={17}/>}</Button>
+      {!embedded&&<Button variant="ghost" className="ma-desktop" aria-label={mode==='side'?'收为小窗':'侧边协作'} onClick={()=>{display(mode==='side'?'quick':'side');patch({tab:'chat'});}}>{mode==='side'?<Minimize2 size={17}/>:<PanelRightOpen size={17}/>}</Button>}
       {mode!=='full'&&<Button variant="ghost" className="ma-desktop" aria-label="全屏工作台" onClick={()=>display('full')}><Maximize2 size={17}/></Button>}
       <Button variant="ghost" aria-label="关闭智能助手" onClick={close}><X size={19}/></Button>
     </header>

@@ -11,5 +11,9 @@ export default async function Page({searchParams}:{searchParams:Promise<Record<s
  // The old "全部客户" queue is the customer list itself.
  if(params.queue==='recent')redirect(params.q?`/customers?q=${encodeURIComponent(params.q)}`:'/customers');
  const parsed=salesQuery.safeParse(params),data=await salesQueue(user,parsed.success?parsed.data:{});
- return <BOSShell boot={boot}><SalesOS data={data} boot={boot}/></BOSShell>;
+ return <BOSShell boot={boot}>
+   {params.access==='restricted'&&<aside role="status" className="mu-access-note">
+     当前账号无权查看该页面，已返回你的跟进队列。如需访问，请联系管理员。
+   </aside>}
+   <SalesOS data={data} boot={boot}/></BOSShell>;
 }

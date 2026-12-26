@@ -290,6 +290,7 @@ export function CrmPanel({
     <small>{fmt(f.followUpAt)}</small><p dir="auto">{f.content}</p>
   </article>):<small>暂无跟进记录</small>;
   const actualRoom=channels.find(r=>r.id===room);
+  const PersonName = full ? 'h1' : 'strong';
   return (
     <section className={'v-panel sales-profile'+(full?' sales-profile-full':'')} aria-label="客户工作档案">
       {!chat && !full && (
@@ -319,7 +320,7 @@ export function CrmPanel({
             {!c.avatarUrl && initials(c.name)}
           </span>
           <div>
-            <strong>{[c.remarkName, c.name].filter(Boolean).join(' · ')} <GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong>
+            <PersonName>{[c.remarkName, c.name].filter(Boolean).join(' · ')} <GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></PersonName>
             <small>{c.companyName || '独立联系人'}</small>
           </div>
           {onStar && (

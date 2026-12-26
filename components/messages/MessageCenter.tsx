@@ -17,6 +17,8 @@ import {platformLabels,platformClass,targetFor,explain,type Rooms,type Room,type
 const filters=['filter','kind','sort','platform','assetId','category','status','ownerId','grades','tagId','brand','group','postId','highIntent','waAfter','socialAfter','page'] as const;
 type FilterName=typeof filters[number];
 const selectedKeys=['social','customer','conversation','archive','businessKey'] as const;
+const viewKeys=filters.filter(key=>!['page','waAfter','socialAfter','postId'].includes(key));
+const clearSelection=Object.fromEntries(selectedKeys.map(k=>[k,undefined]));
 const statusOptions={PENDING:'待回复',UNREAD:'未读',VISITOR:'待建档',DONE:'已处理',IGNORED:'已忽略'};
 function pick<T extends readonly string[]>(params:URLSearchParams|Readonly<URLSearchParams>,keys:T){
   return Object.fromEntries(keys.flatMap(k=>{const v=params.get(k);return v&&v.length<=191?[[k,v]]:[];})) as Partial<Record<T[number],string>>;
@@ -61,6 +63,7 @@ export function MessageCenter(props:CenterProps){
   const [full,showFull]=useState(false),[compact,collapse]=useState(false),[drawer,setDrawer]=useState(false),[phone,setPhone]=useState(false);
   const [profile,showProfile]=useState(true),[now,tick]=useState(Date.now);
   const [showAccounts,openAccounts]=useState(false);
+  const [savedView,setView]=useState<string|null>(null),[viewStatus,viewNote]=useState('');
   const [notice,tell]=useState(''),[retrying,setRetrying]=useState(false);
   const list=useRef<HTMLDivElement>(null),retryFocus=useRef<string|null>(null),lastFetch=useRef('');
   const chosen=selection.social||selection.customer;
@@ -88,7 +91,10 @@ export function MessageCenter(props:CenterProps){
       if(wasSmall!==small)showProfile(!small);
       wasSmall=small;
     };
-    try{collapse(localStorage.getItem(storage+':fold')==='1');}catch{}
+    try{
+      collapse(localStorage.getItem(storage+':fold')==='1');
+      setView(localStorage.getItem(storage+':view'));
+    }catch{}
     resize();window.addEventListener('resize',resize);
     const timer=setInterval(()=>{tick(Date.now());if(!document.hidden)changed();},18000);
     const visible=()=>{if(!document.hidden)changed();};
@@ -114,7 +120,7 @@ export function MessageCenter(props:CenterProps){
         requestAnimationFrame(()=>{
           if(!live||!list.current)return;
           const el=list.current;
-          if(retryFocus.current){
+          if(retryFocus.current&&!location.search.match(/[?&](customer|social)=/)){
             const focus=[...el.querySelectorAll<HTMLElement>('[data-room]')].find(r=>r.dataset.room===retryFocus.current);
             focus?.focus({preventScroll:true});retryFocus.current=null;
           }
@@ -136,34 +142,59 @@ export function MessageCenter(props:CenterProps){
     const url='/messages'+(next.size?'?'+next.toString():'');
     const y=list.current?.scrollTop||0;
     if(push)window.history.replaceState({...window.history.state,miY:y},'',location.href);
-    const nextState={miY:clearPage?0:y,miPrev:push||history.state?.miPrev};
+    const opensRoom=!!(next.get('social')||next.get('customer'));
+    const nextState={miY:clearPage?0:y,miPrev:push||history.state?.miPrev,
+      miRoom:opensRoom&&(push||!!history.state?.miRoom)};
     if(push)window.history.pushState(nextState,'',url);else window.history.replaceState(nextState,'',url);
     if(clearPage&&list.current)list.current.scrollTop=0;
   },[]);
-  const change=(patch:Partial<Record<FilterName,string|undefined>>)=>navigate(patch,false,true);
+  const change=(patch:Partial<Record<FilterName,string|undefined>>)=>{
+    viewNote('');
+    const changesIdentity=['brand','assetId','platform','ownerId','kind','filter','group','postId'].some(k=>k in patch);
+    navigate({...patch,...(changesIdentity?clearSelection:{})},false,true);
+  };
   const selectRoom=useCallback((target:Selection)=>{
     retryFocus.current=target.social||target.conversation||target.archive||target.customer||null;
     if(matchMedia('(max-width:1179px)').matches)showProfile(false);
-    navigate(Object.fromEntries(selectedKeys.map(k=>[k,target[k]])),true);
+    const current=new URLSearchParams(location.search);
+    navigate(Object.fromEntries(selectedKeys.map(k=>[k,target[k]])),!current.has('social')&&!current.has('customer'));
   },[navigate]);
   const close=useCallback(()=>{
-    if(history.state?.miPrev){history.back();return;}
-    navigate(Object.fromEntries(selectedKeys.map(k=>[k,undefined])));
+    if(history.state?.miRoom){history.back();return;}
+    navigate(clearSelection);
   },[navigate]);
   useEffect(()=>{
     if(chosen)return;
     const last=retryFocus.current;
     if(last)requestAnimationFrame(()=>[...list.current?.querySelectorAll<HTMLElement>('[data-room]')||[]].find(r=>r.dataset.room===last)?.focus({preventScroll:true}));
   },[chosen]);
-  const toggleProfile=useCallback(()=>showProfile(v=>!v),[]);
+  // Give the profile drawer its own history entry. A phone back gesture closes one level.
+  useEffect(()=>{
+    const restore=(e:PopStateEvent)=>{
+      if(matchMedia('(max-width:1179px)').matches)showProfile(!!e.state?.miProfile);
+    };
+    window.addEventListener('popstate',restore);
+    return ()=>window.removeEventListener('popstate',restore);
+  },[]);
+  const toggleProfile=useCallback(()=>{
+    if(!drawer){showProfile(v=>!v);return;}
+    if(profile){
+      showProfile(false);
+      if(history.state?.miProfile)history.back();
+    }else{
+      const {miY,miPrev,miRoom}=history.state||{};
+      window.history.pushState({miY,miPrev,miRoom,miProfile:true},'',location.href);
+      showProfile(true);
+    }
+  },[profile,drawer]);
   const toggleFull=useCallback(()=>showFull(v=>!v),[]);
   useEffect(()=>{
     function keys(e:KeyboardEvent){
       if(e.key!=='Escape'||e.defaultPrevented||e.isComposing||document.querySelector('[role=dialog]'))return;
-      if(more)advanced(false);else if(profile&&drawer)showProfile(false);else if(full)showFull(false);else if(chosen&&phone)close();
+      if(more)advanced(false);else if(profile&&drawer)toggleProfile();else if(full)showFull(false);else if(chosen&&phone)close();
     }
     document.addEventListener('keydown',keys);return ()=>document.removeEventListener('keydown',keys);
-  },[more,profile,drawer,full,phone,chosen,close]);
+  },[more,profile,drawer,full,phone,chosen,close,toggleProfile]);
   const post=useCallback((postId:string)=>navigate({postId,kind:'COMMENT',group:'THREAD',social:undefined,customer:undefined,conversation:undefined,
     archive:undefined,businessKey:undefined},true,true),[navigate]);
   async function retry(){
@@ -187,7 +218,28 @@ export function MessageCenter(props:CenterProps){
     change({filter:undefined,status:next.join(',')});
   };
   const reset=()=>{search('');submit('');change(Object.fromEntries(filters.map(k=>[k,undefined])));advanced(false);};
-  const active=(r:Room)=>r.platform==='WHATSAPP'?selection.conversation===r.conversationId||selection.archive===r.archive||(!selection.conversation&&!selection.archive&&r.customerId===selection.customer):selection.social===r.id;
+  const rememberView=()=>{
+    const next=new URLSearchParams();
+    for(const key of viewKeys)if(f[key]&&(admin||key!=='ownerId'))next.set(key,f[key]!);
+    try{
+      localStorage.setItem(storage+':view',next.toString());
+      setView(next.toString());viewNote('已在此设备保存筛选和排序，不保存搜索内容。');
+    }catch{viewNote('此浏览器不允许保存个人视图。');}
+  };
+  const applyView=()=>{
+    const saved=pick(new URLSearchParams(savedView||''),viewKeys);
+    if((saved.assetId&&!accounts.some(a=>a.id===saved.assetId))||(saved.brand&&!brands.includes(saved.brand))||
+        (saved.ownerId&&saved.ownerId!=='mine'&&(!admin||!rooms?.sales.some(r=>r.id===saved.ownerId)))||
+        (saved.filter==='unmatched'&&!admin)){
+      viewNote('原视图的账号、品牌或负责人已不可用，请重新筛选后保存。');return;
+    }
+    search('');submit('');change({...Object.fromEntries(filters.map(k=>[k,undefined])),...saved});advanced(false);
+  };
+  const forgetView=()=>{
+    try{localStorage.removeItem(storage+':view');setView(null);viewNote('已移除保存的视图。');}
+    catch{viewNote('浏览器无法清除视图。');}
+  };
+  const active=(r:Room)=>r.platform==='WHATSAPP'?selection.conversation?selection.conversation===r.conversationId:selection.archive?selection.archive===r.archive:!!selection.customer&&r.customerId===selection.customer:selection.social===r.id;
   const noRows=special?!queue?.pending.length&&!queue?.todo.length&&!queue?.numbers.length:!items.length;
   return <div className={'bos-messages-page mi-inbox'+(full?' mi-full':'')+(chosen?' mi-selected':'')+(hideRail?' mi-fold':'')}>
     <div className="mi-top">
@@ -273,6 +325,10 @@ export function MessageCenter(props:CenterProps){
                 <option value="">全部负责人</option><option value="mine">我负责的</option>
                 {(rooms?.sales||queue?.sales||[]).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>}
               <TagFilter value={f.tagId||''} onChange={tagId=>change({tagId})}/><GradeFilter value={f.grades||''} onChange={grades=>change({grades})}/>
+              <div className="mi-wrap mi-views"><button onClick={rememberView}>{savedView===null?'保存我的视图':'更新我的视图'}</button>
+                {savedView!==null&&<><button onClick={applyView}>应用</button><button onClick={forgetView}>移除</button></>}
+              </div>
+              {viewStatus&&<small role="status">{viewStatus}</small>}
             </div>}
           </>}
         </div>
@@ -288,7 +344,7 @@ export function MessageCenter(props:CenterProps){
           {!loading&&noRows&&!failure&&<div className="mi-note">当前范围暂无记录<button onClick={reset}>查看全部</button></div>}
         </div>
         {(hasNext||page>1)&&<div className="mi-pager"><button disabled={page<2} aria-label="上一页" onClick={()=>history.state?.miPrev?history.back():change({})}><ChevronLeft size={16}/></button>
-          {!hideRail&&<span>第 {page} 页</span>}<button aria-label="下一页" disabled={!hasNext} onClick={()=>{navigate({page:String(page+1),...(special?{}:rooms?.next)},true);if(list.current)list.current.scrollTop=0;}}><ChevronRight size={16}/></button></div>}
+          {!hideRail&&<span>第 {page} 页</span>}<button aria-label="下一页" disabled={!hasNext} onClick={()=>{navigate({...clearSelection,page:String(page+1),...(special?{}:rooms?.next)},true);if(list.current)list.current.scrollTop=0;}}><ChevronRight size={16}/></button></div>}
       </section>
       {chosen?<ChatThread key={JSON.stringify(selection)} {...props} selection={selection} businesses={rooms?.businesses||[]}
         onOpen={selectRoom} onBack={close} onChanged={changed} fullscreen={full} toggleFullscreen={toggleFull}

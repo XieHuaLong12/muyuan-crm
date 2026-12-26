@@ -7,11 +7,12 @@ import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
 import type { WorkspaceHit } from '@/services/workspace-search-service';
 import { NotificationControls } from '@/components/live-notifications';
+import {loginHref} from '@/lib/workspace-return';
 import { BrandMark } from './brand';
 
 type Mode='search'|'create'|'notifications';
 const names={search:'全局搜索',create:'快速新建',notifications:'通知'};
-export function WorkspaceToolbar({boot,path,feed,error}:{boot:Bootstrap;path:string;feed?:NotificationFeed;error:string}){
+export function WorkspaceToolbar({boot,path,feed,error,onAssistant}:{boot:Bootstrap;path:string;feed?:NotificationFeed;error:string;onAssistant:()=>void}){
   const role=boot.user.role,active=activeWorkspace(path,role);
   const dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null);
   const [mode,setMode]=useState<Mode>('search'),[q,setQ]=useState(''),[hits,showHits]=useState<WorkspaceHit[]>([]);
@@ -42,7 +43,7 @@ export function WorkspaceToolbar({boot,path,feed,error}:{boot:Bootstrap;path:str
       try{
         const res=await fetch('/api/workspace/search',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({q:query}),signal:controller.signal});
-        if(res.status===401){window.location.replace('/login');return;}
+        if(res.status===401){window.location.replace(loginHref(location.pathname+location.search));return;}
         const result=await res.json();
         if(!res.ok||!result.success)throw Error(result.error||'搜索未完成');
         if(!controller.signal.aborted)showHits(result.data);
@@ -53,7 +54,10 @@ export function WorkspaceToolbar({boot,path,feed,error}:{boot:Bootstrap;path:str
     return ()=>{controller.abort();clearTimeout(timer);};
   },[query,composing,retry]);
   const commands=mode==='create'?creationActions(role):workspaceCommands(role,boot.aiManagement).filter(t=>t.label.toLowerCase().includes(query));
-  const links=[...hits,...commands.slice(0,query?16:8).map(t=>({...t,kind:mode==='create'?'新建':'前往',hint:''}))];
+  const assistants=mode==='search'&&boot.assistant?.enabled&&query&&'智能助手'.includes(query)?
+    [...(path!=='/assistant'&&!path.startsWith('/messages')?[{href:'/assistant#side',kind:'工具',label:'打开侧边助手',hint:'与当前页面协作'}]:[]),
+      {href:'/assistant',kind:'前往',label:'智能助手',hint:'进入独立工作区'}]:[];
+  const links=[...hits,...assistants,...commands.slice(0,query?16:8).map(t=>({...t,kind:mode==='create'?'新建':'前往',hint:''}))];
   const items=feed?.items??[];
   const parent=active?.section,leaf=active?.tab;
   return <header className="bos-topbar">
@@ -97,7 +101,10 @@ export function WorkspaceToolbar({boot,path,feed,error}:{boot:Bootstrap;path:str
             {failure&&<p role="alert">{failure} <button onClick={()=>again(v=>v+1)}>重试</button></p>}
             {!loading&&!failure&&!links.length&&<p>没有匹配的结果，请更换关键词</p>}
             {links.map((hit,i)=><Link key={hit.href+':'+i} href={hit.href} prefetch={false} data-active={index===i}
-              onMouseMove={()=>select(i)} onClick={()=>dialog.current?.close()}>
+              onMouseMove={()=>select(i)} onClick={e=>{
+                dialog.current?.close();
+                if(hit.href==='/assistant#side'&&!e.metaKey&&!e.ctrlKey){e.preventDefault();onAssistant();}
+              }}>
               <span>{hit.kind}</span><div><strong>{hit.label}</strong>{hit.hint&&<small>{hit.hint}</small>}</div><ChevronRight size={14}/>
             </Link>)}
           </>}

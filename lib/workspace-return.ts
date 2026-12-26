@@ -1,7 +1,7 @@
 /** Do not copy free text, OAuth codes, credentials, or unrelated keys into a login URL. */
-const allowed=new Set(('customer customerId conversation businessKey archive social assetId ownerId platform brand postId group filter kind category status grades tagId highIntent '+
+const allowed=new Set(('customer customerId conversation message businessKey archive social assetId ownerId platform brand postId group filter kind category status grades tagId highIntent '+
   'page sort order direction board period year month from to range view tab account accountId adId currency model reply new section '+
-  'queue mine legacy queueId stage salesId source language waAfter socialAfter').split(' '));
+  'queue mine legacy queueId thread artifact submission stage salesId source language waAfter socialAfter startDate endDate preset grain cohort dimension groupBy attribution currencyCode experiment').split(' '));
 
 export function workspaceReturn(input:string){
   if(input.length>4096||!/^\/(?!\/)/.test(input)||/[\\\r\n\t]/.test(input))return '';

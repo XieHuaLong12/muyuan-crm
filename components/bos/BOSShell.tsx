@@ -34,6 +34,7 @@ function SectionTabs({path,boot}:{path:string;boot:Bootstrap}){
 
 export function BOSShell({boot,children}:{boot:Bootstrap;children:React.ReactNode}){
   const path=usePathname();
+  const [panel,setPanel]=useState('');
   const [feed,setFeed]=useState<NotificationFeed>();
   const [error,setError]=useState('');
   const actor=boot.user.id;
@@ -79,14 +80,18 @@ export function BOSShell({boot,children}:{boot:Bootstrap;children:React.ReactNod
     <SalesHistory actor={actor}/>
     <Sidebar name={boot.user.name} role={boot.user.role} badges={badges}/>
     <div className="bos-main-frame">
-      <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error}/>
+      <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error} onAssistant={()=>setPanel(path)}/>
       <SectionTabs path={path} boot={boot}/>
       <main id="bos-main" className="bos-main" tabIndex={-1}>
         {children}
+        {boot.assistant?.enabled&&path==='/assistant'&&<AssistantHost key={actor} boot={boot}/>}
       </main>
     </div>
     <MobileNav name={boot.user.name} role={boot.user.role} badges={badges}/>
     <LiveNotifications userId={actor} items={feed?.items}/>
-    {boot.assistant?.enabled&&path==='/assistant'&&<AssistantHost key={actor} boot={boot}/>}
+    {boot.assistant?.enabled&&panel===path&&path!=='/assistant'&&<AssistantHost key={actor} boot={boot} onDismiss={()=>{
+      setPanel('');
+      document.querySelector<HTMLButtonElement>('.mu-command-trigger')?.focus();
+    }}/>}
   </div>;
 }

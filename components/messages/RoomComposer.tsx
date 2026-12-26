@@ -154,13 +154,14 @@ export function RoomComposer({channel,scope,controller:p,changed,locate,containe
     {repliesOpen&&<QuickRepliesPanel ref={replies} customerId={scope.audience==='DM'?customerId||undefined:undefined}
       preferred={info?.preference.language||info?.preference.suggested} query={slash&&!closeSlash?slash[1]:null}
       canChat={!blocked} onClose={onClose} onPick={r=>{
-        if(!info)return;
-        if(isPublic&&unsafePublicText(r.text)){fail(unsafePublicText(r.text));onClose();return;}
+        if(!info)return false;
+        if(isPublic&&unsafePublicText(r.text)){fail(unsafePublicText(r.text));onClose();return false;}
         const prior=slash?'':p.value.current.text;
-        if(prior.trim()&&!confirm('常用回复将替换输入框，原稿可以还原。继续？'))return;
+        if(prior.trim()&&!confirm('常用回复将替换输入框，原稿可以还原。继续？'))return false;
         p.update({...p.value.current,text:r.text,kind:'quick',original:prior||r.zh});
         onClose();composer.input.current?.focus();
         if(r.missing)tell('客户语言版本缺失，已填入可用版本，请核对。');
+        return true;
       }}/>}
     {panel==='templates'&&wa&&<TemplatePicker thread={wa} close={onClose} changed={msg=>{tell(msg);changed();}}/>}
     {panel==='materials'&&wa&&<MaterialsPanel customerId={wa.customer.id} timezone={timezone} canChat={!blocked} onClose={onClose}
