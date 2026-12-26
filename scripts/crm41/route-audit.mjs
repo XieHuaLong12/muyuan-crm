@@ -72,10 +72,9 @@ const routes = [
   ['not-found', '/crm41-missing-page'],
   ['offline', '/offline.html'],
 ];
-for (const [from, to] of [...fs.readFileSync('next.config.ts', 'utf8').matchAll(/\['(\/[^']+)', '(\/[^']+)'\]/g)].map((r) => [
-  r[1],
-  r[2],
-]))
+for (const [from, to] of [
+  ...fs.readFileSync('next.config.ts', 'utf8').matchAll(/\['(\/[^']+)', '(\/[^']+)'\]/g),
+].map((r) => [r[1], r[2]]))
   routes.push(['alias-' + from.slice(1).replaceAll('/', '-'), from + '?range=this_month', to]);
 const core = new Set(
   'today inbox customers intake people-analysis expense boards customer room comment social-thread replies products quote-new ad hours social outreach settings assistant'.split(
@@ -139,7 +138,8 @@ async function run(b, role, w) {
           getComputedStyle(e).visibility !== 'hidden' &&
           e.offsetWidth > 0 &&
           e.offsetHeight > 0 &&
-          (!e.closest('details:not([open])') || e.closest('summary')?.parentElement === e.closest('details:not([open])')) &&
+          (!e.closest('details:not([open])') ||
+            e.closest('summary')?.parentElement === e.closest('details:not([open])')) &&
           (typeof e.checkVisibility !== 'function' || e.checkVisibility({ contentVisibilityAuto: true }));
         const top = $('#bos-main'),
           n = performance.getEntriesByType('navigation')[0];
@@ -147,7 +147,9 @@ async function run(b, role, w) {
         const touch = new Map();
         const overlaps = new Set();
         if (innerWidth < 768) {
-          const widgets = vals('button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab]');
+          const widgets = vals(
+            'button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab]',
+          );
           const boxes = [];
           // Only compare visible rectangles. A clipped row in an inner scroller
           // may extend underneath a pinned footer in layout coordinates.
@@ -178,12 +180,14 @@ async function run(b, role, w) {
             const box = visiblePart(el);
             if (box.left < innerWidth && box.right > 0 && box.y < innerHeight && box.bottom > 0) {
               if (getComputedStyle(el).pointerEvents !== 'none') {
-                const cls = (node) => node.localName + '.' + (node.classList[0] || node.parentElement?.classList[0] || '');
+                const cls = (node) =>
+                  node.localName + '.' + (node.classList[0] || node.parentElement?.classList[0] || '');
                 for (const [other, r] of boxes) {
                   if (el.contains(other) || other.contains(el)) continue;
                   const dx = Math.min(box.right, r.right, innerWidth) - Math.max(box.x, r.x, 0);
                   const dy = Math.min(box.bottom, r.bottom, innerHeight) - Math.max(box.y, r.y, 0);
-                  if (dx > 3 && dy > 3) overlaps.add([cls(other), cls(el), Math.round(dx), Math.round(dy)].join(' '));
+                  if (dx > 3 && dy > 3)
+                    overlaps.add([cls(other), cls(el), Math.round(dx), Math.round(dy)].join(' '));
                 }
                 boxes.push([el, box]);
               }
@@ -209,7 +213,9 @@ async function run(b, role, w) {
         }
         const cut = [],
           scroll = [];
-        for (const el of vals('main,main section,main form,main :is(div,nav,article,header,footer,.mi-room),[role=dialog]')) {
+        for (const el of vals(
+          'main,main section,main form,main :is(div,nav,article,header,footer,.mi-room),[role=dialog]',
+        )) {
           if (el.clientWidth === 0 || el.scrollWidth <= el.clientWidth + 3) continue;
           const s = getComputedStyle(el),
             label = (
@@ -225,17 +231,41 @@ async function run(b, role, w) {
           }
           if (s.textOverflow !== 'ellipsis' && s.whiteSpace !== 'nowrap') cut.push(label);
         }
-        const menus = vals('#bos-primary-nav a[aria-current],.bos-mobile-nav [aria-current],.mu-settings[aria-current]');
+        // Print previews retain the paper's layout width. Check rendered edges after the transform.
+        const pageEdges = vals('.bos-quote-scale-inner').map((page) => {
+          const paper = page.getBoundingClientRect();
+          const frame = page.parentElement.getBoundingClientRect();
+          return [
+            paper.left - frame.left,
+            frame.right - paper.right,
+            paper.top - frame.top,
+            frame.bottom - paper.bottom,
+          ].map(Math.round);
+        });
+        // The smallest calendar intentionally uses 8 px of its parent gutters for seven adjacent 44 px targets.
+        const dayEdges = vals('.bos-rec-grid').map((calendar) => {
+          const frame = calendar.getBoundingClientRect();
+          return [frame.left, innerWidth - frame.right, calendar.clientWidth - calendar.scrollWidth].map(
+            Math.round,
+          );
+        });
+        const menus = vals(
+          '#bos-primary-nav a[aria-current],.bos-mobile-nav [aria-current],.mu-settings[aria-current]',
+        );
         const headings = vals('h1').map((el) => el.textContent.slice(0, 44));
         const failed =
           /(Application error|Minified React error|Unhandled Runtime Error|Internal Server Error|This page could not be found|加载出现异常)/.test(
             document.body.innerText,
           );
         return {
+          pageEdges,
+          dayEdges,
           main: all('main').length,
           shell: all('#bos-main').length,
           brand: all('.bos-brand[aria-label="木远 CRM"]').length,
           nav: all('#bos-primary-nav').length,
+          rail: $('.bos-sidebar')?.offsetWidth || 0,
+          navCut: vals('#bos-primary-nav a,.mu-settings').some((el) => el.scrollWidth - el.clientWidth > 3),
           old: all(
             '#bos-main .bos-brand,#bos-main .bos-main,main main,.legacy-shell,.v2-sidebar,.v2-topbar,.workspace>.sidebar',
           ).length,
@@ -254,7 +284,12 @@ async function run(b, role, w) {
           brandText: $('.bos-brand')?.getAttribute('aria-label'),
           title: document.title,
           active: location.pathname,
-          doc: [document.documentElement.scrollWidth, innerWidth, document.documentElement.scrollHeight, innerHeight],
+          doc: [
+            document.documentElement.scrollWidth,
+            innerWidth,
+            document.documentElement.scrollHeight,
+            innerHeight,
+          ],
           scrollTop: top ? [top.clientHeight, top.scrollHeight, top.scrollWidth, top.clientWidth] : [],
           touch: Object.fromEntries(touch),
           overlaps: Array.from(overlaps).slice(0, 12),
@@ -280,15 +315,31 @@ async function run(b, role, w) {
       if (body.failed || body.textLength < 8) reportIssue('载入异常');
       if (
         !special &&
-        (body.main !== 1 || body.shell !== 1 || body.nav !== 1 || body.tools !== 1 || body.brand !== 1 || body.old !== 0)
+        (body.main !== 1 ||
+          body.shell !== 1 ||
+          body.nav !== 1 ||
+          body.tools !== 1 ||
+          body.brand !== 1 ||
+          body.old !== 0)
       )
         reportIssue('页面框架重复或缺失');
       if (!special && !body.title.includes('木远')) reportIssue('页面标题');
+      if (
+        !special &&
+        body.rail !== (body.doc[1] < 768 ? 0 : body.doc[1] <= 1100 ? 60 : body.doc[1] < 1180 ? 208 : 216)
+      )
+        reportIssue('侧栏宽度或折叠状态错误');
+      if (body.navCut) reportIssue('可见导航操作被裁切');
+      if (body.overlaps.length) reportIssue('触控操作遮挡');
+      if (body.pageEdges.some((edges) => edges.some((n) => n < -2))) reportIssue('报价纸张预览超出可视框');
+      if (body.dayEdges.some((edges) => edges.some((n) => n < -1))) reportIssue('复盘日历超出屏幕或未显示全周');
+      if (body.cut.some((label) => label.startsWith('div.my-day-'))) reportIssue('今日队列横向裁切');
       if (body.doc[0] > body.doc[1] + 1) reportIssue('页面横滚');
       if (body.scrollTop[2] > body.scrollTop[3] + 3) reportIssue('主内容横滚');
-      if (!special && (body.toolbarCount !== 1 || body.topbar !== (body.phoneRoom ? 0 : 1))) reportIssue('顶栏丢失或重复');
+      if (!special && (body.toolbarCount !== 1 || body.topbar !== (body.phoneRoom ? 0 : 1)))
+        reportIssue('顶栏丢失或重复');
       if (!special && body.doc[1] !== Math.round(w / scale)) reportIssue('视口被页面撑开');
-      if (!special && body.doc[1] >= 1180 && body.activeAdmin !== (role === 'admin' ? 6 : 4))
+      if (!special && body.doc[1] >= 768 && body.activeAdmin !== (role === 'admin' ? 6 : 4))
         reportIssue('主导航入口数量与权限不符');
       if (body.headings.length > 1) reportIssue('重复 h1');
       if (role === 'sales' && body.sensitive > 0) reportIssue('销售导航越权');
@@ -299,7 +350,8 @@ async function run(b, role, w) {
         reportIssue('旧会话参数丢失');
       if (redirect && role === 'admin' && (!p.url().includes('range=this_month') || !p.url().includes(redirect)))
         reportIssue('重定向参数或归属');
-      if (SNAP === 'all' || (SNAP === 'core' && core.has(id)) || record.issues) await shot(role + '-' + w + '-' + id);
+      if (SNAP === 'all' || (SNAP === 'core' && core.has(id)) || record.issues)
+        await shot(role + '-' + w + '-' + id);
       if (!special) {
         const scrolled = await p.evaluate(() => {
           const el = document.querySelector('#bos-main');
@@ -334,7 +386,17 @@ async function run(b, role, w) {
     results.push(record);
     if (record.issues) {
       breaks.push(record);
-      console.log('CHECK', role, w, id, record.active, record.issues, record.http, record.doc?.slice(0, 2), record.headings);
+      console.log(
+        'CHECK',
+        role,
+        w,
+        id,
+        record.active,
+        record.issues,
+        record.http,
+        record.doc?.slice(0, 2),
+        record.headings,
+      );
     }
     fs.writeFileSync(path.join(out, 'routes.json'), JSON.stringify(results, null, 1));
   }
@@ -351,7 +413,9 @@ await (async () => {
     );
     while (cases.length)
       await Promise.all(
-        cases.splice(0, Math.max(1, Math.min(3, Number(process.env.WORKERS) || 3))).map(([role, w]) => run(b, role, w)),
+        cases
+          .splice(0, Math.max(1, Math.min(3, Number(process.env.WORKERS) || 3)))
+          .map(([role, w]) => run(b, role, w)),
       );
     console.log('checked', results.length, 'flagged', breaks.length);
     if (breaks.length) process.exitCode = 1;

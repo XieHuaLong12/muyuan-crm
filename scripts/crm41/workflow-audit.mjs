@@ -52,10 +52,13 @@ try {
       ),
     );
     assert(!p.url().includes(target.ad));
-    await p.keyboard.press('Escape');
-    await p.keyboard.press('Control+k');
-    await search.waitFor();
-    await input('助手');
+    for (const term of ['Sydney Test', 'Alex', '助手']) {
+      await p.keyboard.press('Escape');
+      await p.keyboard.press('Control+k');
+      await search.waitFor();
+      await input(term);
+      assert.equal(await search.inputValue(), term);
+    }
     await list.getByText('打开侧边助手').click();
     await p.locator('.ma-host.ma-side').waitFor();
     await shot('02-helper');
