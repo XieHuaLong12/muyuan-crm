@@ -52,7 +52,7 @@
   .muyuan .sales-page .bos-page-header {padding-inline:0;gap:10px;}
   .muyuan .sales-page .bos-eyebrow {display:none;}
   .muyuan .sales-page .bos-lead-filter .bos-search {flex:1 1 130px;width:auto;min-width:0;}
-  .muyuan .sales-page .bos-lead-filter select {width:auto;flex:0 0 auto;}
+  .muyuan .sales-page .bos-lead-filter select {width:auto;min-width:0;max-width:104px;flex:0 1 auto;}
   .sales-material-filters input.bos-input {flex-basis:100%;}
   .muyuan .sales-page .bos-quote-action-row .bos-button {white-space:normal;}
   .muyuan .sales-page .bos-quote-savebar {flex-wrap:wrap;gap:8px;}
