@@ -9,7 +9,9 @@ const revoked=(tx:Tx)=>tx.inboxBusinessPolicy.findMany({where:{mode:'REVOKED'},s
 export async function revokedWaMessages(tx:Tx=db):Promise<Prisma.WhatsAppMessageWhereInput|null>{
   const keys=await revoked(tx);
   return keys.length?{OR:[
-    ...keys.map(k=>({source:k.provider,providerAccountId:k.accountId})),
+    // An explicit NOT NULL keeps SQL's three-valued NOT from dropping unrelated
+    // historical records without a provider id. Canonical contacts still apply.
+    ...keys.map(k=>({source:k.provider,providerAccountId:{not:null,equals:k.accountId}})),
     {conversation:{contact:{OR:keys}}},
   ]}:null;
 }
@@ -21,7 +23,7 @@ export async function allowedUnmatched(tx:Tx=db):Promise<Prisma.WhatsAppUnmatche
   const keys=await revoked(tx);
   return keys.length?{NOT:{OR:[
     ...keys.flatMap(k=>[
-      {provider:k.provider,providerAccountId:k.accountId},
+      {provider:k.provider,providerAccountId:{not:null,equals:k.accountId}},
       {provider:k.provider,providerAccountId:null,accountPhone:k.accountId},
     ]),
     {canonicalConversation:{contact:{OR:keys}}},

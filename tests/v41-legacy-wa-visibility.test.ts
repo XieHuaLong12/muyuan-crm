@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { db } from '../lib/db';
 import { identityKey } from '../lib/contact-identity';
+import { legacyWaRows } from '../services/wa-legacy-visibility';
 import { businessKey } from '../services/wa-business-service';
 import { communicationHistory } from '../services/communication-history-service';
 import { taskInsight,actionCenter } from '../services/action-center-service';
@@ -30,7 +31,9 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
     return localAdapter(input,init);
   });
   const marker=randomUUID(),provider='cloud_api',good='active-'+marker,bad='revoked-'+marker;
-  const forbidden='private-'+marker,visible='public-'+marker;
+  // An arbitrary UUID can resemble a telephone number and be redacted in exports.
+  const sentinel=marker.replace(/\d/g,d=>String.fromCharCode(103+Number(d)));
+  const forbidden='private-'+sentinel,visible='public-'+sentinel;
   const ids:string[]=[],threads:string[]=[];
   const actor=await db.user.findUniqueOrThrow({where:{email:'admin@example.com'}});
   const sales=await db.user.findUniqueOrThrow({where:{email:'sales@example.com'}});
@@ -113,6 +116,14 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
     assert.equal((await communicationHistory(actor,{customer:mixed.id,before:wrongOrigin.id})).viewingOlder,false);
     await assert.rejects(communicationHistory(sales,{}),{status:403});
   });
+  await t.test('旧导入记录没有号码时，不能因其他号码停用丢失读取权限',async()=>{
+    const original=await db.whatsAppMessage.create({data:{customerId:mixed.id,source:provider,content:visible,
+      direction:'INBOUND',sentAt:when(8),status:'RECEIVED',raw:'{}',waId:'archive-'+marker}});
+    try{
+      assert.equal(original.providerAccountId,null);
+      assert.equal(await db.whatsAppMessage.count({where:{id:original.id,...await legacyWaRows(mixed.id,actor)}}),1);
+    }finally{await db.whatsAppMessage.delete({where:{id:original.id}});}
+  });
   await t.test('可读会话不会混入原记录停权号或其他客户的正文',async()=>{
     const c=await getConversation(mixed.id,actor,active.id);
     clean(c);assert.equal(c.whatsappMessages.length,2);
@@ -171,7 +182,8 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
     assert.equal(result.sendMap.n,1);
     clean(result);
   });
-  await t.test('旧查询及撤权前真实导出文件按当前权限重新验证，恢复授权后原文件可用',async()=>{
+  await t.test('旧查询及撤权前真实导出文件按当前权限重新验证，恢复授权后原文件可用',async sub=>{
+    sub.after(()=>policy(bad,'REVOKED'));
     await policy(bad,'READ_ONLY');
     const snapshot=await createSnapshot(actor,thread.id,{ids:[mixed.id],filters:{}});
     assert.equal(snapshot.rows[0].evidence,forbidden);
