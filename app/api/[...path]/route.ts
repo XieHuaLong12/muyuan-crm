@@ -12,7 +12,7 @@ import { assignCustomers, saveLeadAssignMode } from '@/services/lead-assignment-
 import { deliverLeadAlertsAfterResponse } from '@/lib/after-response';
 import { createUserAccount, changeOwnPassword, signOutOtherDevices } from '@/services/sales-account-service';
 import { allocateTargets, targetProgress } from '@/services/target-service';
-import { workspaceBootstrap } from '@/services/sales-workspace-service';
+import { workspaceBootstrap, workspaceSettingFields } from '@/services/sales-workspace-service';
 import { batchCustomers, purgeCustomers } from '@/services/customer-batch-service';
 import { previewMeta, commitMeta } from '@/services/meta-import-service';
 import { translationSettings, saveTranslationSettings } from '@/services/meta-translation-service';
@@ -160,7 +160,7 @@ async function route(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     if (resource === 'targets') { const res = await targets(req, id); if (res) return res; }
     if (resource === 'settings' && method === 'PUT' && id === 'lead-assignment') return ok(await saveLeadAssignMode(await req.json(), user));
     if (resource === 'settings' && method === 'PUT' && !id) {
-      return ok(await db.setting.update({ where: { id: 'system' }, data: settingsInput.parse(await req.json()) }));
+      return ok(await db.setting.update({ where: { id: 'system' }, select: workspaceSettingFields, data: settingsInput.parse(await req.json()) }));
     }
     if (resource === 'users' && method === 'POST') return ok(await createUserAccount(await req.json(), user), 201);
     return NextResponse.json({ success: false, error: '接口不存在' }, { status: 404 });

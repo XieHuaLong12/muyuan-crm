@@ -3,7 +3,7 @@
  * It never caches pages or API data: customer data is private and must always be current. It only keeps an
  * offline page for when a page cannot load, and opens the right page when a notification is tapped.
  */
-const CACHE = 'crm-offline-v1';
+const CACHE = 'crm-offline-v41';
 const OFFLINE_URL = '/offline.html';
 
 self.addEventListener('install', event => {
@@ -13,7 +13,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter(name => name !== CACHE).map(name => caches.delete(name)));
+    await Promise.all(names.filter(name => name.startsWith("crm-offline-") && name !== CACHE).map(name => caches.delete(name)));
     // Starts the page request while the worker boots, so pages are not slower than without a worker.
     if (self.registration.navigationPreload) await self.registration.navigationPreload.enable();
     await self.clients.claim();

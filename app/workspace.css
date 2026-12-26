@@ -1,0 +1,141 @@
+/* One shell for operational views, sales tools and compatible deep links. */
+:root {
+  --mu-surface:#fff; --mu-bg:#fafafc; --mu-nav:#f8f9fb; --mu-line:#e8e9ee;
+  --mu-ink:#22242b; --mu-subtle:#606675; --mu-action:#5748c4; --mu-brand:#6155ce;
+  --mu-hover:#f1efff; --mu-soft:#f5f6fa; --mu-focus:#8577ed;
+  --mu-font:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+html,body{font-family:var(--mu-font);background:var(--mu-bg);color:var(--mu-ink)}
+.bos.muyuan {
+  --rail:216px; --side:336px;
+  --bos-primary:var(--mu-ink); --bos-secondary:var(--mu-subtle); --bos-muted:var(--mu-subtle);
+  --bos-green:var(--mu-action); --bos-bg:var(--mu-bg); --bos-border:var(--mu-line);
+  --bos-radius:12px; --bos-shadow:none; --muted:var(--mu-subtle);
+  --primary:var(--mu-action); --green:var(--mu-action); --ink:var(--mu-ink); --line:var(--mu-line);
+  font:14px/1.5 var(--mu-font); font-variant-numeric:tabular-nums; letter-spacing:normal;
+  color:var(--mu-ink); display:flex; height:100dvh;min-width:0;
+}
+.bos.muyuan :focus-visible,.mu-login :focus-visible,.bos-more-sheet :focus-visible{outline:2px solid var(--mu-focus);outline-offset:2px}
+.bos.muyuan .bos-main-frame {flex:1; min-width:0; margin:0}
+.bos.muyuan .bos-sidebar {flex:none;display:flex;flex-direction:column;position:relative;top:auto;width:var(--rail);max-height:100dvh;overflow-y:auto;overflow-x:hidden;}
+.bos.muyuan .bos-sidebar-head{height:64px;align-items:center;padding-inline:6px;margin:0 0 14px;border:0}
+.bos.muyuan .bos-brand{padding:0;color:var(--mu-ink);font-weight:670}
+.bos.muyuan .bos-sidebar-toggle,.bos.muyuan .bos-icon-button {color:var(--mu-subtle);background:transparent;border:0;box-shadow:none}
+.bos.muyuan .bos-sidebar-toggle:hover,.bos.muyuan .bos-icon-button:hover{background:var(--mu-hover);color:var(--mu-action)}
+.bos.muyuan .bos-brand-mark,.mu-login .bos-brand-mark{width:31px;height:31px;flex:none;display:grid;place-items:center;background:var(--mu-brand);border-radius:9px;color:#fff}
+.bos-brand-mark svg{height:21px;width:21px}
+.bos.muyuan .bos-nav-group{flex:1;min-height:140px}
+.bos.muyuan .bos-nav-group nav{gap:4px}
+.bos.muyuan .bos-nav-group nav a,.bos.muyuan .mu-settings{
+  display:flex;align-items:center;gap:11px;min-height:41px;padding:8px 12px;white-space:nowrap;
+  font-size:14px;font-weight:460;color:#4d5260;background:transparent;border-radius:8px
+}
+.bos.muyuan .bos-nav-group nav a svg{height:18px;width:18px;color:currentColor}
+.bos.muyuan .bos-nav-group nav a:hover,.bos.muyuan .mu-settings:hover{background:#efeff5;color:var(--mu-action)}
+.bos.muyuan .bos-nav-group nav a[aria-current],.bos.muyuan .mu-settings[aria-current]{background:#eae9fc;color:#5042b6;font-weight:600}
+.bos.muyuan .bos-nav-badge{margin-left:auto;background:var(--mu-surface);color:var(--mu-action);font-size:12px}
+.bos.muyuan .bos-sidebar-bottom{display:grid;gap:10px;position:static;border:0;flex:none}
+.bos.muyuan .bos-account{padding:12px 4px 2px;border-top:1px solid var(--mu-line);border-radius:0}
+.bos.muyuan .bos-account :is(strong,small){color:var(--mu-ink);font-size:13px}
+.bos.muyuan .bos-account small{color:var(--mu-subtle);font-size:12px}
+.bos.muyuan .bos-sidebar.is-collapsed{width:60px;padding-inline:8px}
+.bos.muyuan .is-collapsed .bos-sidebar-head{height:auto;gap:10px;margin:14px 0}
+.bos.muyuan .is-collapsed .bos-brand{padding:0}
+.bos.muyuan .is-collapsed :is(.bos-nav-group nav a,.mu-settings){padding:0;justify-content:center;width:42px}
+.bos.muyuan .is-collapsed :is(.mu-settings>span,.bos-nav-group nav a>span,.bos-account>div){display:none}
+.bos.muyuan .is-collapsed .bos-account{display:flex;flex-direction:column}
+.bos.muyuan .bos-topbar{display:flex;align-items:center;position:relative;background:white;color:var(--mu-ink);height:52px;padding:0 24px;border-bottom:1px solid var(--mu-line);gap:10px;z-index:20;backdrop-filter:none}
+.mu-crumb{display:flex;align-items:center;gap:7px;flex:1;min-width:0;color:var(--mu-subtle);font-size:13px;white-space:nowrap}
+.mu-crumb span{color:var(--mu-ink);font-weight:520;overflow:hidden;text-overflow:ellipsis}
+.mu-crumb svg{flex:none}
+.bos.muyuan .mu-crumb a:hover{color:var(--mu-action)}
+.mu-home{display:none}
+.mu-isolated{display:inline-flex;font-size:12px;color:#8a4d0a;background:#fff4df;padding:3px 7px;border-radius:6px}
+.bos.muyuan .bos-topbar>button,.bos.muyuan .mu-command header button{display:flex;gap:6px;align-items:center;justify-content:center;border:1px solid transparent;border-radius:7px;min-height:34px;background:white;color:var(--mu-subtle);padding:5px 9px;font-size:13px}
+.bos.muyuan .bos-topbar .mu-command-trigger{background:var(--mu-nav);border-color:var(--mu-line);gap:9px;width:clamp(230px,23vw,350px);justify-content:flex-start}
+.mu-command-trigger kbd{margin-left:auto;border:1px solid #dddfe6;border-radius:4px;padding:1px 5px;font:12px var(--mu-font);background:white}
+.bos.muyuan .bos-topbar .mu-new{color:var(--mu-action);border:1px solid #dad7f2;padding-inline:12px}
+.bos.muyuan .bos-topbar>button:hover{background:var(--mu-hover);color:var(--mu-action)}
+.mu-bell{position:relative}
+.mu-bell i{position:absolute;width:8px;height:8px;border-radius:50%;top:4px;right:6px;background:var(--mu-brand);border:1px solid white}
+.bos.muyuan .mu-command{background:white;border:1px solid var(--mu-line);width:min(540px,calc(100vw - 24px));max-height:80dvh;padding:0;overflow:hidden;border-radius:14px;margin:12dvh auto auto;box-shadow:0 16px 54px #1d183d24;color:var(--mu-ink)}
+.mu-command::backdrop{background:#181a343d}
+.mu-command header{display:flex;align-items:center;padding:9px 14px;gap:10px;border-bottom:1px solid var(--mu-line);min-height:54px}
+.mu-command header button{margin-left:auto}
+.mu-command header input{min-width:0;flex:1;background:transparent;border:0;color:var(--mu-ink);padding:7px;outline-offset:0}
+.mu-command-list{overflow:auto;max-height:calc(80dvh - 72px);padding:7px}
+.mu-command-list p{padding:18px;color:var(--mu-subtle)}
+.bos.muyuan .mu-command-list a,.mu-notification-prefs{display:flex;align-items:center;gap:14px;padding:10px 12px;min-height:44px;border-radius:8px;overflow-wrap:anywhere;text-align:left;color:var(--mu-ink)}
+.mu-command-list a>div{min-width:0;flex:1}
+.mu-command-list strong{font-weight:550}
+.mu-command-list :is(small,span){font-size:12px;color:var(--mu-subtle);display:block}
+.mu-command-list span{min-width:58px}
+.mu-command-list a:hover,.mu-command-list a[data-active=true]{background:var(--mu-hover)}
+.mu-notification-prefs>span:first-child{margin-right:auto}
+.bos.muyuan .bos-section-tabs{margin:0;flex:none;display:flex;gap:22px;align-items:stretch;overflow:auto;white-space:nowrap;background:white;padding:0 24px;border-bottom:1px solid var(--mu-line);scrollbar-width:none}
+.bos.muyuan .bos-section-tabs a{display:flex;align-items:center;padding:0 2px;height:44px;font-size:13px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mu-subtle)}
+.bos.muyuan .bos-section-tabs a[aria-current]{color:var(--mu-action);border-color:var(--mu-action);font-weight:570}
+.bos.muyuan .bos-section-tabs a:hover{color:var(--mu-action)}
+.bos.muyuan .bos-main:not(:has(.my-day,.bos-messages-page,.customer-card,.v-report,.mu-full)){padding:22px 24px 48px;display:block}
+.bos.muyuan .bos-main .bos-page-header{gap:16px;margin:0 0 18px;align-items:center;flex-wrap:wrap}
+.bos.muyuan .bos-page-header h1{font:650 23px/1.35 var(--mu-font);letter-spacing:-.3px;color:var(--mu-ink)}
+.bos.muyuan .bos-page-header p{color:var(--mu-subtle);font-size:13px;margin-top:5px;max-width:74ch}
+.bos.muyuan .bos-card{background:white;border:1px solid var(--mu-line);border-radius:12px;box-shadow:none;padding:18px}
+.bos.muyuan .bos-card h2{font-size:16px}
+.bos.muyuan .bos-button,.bos.muyuan a.bos-button,.bos.muyuan .bos-v2-secondary{border:1px solid #dfe0e9;border-radius:8px;min-height:36px;padding:6px 13px;background:white;color:var(--mu-ink);font-size:13px;box-shadow:none}
+.bos.muyuan :is(.bos-button-primary,a.bos-button-primary,.bos-v2-primary,.primary){background:var(--mu-action);color:white;border-color:transparent}
+.bos.muyuan :is(.bos-button-primary,a.bos-button-primary,.bos-v2-primary,.primary):hover{background:#4538a7;color:white}
+.bos.muyuan .bos-table{font-size:13px}
+.bos.muyuan .bos-table th{color:var(--mu-subtle);background:var(--mu-nav);font-size:13px;font-weight:520}
+.bos.muyuan :is(.bos-input,.field input,.field select,.field textarea){border-radius:8px;border-color:#dfe0e9;background:white}
+.bos.muyuan .motion-in,.bos.muyuan .motion-fade{animation:none;opacity:1;transform:none}
+.bos.muyuan .bos-empty{color:var(--mu-subtle);border-radius:12px;box-shadow:none}
+.bos.muyuan .bos-empty-mark{background:var(--mu-hover);color:var(--mu-action)}
+.mu-login,.mu-status{min-height:100dvh;display:grid;place-items:center;padding:20px;background:var(--mu-nav);font:14px/1.55 var(--mu-font)}
+.mu-login form,.mu-status>div{box-sizing:border-box;max-width:100%;width:398px;padding:32px;display:grid;gap:18px;border:1px solid var(--mu-line);border-radius:16px;background:white;box-shadow:0 10px 40px #16133b05}
+.mu-login h1,.mu-status h1{display:flex;gap:10px;align-items:center;font-size:22px;margin:0;font-weight:650}
+.mu-login label{display:grid;gap:6px;color:#45495a}
+.mu-login input{width:100%;min-width:0;border:1px solid #dfe1e9;padding:10px 12px;border-radius:8px;font-size:16px}
+.mu-login button,.mu-status a,.mu-status button{color:white;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:8px;background:var(--mu-action);text-decoration:none;border:none;font:550 14px var(--mu-font)}
+.mu-status p,.mu-login p{margin:0;color:var(--mu-subtle)}
+.mu-login [role=alert]{color:#aa3c2d}
+@media(min-width:768px) and (max-width:1179px){
+  .bos.muyuan .bos-sidebar:not(.is-collapsed){width:clamp(150px,18vw,208px);padding-inline:8px}
+  .bos.muyuan .bos-sidebar .bos-brand{font-size:14px;gap:6px}
+  .bos.muyuan .bos-sidebar .bos-sidebar-head{padding:0;gap:4px}
+  .bos.muyuan .bos-account{flex-wrap:wrap}
+  .bos.muyuan .bos-topbar{padding:0 16px}
+}
+@media(max-width:767px){
+  .bos.bos-v2.muyuan{--bos-phone-bar:calc(58px + env(safe-area-inset-bottom,0px))}
+  .bos.bos-v2.muyuan .bos-sidebar{display:none}
+  .bos.bos-v2.muyuan .bos-main-frame{width:100%;padding-bottom:var(--bos-phone-bar)}
+  .bos.bos-v2.muyuan .bos-main:not(:has(.my-day,.bos-messages-page,.customer-card,.v-report,.mu-full)){padding:16px 12px 28px}
+  .bos.bos-v2.muyuan .bos-topbar{padding:env(safe-area-inset-top,0px) 10px 0 12px;height:calc(50px + env(safe-area-inset-top,0px));gap:1px;background:white}
+  .bos.bos-v2.muyuan .bos-topbar>button,.bos.bos-v2.muyuan .mu-command header button{width:44px;min-height:44px;justify-content:center;background:transparent;border:0;padding:0}
+  .mu-crumb{gap:5px;overflow:hidden}
+  .mu-crumb>.mu-home{display:inline-flex;align-items:center;justify-content:center;min-height:44px}
+  .mu-crumb>span,.mu-crumb>svg{display:none}
+  .bos.muyuan .mu-crumb .bos-brand-mark{height:27px;width:27px}
+  .mu-crumb a{font-size:14px;font-weight:550;color:var(--mu-ink)}
+  .mu-isolated{font-size:11px;margin-right:5px}
+  .bos.bos-v2.muyuan .bos-topbar>button :is(span,kbd){display:none}
+  .bos.bos-v2.muyuan .bos-topbar>button svg{width:19px;height:19px}
+  .mu-command-list span{min-width:40px}
+  .bos.bos-v2.muyuan .bos-section-tabs{padding:0 12px;gap:18px}
+  .bos.bos-v2.muyuan :is(.bos-button,.bos-table button,.bos-actions a,.bos-icon-button){min-height:44px}
+  .bos.bos-v2.muyuan .bos-card{padding:14px}
+  .bos.bos-v2.muyuan .bos-page-header h1{font-size:22px}
+  .bos.bos-v2.muyuan .bos-mobile-nav{background:white;border-top:1px solid var(--mu-line);box-shadow:none}
+  .bos.bos-v2.muyuan .bos-mobile-nav :is(a,button){color:var(--mu-subtle)}
+  .bos.bos-v2.muyuan .bos-mobile-nav :is([aria-current=page],.is-current){color:var(--mu-action);font-weight:600}
+  .bos.bos-v2.muyuan .bos-mobile-nav [aria-current=page] .bos-mobile-nav-icon{background:var(--mu-hover)}
+  .bos-more-sheet,.bos-more-grid a,.bos-more-account,.bos-more-sheet .bos-more-account button{background:var(--mu-nav);color:var(--mu-ink)}
+  .bos-more-grid a svg,.bos-more-avatar{color:var(--mu-action)}
+  .bos-more-account,.bos-more-grid a{background:white;border-color:var(--mu-line)}
+  .bos-more-grid a[aria-current],.bos-more-avatar{background:var(--mu-hover)}
+}
+@media(prefers-reduced-motion:reduce){
+ .muyuan *,.muyuan *::before,.muyuan *::after{animation-duration:0s!important;transition:none!important;scroll-behavior:auto!important}
+}
+@media print{.bos.muyuan{display:block;height:auto;overflow:visible}.bos.muyuan :is(.bos-topbar,.bos-sidebar,.bos-section-tabs,.bos-mobile-nav){display:none}}

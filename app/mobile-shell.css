@@ -1,5 +1,5 @@
 /*
- * The phone layout of the BOS shell (up to 760px). Imported last in app/layout.tsx.
+ * The phone layout of the BOS shell (up to 767px). Imported last in app/layout.tsx.
  * - The sidebar is replaced by a bar fixed to the bottom (components/ui/MobileNav.tsx) with 更多 as a bottom sheet.
  * - The top bar is one compact row that stays in place: search, the lead notices, the notification controls.
  * - Section tabs are a single row that scrolls sideways.
@@ -39,7 +39,7 @@
 @media(prefers-reduced-motion:reduce){.bos-more-sheet{animation:none}}
 @media print{.bos-mobile-nav{display:none!important}}
 
-@media(max-width:760px){
+@media(max-width:767px){
   /* iOS Safari zooms the page when a focused field's text is under 16px. Dialogs live outside .bos, so this is global. */
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select,textarea{font-size:16px!important}
   /* With viewport-fit=cover the page reaches under a landscape notch; keep content clear of it. */

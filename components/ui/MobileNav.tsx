@@ -1,9 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import * as Sheet from '@radix-ui/react-dialog';
-import { Ellipsis, KeyRound, LogOut, X } from 'lucide-react';
+import { Settings,MessageSquareQuote,Ellipsis, KeyRound, LogOut, X } from 'lucide-react';
 import { PasswordDialog } from '@/components/password-dialog';
 import { InstallAppBanner } from '@/components/pwa';
 import { activeWorkspaceLink, phoneNavigation } from '@/lib/role-workspace';
@@ -16,17 +16,17 @@ import { navIcons, signOut, type NavBadges } from './Sidebar';
  */
 export function MobileNav({ name, role, badges = {} }: { name: string; role: string; badges?: NavBadges }) {
   const path = usePathname();
-  const router = useRouter();
+
   const [open, setOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [error, setError] = useState('');
   const { bar, more } = phoneNavigation(role);
   const active = activeWorkspaceLink(path, role);
-  const inMore = more.some(section => section.href === active);
+  const inMore = active==='/settings'||more.some(section => section.href === active);
   // Following a link in the sheet closes it.
   useEffect(() => { setOpen(false); }, [path]);
   async function logout() {
-    try { await signOut(); router.push('/login'); } catch (e) { setError((e as Error).message); }
+    try { await signOut(); } catch (e) { setError((e as Error).message); }
   }
   return (
     <>
@@ -67,6 +67,8 @@ export function MobileNav({ name, role, badges = {} }: { name: string; role: str
                   </Link>
                 );
               })}
+              <Link href="/messages/replies" onClick={()=>setOpen(false)}><MessageSquareQuote size={22}/>常用回复</Link>
+              {role==='ADMIN'&&<Link href="/settings" onClick={()=>setOpen(false)}><Settings size={22}/>设置</Link>}
             </nav>
             <InstallAppBanner inMenu />
             <div className="bos-more-account">
