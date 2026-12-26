@@ -1005,3 +1005,14 @@ body {
   font-size: 12px;
   text-align: center;
 }
+
+/* Inline navigation remains identifiable without a color cue or hover. */
+.bos.muyuan :is(.mu-ad-touch h2 > a[href], .bos-table td:first-child > a[href]:has(> strong)) {
+  color: var(--mu-action);
+  text-decoration-line: underline;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+.bos.muyuan :is(.mu-ad-touch h2 > a[href], .bos-table td:first-child > a[href]:has(> strong)):hover {
+  text-decoration-thickness: 2px;
+}

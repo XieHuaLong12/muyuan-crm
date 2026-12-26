@@ -78,7 +78,7 @@ export function EntryForm({ data, row, refund, done, close }: EditorProps) {
         {saved && <p className="em-warning">费用已入账，凭证尚未确认。可重新选择文件后补传，无需再记一笔。</p>}
         <fieldset disabled={busy || !!saved}>
           {!refund && (
-            <div className="em-chips" aria-label="收支性质">
+            <div className="em-chips" role="group" aria-label="收支性质">
               {['EXPENSE', 'ESTIMATE', 'TOPUP', 'REFUND'].map((type) => (
                 <Button key={type} aria-pressed={kind === type} onClick={() => choose(type)}>
                   {expenseLabel(expenseKinds, type)}

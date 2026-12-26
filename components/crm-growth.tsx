@@ -489,7 +489,7 @@ export function GrowthWorkspace({
   return (
     <section className="sales-intake">
       <div className="sales-intake-bar">
-        <div className="v-tabs" aria-label="获客工具">
+        <div className="v-tabs" role="group" aria-label="获客工具">
           {Object.entries(tabs).map(([k, v]) => (
             <button key={k} aria-pressed={k === tab} onClick={() => change({ tab: k })}>
               {v}

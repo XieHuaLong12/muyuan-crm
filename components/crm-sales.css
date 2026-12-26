@@ -348,7 +348,7 @@
   border: 1px dashed #d9dceb;
   border-radius: 8px;
   margin-top: 8px;
-  color: #72778a;
+  color: var(--mu-subtle, #606675);
 }
 .sales-customers .v-board article {
   gap: 8px;

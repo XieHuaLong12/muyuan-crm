@@ -488,7 +488,7 @@ export function Profiles({stats}:{stats:Stats}){
     {n>0&&view==='funnel'&&<>
       <Block title="从首询到成交" extra={<Switch items={['7 天','30 天','60 天']} selected={days+' 天'} set={v=>setDays(parseInt(v) as ObservationWindow)}/>}>
         <p className="mr-note">{link('已满观察期',selected.mature,selected.mature.length+' 人已满 '+days+' 天')}　{link('观察中',selected.pending,selected.pending.length+' 人观察中')}　{link('首询日期缺失',selected.estimated,selected.estimated.length+' 人缺首询时间')}。各项仅统计已满观察期的人，按实际发生时间独立计算。</p>
-        <div className="v-grid"><table><thead><tr>
+        <div className="v-grid" role="region" aria-label="从首询到成交" tabIndex={0}><table><thead><tr>
           <th>首询后 {days} 天内</th><th>到达人数</th><th>到达率</th><th>耗时中位数</th><th>未见记录</th>
         </tr></thead><tbody>{selected.steps.map(s=>{
           const reached=new Set(s.people.map(c=>c.id));
@@ -514,7 +514,7 @@ export function Profiles({stats}:{stats:Stats}){
         <p className="mr-note">首联按时率 {link('按时首联',onTime,rate(onTime.length,deadline.length))} · {link('已到首联期限或已联系',deadline,onTime.length+' / '+deadline.length+' 人')} · 从分配到首联中位数 {minutes(percentile(deadline.flatMap(c=>c.deadline?.minutes==null?[]:[c.deadline.minutes]),.5))}。只统计有时限且已联系或已超时的 A / B 客户。</p>
       </Block>
       <Block title="来源与转化" extra={<Switch items={['负责人','渠道','国家','等级','首询日期']} selected={qualityGroup} set={setQuality}/>}>
-        <div className="v-grid"><table><thead><tr>{[qualityGroup,'A / B 客户','有效','有效率','已报价','有成交'].map(k=><th key={k}>{k}</th>)}</tr></thead>
+        <div className="v-grid" role="region" aria-label="来源与转化" tabIndex={0}><table><thead><tr>{[qualityGroup,'A / B 客户','有效','有效率','已报价','有成交'].map(k=><th key={k}>{k}</th>)}</tr></thead>
           <tbody>{(qualityGroup==='首询日期'?stats.buckets.map(b=>({label:b.label,items:ab.filter(c=>c.day>=b.start&&c.day<=b.end)})):groups(ab,c=>by(c,qualityGroup))).map(({label,items})=>{
             const ok=items.filter(c=>c.qualified);
             return <tr key={label}><td>{label}</td><td>{link(label,items)}</td><td>{link(label+' · 有效',ok)}</td>
@@ -534,7 +534,7 @@ export function Profiles({stats}:{stats:Stats}){
           {title}<strong>{items.length} 人</strong><small>在本期 {n} 人中查看</small></button>;
       })}</div>
       {!actions.length&&<p className="empty">暂无需要提醒的客户。已登记拒绝、禁联、已有计划或依据不充分者不提示。</p>}
-      {actions.length>0&&<div className="v-grid"><table><thead><tr><th>客户</th><th>时间与依据</th><th>建议动作</th><th>处理</th></tr></thead>
+      {actions.length>0&&<div className="v-grid" role="region" aria-label="跟进建议" tabIndex={0}><table><thead><tr><th>客户</th><th>时间与依据</th><th>建议动作</th><th>处理</th></tr></thead>
         <tbody>{actions.slice((Math.max(1,Math.min(Math.ceil(actions.length/20),Number(params.get('page'))||1))-1)*20).slice(0,20).map(c=>
           <tr key={c.id}><td><button className="mr-link" onClick={()=>list('客户依据',[c],v=>v.action!.reason)}>{c.name}</button></td>
             <td>{c.action!.reason}<small>{dateTimeText(c.action!.at,stats.timezone)}</small></td>
@@ -545,7 +545,7 @@ export function Profiles({stats}:{stats:Stats}){
     </Block>}
     {n>0&&view==='overview'&&<>
       <Block title={'优先处理 · '+todo.length+' 位'} extra={<small>待回复优先，按等待时间排序</small>}>
-        <div className="v-grid"><table><thead><tr>{['需要处理的客户','采购意向','首次来源','当前任务','操作'].map(v=><th key={v}>{v}</th>)}</tr></thead>
+        <div className="v-grid" role="region" aria-label="需要处理的客户" tabIndex={0}><table><thead><tr>{['需要处理的客户','采购意向','首次来源','当前任务','操作'].map(v=><th key={v}>{v}</th>)}</tr></thead>
           <tbody>{todo.slice((page-1)*20,page*20).map(c=><tr key={c.id}>
             <td><Link href={'/customers/'+encodeURIComponent(c.id)} className="v-person"><span>{initials(c.name)}</span>
               <div>{c.name}<small>{c.country}</small></div></Link></td>

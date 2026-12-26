@@ -11,7 +11,7 @@ const OPTIONS = [{ key: 'today', label: '今天' }, { key: 'week', label: '本�
 export function PeriodPicker({ basePath, selected, keep = {} }: { basePath: string; selected: { range: string; startKey: string; endKey: string }; keep?: Record<string, string> }) {
   const href = (range: string) => `${basePath}?${new URLSearchParams({ ...keep, range })}`;
   return (
-    <div className="cockpit-filter" aria-label="时间筛选">
+    <div className="cockpit-filter" role="group" aria-label="时间筛选">
       <CalendarDays size={16} />
       <div className="cockpit-filter-links">
         {OPTIONS.map(option => <Link key={option.key} href={href(option.key)} aria-current={selected.range === option.key ? 'page' : undefined}>{option.label}</Link>)}

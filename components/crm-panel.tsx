@@ -339,7 +339,7 @@ export function CrmPanel({
       </div>
       {chat&&!social&&<small>{actualRoom?actualRoom.phone+' · 我方 '+actualRoom.account:'尚未确定接收业务号'}</small>}
       {headerActions}
-      <div className="v-tabs sales-profile-tabs" aria-label="档案页签">
+      <div className="v-tabs sales-profile-tabs" role="group" aria-label="档案页签">
         {tabs.map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>setTab(t)}>{t}</button>)}
       </div>
       {!form&&warning}

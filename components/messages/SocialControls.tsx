@@ -578,6 +578,7 @@ export function SocialContext({
           {active && (
             <div
               style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', maxHeight: 'min(36vh,300px)', overflowY: 'auto' }}
+              role="group"
               aria-label={active.group === 'REPLIES' ? '子回复' : '同帖其他评论'}
             >
               {active.page.items.map((r) => (

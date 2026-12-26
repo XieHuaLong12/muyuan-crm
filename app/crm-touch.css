@@ -21,6 +21,11 @@
   color: var(--mu-subtle);
 }
 @media screen and (max-width: 767px) {
+  /* Native WebKit menulists shrink min-height to their intrinsic size.
+   * Preserve the platform picker and arrow, including when text is enlarged. */
+  body:has(.bos.muyuan) :is(.bos.muyuan, .dialog-content, [role='dialog']) select:not([multiple], [size]) {
+    height: max(44px, 2.25em);
+  }
   body:has(.bos.muyuan)
     :is(.bos.muyuan, .dialog-content, [role='dialog'])
     :is(

@@ -27,6 +27,12 @@ function bannerWanted() {
 /** Registers the service worker and keeps the install prompt. Mounted once in the root layout. */
 export function PwaSetup() {
   useEffect(() => {
+    // Only opt into viewport resizing on engines with virtual keyboard support.
+    // WebKit reports interactive-widget as an error and instead uses VisualViewport.
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (viewport && 'virtualKeyboard' in navigator && !viewport.content.includes('interactive-widget')) {
+      viewport.content += ', interactive-widget=resizes-content';
+    }
     const keep = (event: Event) => {
       // Elsewhere the browser keeps its own install bar.
       if (!installable()) return;

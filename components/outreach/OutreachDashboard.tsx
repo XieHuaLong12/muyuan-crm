@@ -85,7 +85,7 @@ export function OutreachDashboard({ data }: { data: Data }) {
 
     <Card className="bos-outreach-matrix">
       <div className="bos-wb-section-head"><h2>话术 × 客户等级回复率</h2><small>n 为已有结果的发送数，少于 {data.minSample} 条显示数据不足</small></div>
-      {data.ranking.length ? <div className="bos-table-scroll"><table className="bos-table"><caption className="bos-sr-only">话术按客户等级的回复率</caption>
+      {data.ranking.length ? <div className="bos-table-scroll" role="region" aria-label="话术按客户等级的回复率" tabIndex={0}><table className="bos-table"><caption className="bos-sr-only">话术按客户等级的回复率</caption>
         <thead><tr><th scope="col">话术</th>{data.matrix.map(g => <th scope="col" key={g.grade}>{g.grade} 类{g.merged ? <small>（参考 A+B 合并数据）</small> : ''}</th>)}</tr></thead>
         <tbody>{data.ranking.map(row => <tr key={row.id}><th scope="row">{row.code}</th>
           {data.matrix.map(g => { const cell = g.cells.find(c => c.scriptId === row.id); return <td key={g.grade} className={g.recommended === row.id ? 'is-recommended' : undefined}>
@@ -117,7 +117,7 @@ function ScriptDetail({ content, note, touches, timezone }: { content: string; n
     {note && <p className="bos-wb-muted">版本说明：{note}</p>}
     {touches === undefined || touches === '' ? <p className="bos-wb-muted">正在读取触达记录…</p>
       : typeof touches === 'string' ? <p className="bos-sales-error">{touches}</p>
-      : touches.touches.length ? <div className="bos-table-scroll"><table className="bos-table"><caption className="bos-sr-only">触达记录</caption>
+      : touches.touches.length ? <div className="bos-table-scroll" role="region" aria-label="触达记录" tabIndex={0}><table className="bos-table"><caption className="bos-sr-only">触达记录</caption>
         <thead><tr><th scope="col">客户</th><th scope="col">发送</th><th scope="col">方式</th><th scope="col">匹配</th><th scope="col">等级</th><th scope="col">24h 回复</th></tr></thead>
         <tbody>{touches.touches.map(t => <tr key={t.id}><td><Link href={`/messages?customer=${t.customer.id}`}>{t.customer.name}</Link><small>{t.customer.country}</small></td>
           <td>{dateTime(t.sentAt, timezone)}<small>{t.sender}</small></td><td>{CHANNELS[t.channel as keyof typeof CHANNELS] ?? t.channel}</td>

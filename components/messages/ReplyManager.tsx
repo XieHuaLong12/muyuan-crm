@@ -271,7 +271,7 @@ export function ReplyManager({
           </p>
         )}
         {!editing && notice && <p role="status">{notice}</p>}
-        <div className="qr-list" aria-label="常用回复列表">
+        <div className="qr-list" role="region" aria-label="常用回复列表">
           {shown.map((r) => (
             <div key={r.id} className="qr-row">
               <button

@@ -22,7 +22,7 @@
 .bos-v2-page{min-width:0;animation:bos-v2-enter .42s cubic-bezier(.2,.8,.2,1) both}
 @keyframes bos-v2-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
-.bos-v2-kicker{display:block;font-size:10px;font-weight:700;letter-spacing:.17em;color:#7f9586;text-transform:uppercase;margin-bottom:10px}
+.bos-v2-kicker{display:block;font-size:10px;font-weight:700;letter-spacing:.17em;color:var(--mu-subtle, #606675);text-transform:uppercase;margin-bottom:10px}
 
 .bos-v2-primary,.bos-v2-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:9px 15px;border-radius:12px;white-space:nowrap;font-size:12px;font-weight:650;transition:transform .18s,background .18s}
 .bos-v2-primary{background:#174b3b;color:#fff!important}.bos-v2-primary:hover{background:#25644c;transform:translateY(-1px)}

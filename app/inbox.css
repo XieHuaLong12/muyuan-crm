@@ -1023,8 +1023,8 @@
   z-index: 3;
 }
 .mi-inbox .mi-composer .bos-chat-resize {
-  min-height: 10px;
-  height: 10px;
+  min-height: 24px;
+  height: 24px;
   margin: 0 auto;
   padding: 0;
   font-size: 0;

@@ -14,7 +14,7 @@ import { ReasonDialog } from './forms';
 import { LEAD_GRADES,isLeadGrade } from '@/lib/lead-grade';
 import { CUSTOMER_COLUMNS,DEFAULT_CUSTOMER_COLUMNS,type CustomerColumnKey } from '@/lib/customer-columns';
 /** The ad-form grade, with what it was based on as a tooltip. */
-export function GradeChip({grade,reason,source}:{grade?:string;reason?:string;source?:string}){if(!grade||!isLeadGrade(grade))return null;return <span className={`grade-chip grade-${grade.toLowerCase()}`} title={`${LEAD_GRADES[grade].label}${reason?`：${reason}`:''}${source==='AI'?'（AI 评级）':source==='RULE'?'（按表单规则）':''}`} aria-label={`表单等级 ${LEAD_GRADES[grade].label}`}>{grade}</span>;}
+export function GradeChip({grade,reason,source}:{grade?:string;reason?:string;source?:string}){if(!grade||!isLeadGrade(grade))return null;return <span className={`grade-chip grade-${grade.toLowerCase()}`} title={`${LEAD_GRADES[grade].label}${reason?`：${reason}`:''}${source==='AI'?'（AI 评级）':source==='RULE'?'（按表单规则）':''}`} role="img" aria-label={`表单等级 ${LEAD_GRADES[grade].label}`}>{grade}</span>;}
 export function Badge({stage}:{stage:string}){return <span className={`badge badge-${stage.toLowerCase()}`}>{stages[stage as keyof typeof stages]??stage}</span>;}
 export function Due({date,tz}:{date:string|null;tz:string}){if(!date)return <span className="muted">未安排</span>;const key=dayKey(date,tz),today=dayKey(new Date(),tz),days=Math.round((Date.parse(today)-Date.parse(key))/86400000);return <span className={days>0?'overdue':days===0?'due-today':'muted'}>{days>0?`已超时 ${days} 天`:days===0?'今日跟进':dateText(date,tz)}</span>;}
 /** Minutes or hours a pooled lead has been waiting for an owner. */

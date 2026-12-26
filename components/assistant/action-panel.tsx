@@ -247,7 +247,7 @@ function LivePreview({previewId,initial,onChanged,historical}:PreviewProps){
       </div>
       {!current.inverseOf&&pending&&current.rows.length>1&&<Typography variant="caption">同一客户的操作一起提交，不同客户分别执行。</Typography>}
       {!running&&revocable.length>1&&<Typography variant="caption">{selected.length?'已选 '+targets.length+' 项，将单独生成撤销预览。':'可勾选部分明细撤销。未勾选时按操作类型撤销全部可逆项。'}</Typography>}
-      <div className="aa-details" tabIndex={0} aria-label="逐项变更明细">
+      <div className="aa-details" tabIndex={0} role="region" aria-label="逐项变更明细">
         {current.rows.map(r=><div key={r.id} className="aa-item">
           <div className="aa-row">
             {r.customerId?<Link href={'/customers/'+encodeURIComponent(r.customerId)}>{r.label}</Link>:<strong>{r.label}</strong>}

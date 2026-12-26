@@ -5,6 +5,7 @@ import { db } from '../lib/db';
 import { addDays, blockName, completion, fixedItemsFor, lastFridayOf, monthGrid, rankToday, reviewChanges, reviewStreak, weekday, type ReviewFields } from '../lib/workbench';
 import { createFocus, createItem, deleteFocus, deleteItem, planDay, updateItem, workbench } from '../services/workbench-service';
 import { deleteTestCustomers } from './identity-test-cleanup';
+import { dayIn, dayTitle, timeIn, weekdayOf } from '../components/workbench/shared';
 
 const actorOf = (u: { id: string; name: string; email: string; role: string }) => ({ id: u.id, name: u.name, email: u.email, role: u.role });
 const HOUR = 3_600_000;
@@ -149,4 +150,19 @@ test('workbench is the administrators\' page', async () => {
   await assert.rejects(workbench(sales), (e: { status?: number }) => e.status === 403);
   await assert.rejects(planDay(sales), (e: { status?: number }) => e.status === 403);
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+});
+
+test('V4.1 X20 · review labels share fixed separators and roll to the same local day in WebKit and Node', () => {
+  assert.equal(dayTitle('2026-12-26'), '12月26日 周六');
+  assert.equal(dayTitle('2026-12-27'), '12月27日 周日');
+  assert.equal(weekdayOf('2024-02-29'), '周四');
+  const iso = '2026-12-31T16:00:00Z';
+  assert.equal(dayIn(iso, 'Asia/Shanghai'), '2027-01-01');
+  assert.equal(dayTitle(dayIn(iso, 'Asia/Shanghai')), '1月1日 周五');
+  assert.equal(timeIn(iso, 'Asia/Shanghai'), '00:00');
+  assert.equal(timeIn(null, 'Asia/Shanghai'), '');
+  assert.equal(dayIn(iso, 'America/Los_Angeles'), '2026-12-31');
+  assert.equal(timeIn(iso, 'America/Los_Angeles'), '08:00');
+  assert.equal(timeIn('2026-03-08T06:59:00Z', 'America/New_York'), '01:59');
+  assert.equal(timeIn('2026-03-08T07:00:00Z', 'America/New_York'), '03:00');
 });

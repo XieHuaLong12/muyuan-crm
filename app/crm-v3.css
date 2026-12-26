@@ -6,11 +6,11 @@
   --bos-bg: #fafafc;
   --bos-border: #e8e9ee;
   --bos-text: #22242b;
-  --bos-muted: #777c88;
+  --bos-muted: var(--mu-subtle, #606675);
   --green: #6155ce;
   --accent: #6155ce;
   --line: #e8e9ee;
-  --muted: #777c88;
+  --muted: var(--mu-subtle, #606675);
   --ink: #22242b;
   color: #22242b;
   background: #fafafc;
@@ -57,7 +57,7 @@
   gap: 10px;
 }
 .crm-v3 .bos-topbar-label {
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   font-size: 12px;
   flex: 1;
 }
@@ -74,7 +74,7 @@
   top: 16px;
   left: 258px;
   z-index: 26;
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   font-size: 12px;
   cursor: pointer;
 }
@@ -497,7 +497,7 @@
   z-index: 3;
   background: #fafafc;
   font-weight: 500;
-  color: #717582;
+  color: var(--mu-subtle, #606675);
   padding-block: 9px;
 }
 .crm-v3 .customer-card .selection-cell {
@@ -532,7 +532,7 @@
   align-items: center;
   justify-content: center;
   background: #d8efeb;
-  color: #13776d;
+  color: #12685f;
   border-radius: 50%;
   width: 32px;
   height: 32px;
@@ -546,7 +546,7 @@
 }
 .crm-v3 :is(tr:nth-child(4n + 3)) .avatar {
   background: #ffeadb;
-  color: #ae5e30;
+  color: #924b24;
 }
 .crm-v3 :is(tr:nth-child(4n)) .avatar {
   background: #e1edff;
@@ -560,7 +560,7 @@
 .crm-v3 .customer-link small,
 .v-person small {
   display: block;
-  color: #858996;
+  color: var(--mu-subtle, #606675);
   font-size: 11px;
 }
 .crm-v3 .v-dense td {
@@ -684,7 +684,7 @@
   font-size: 12px;
 }
 .v-panel small {
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   font-size: 11px;
 }
 .v-panel h4 {
@@ -718,7 +718,7 @@
   align-items: baseline;
 }
 .v-kv > span {
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   flex: none;
 }
 .v-kv > div {
@@ -738,7 +738,7 @@
 }
 .v-plan p {
   margin: 4px 0 8px;
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
 }
 .v-panel .v-event {
   display: block;
@@ -836,7 +836,7 @@
 }
 .v-thread-meta {
   font-size: 11px;
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   padding: 5px;
   text-align: center;
   background: #fafafc;
@@ -1024,7 +1024,7 @@
 }
 .v-report p,
 .v-report small {
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   font-size: 12px;
 }
 .v-report > header p {
@@ -1130,7 +1130,7 @@
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   border-radius: 50%;
   font-size: 12px;
 }
@@ -1235,7 +1235,7 @@
   position: sticky;
   top: 0;
   background: #fafafc;
-  color: #777c88;
+  color: var(--mu-subtle, #606675);
   font-weight: 500;
   font-size: 12px;
   z-index: 1;
