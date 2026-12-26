@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { base, out, launch, closeBrowser, pageOf, fs, path, targets } from './browser.mjs';
-await targets();
+const { customer } = await targets();
 async function layout(p) {
   return await p.evaluate(() => {
     const geo = (s) => {
@@ -87,13 +87,11 @@ await (async () => {
     await field.waitFor();
     await settle();
     assert.equal(await field.inputValue(), nameA);
-    assert.equal(
-      await p
-        .locator('.mi-profile')
-        .getByRole('link', { name: /完整档案/ })
-        .count(),
-      1,
-    );
+    // The profile and the draft can finish loading independently after a refresh.
+    const profile = p.locator('.mi-profile').getByRole('link', { name: /完整档案/ });
+    await profile.waitFor({ state: 'visible' });
+    assert.equal(await profile.count(), 1);
+    assert.equal(await profile.getAttribute('href'), '/customers/' + customer);
     const ime = await field.evaluate((el) => {
       el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
       const e = new KeyboardEvent('keydown', {

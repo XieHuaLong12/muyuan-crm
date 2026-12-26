@@ -145,6 +145,7 @@ async function main() {
   assert.equal(count, n);
   assert.equal(msgs, 43200);
   const samples: { label: string; ms: number }[] = [];
+  const checked: { role: string; round: number; whatsapp: number; inbox: number; badge: number }[] = [];
   const run = async <T>(label: string, fn: () => Promise<T>) => {
     const t = performance.now(),
       v = await fn(),
@@ -194,6 +195,14 @@ async function main() {
       assert.equal(feed.viewerId, usr.id);
       assert.ok(feed.counts.unreadConversations >= 180);
       assert.equal(feed.counts.unreadConversations, rooms.counts.unread);
+      assert.equal(list.counts.unread, full.length);
+      checked.push({
+        role: usr.role,
+        round: trail + 1,
+        whatsapp: full.length,
+        inbox: rooms.counts.unread,
+        badge: feed.counts.unreadConversations,
+      });
       if (usr.role === 'SALES' && trail === 0) {
         const queue = await run(prefix + 'queue', () => salesQueue(usr, { queue: 'today' }, new Date(feed.at)));
         assert.equal(feed.counts.today, queue.total);
@@ -217,7 +226,7 @@ async function main() {
   assert.equal((await unifiedRooms(users[1], { q: 'shipping probe 1194', platform: 'WHATSAPP' })).counts.total, 0);
 
   mkdirSync('.cache/crm41-audit', { recursive: true });
-  writeFileSync('.cache/crm41-audit/scale.json', JSON.stringify({ count, msgs, samples }));
+  writeFileSync('.cache/crm41-audit/scale.json', JSON.stringify({ count, msgs, samples, checked }));
   console.log('已验证两种角色的会话数、人数、待回复、检索和翻页，无外部调用。');
 }
 main()
