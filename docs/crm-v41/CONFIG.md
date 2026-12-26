@@ -49,6 +49,17 @@
 |助手|`AI_ASSISTANT_ENABLED`、`AI_ASSISTANT_WRITES_ENABLED`、`AI_ASSISTANT_WRITE_EPOCH`、`AI_ASSISTANT_CANVAS_ENABLED`|保留独立写入控制与失效版本，体验未授权对外模型或正式写入|
 |系统推送|`VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT`|保留历史 VAPID 配置与订阅。真实设备、安装状态、权限、离线推送及退出后撤销须逐设备验证|
 
+### 仅限开发验收的参数
+
+以下选项只用于 [验收脚本](../../scripts/crm41)，不要添加到 Hostinger 正式环境。
+
+|用途|变量和约束|
+|---|---|
+|浏览器|`QAPORT` 绑定本机测试服务。`QAREPORT` 是不带路径的报告名。`PLAYWRIGHT_MODULE` 指向验收工具目录。Chrome 由 `BROWSER_BIN` 指定，WebKit 使用 `QA_ENGINE=webkit` 和 `PLAYWRIGHT_BROWSERS_PATH`。|
+|检查组合|`ROLES`、`WIDTHS`、`ONLY`、`WORKERS`、`SNAP`、`LANDSCAPE`、`UI_SCALE`、`TEXT_SCALE` 控制角色、宽度、入口、并发、截图、横屏和缩放。`AXE_MODULE` 指向本地安装的 axe-core。|
+|专用写入|`CRM_SCALE_FIXTURES=1` 允许在已校验的 `crm41_bench数字_test` 上追加一次负载样本。`CRM_LEDGER_FIXTURES=1` 仅供 `crm41_confirm数字_test` 中的快速记账验收。两者都要求隔离标志和人工准备的专用测试数据。|
+|明细|[步骤和操作证据](RECHECK.md) 与[复跑指南](QA.md)。运行时检查数据来源、回环地址、独立凭据、媒体目录及禁止外发状态。|
+
 ## 既有入口与兼容行为
 
 - `/api/meta/webhook` 和 `/api/leads/webhook` 按应用签名拆分事件，保留 leadgen。挂接页面、消息和评论时合并已有订阅并回读，不能覆盖已有表单。`/api/meta/webhook/deauthorize` 只处理授权撤销，不能替代平台要求的数据删除流程。
