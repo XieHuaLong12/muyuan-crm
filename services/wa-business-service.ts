@@ -36,7 +36,17 @@ export type WaBusiness = {
 
 /** Only already-authorized customer histories are visible. Policies can restrict a number to reading,
  * or revoke it. A disconnected historical room can never borrow a token from another account. */
-export async function waBusinesses(user: Actor, tx: Prisma.TransactionClient = db, lookupOnly = false): Promise<WaBusiness[]> {
+export async function waBusinesses(
+  user: Actor,
+  tx: Prisma.TransactionClient = db,
+  lookupOnly: boolean | { source: string; providerAccountId: string | null } = false,
+): Promise<WaBusiness[]> {
+  // A single archive lookup comes only from the permission-checked archiveSelector.
+  // Show the same alias as the list without enumerating every old peer on each poll.
+  const knownArchive = typeof lookupOnly === 'object' && ['gupshup', 'cloud_api'].includes(lookupOnly.source)
+    ? [lookupOnly]
+    : [];
+  const allowed = lookupOnly ? {} : await allowedWaMessages(tx);
   const [policies, allCloud, histories, archives, webDevices] = await Promise.all([
     tx.inboxBusinessPolicy.findMany(),
     tx.whatsAppIntegration.findMany({
@@ -57,10 +67,11 @@ export async function waBusinesses(user: Actor, tx: Prisma.TransactionClient = d
       select: { provider: true, accountId: true },
     }),
     lookupOnly
-      ? []
+      ? knownArchive
       : tx.whatsAppMessage.groupBy({
           by: ['source', 'providerAccountId'],
           where: {
+            ...allowed,
             customer: scope(user),
             conversationId: null,
             providerAccountId: { not: null },
@@ -92,7 +103,7 @@ export async function waBusinesses(user: Actor, tx: Prisma.TransactionClient = d
     ? []
     : await tx.whatsAppMessage.groupBy({
         by: ['source', 'providerAccountId'],
-        where: { ...(await allowedWaMessages(tx)), customer: scope(user), direction: 'INBOUND' },
+        where: { ...allowed, customer: scope(user), direction: 'INBOUND' },
         _max: { sentAt: true },
       });
   return [...numbers]

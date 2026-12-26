@@ -320,6 +320,17 @@ export function MessageCenter(props: CenterProps) {
     },
     [navigate],
   );
+  const resolveRoom = useCallback(
+    (requested: Selection, target: Selection) => {
+      // A previous request can finish while the user switches assets or presses Back.
+      if (location.pathname !== '/messages') return;
+      const current = pick(new URLSearchParams(location.search), selectedKeys);
+      if (selectedKeys.some((key) => current[key] !== requested[key])) return;
+      retryFocus.current = target.conversation || target.archive || null;
+      navigate({ conversation: target.conversation, archive: target.archive });
+    },
+    [navigate],
+  );
   const close = useCallback(() => {
     if (history.state?.miRoom) {
       history.back();
@@ -470,11 +481,10 @@ export function MessageCenter(props: CenterProps) {
   };
   const active = (r: Room) =>
     r.platform === 'WHATSAPP'
-      ? selection.conversation
-        ? selection.conversation === r.conversationId
-        : selection.archive
-          ? selection.archive === r.archive
-          : !!selection.customer && r.customerId === selection.customer
+      ? r.customerId === selection.customer &&
+        (selection.conversation
+          ? selection.conversation === r.conversationId
+          : !!selection.archive && selection.archive === r.archive)
       : selection.social === r.id;
   const noRows = special ? !queue?.pending.length && !queue?.todo.length && !queue?.numbers.length : !items.length;
   return (
@@ -935,6 +945,7 @@ export function MessageCenter(props: CenterProps) {
             selection={selection}
             businesses={rooms?.businesses || []}
             onOpen={selectRoom}
+            onResolve={resolveRoom}
             onBack={close}
             onChanged={inboxChanged}
             fullscreen={full}

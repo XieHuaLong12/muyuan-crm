@@ -81,6 +81,7 @@ export function ChatThread(props: ChannelProps) {
   const [audience, setAudience] = useState<SocialAudience>();
   const [history, prepend] = useState<DisplayMessage[]>([]),
     [next, page] = useState<string | null>();
+  const { onResolve } = props;
   const first = useRef<Selection>(props.selection),
     seq = useRef(0),
     live = useRef(true),
@@ -92,6 +93,17 @@ export function ChatThread(props: ChannelProps) {
       const fresh = await loadThread(first.current);
       if (!live.current || order !== seq.current) return;
       const bound = pinned(fresh);
+      // Resolve customer-only links before mounting drafts or marking a room as read.
+      // The concrete URL survives reloads, back navigation and later incoming messages.
+      if (
+        !stable.current &&
+        fresh.type === 'wa' &&
+        (bound.conversation || bound.archive) &&
+        (first.current.conversation !== bound.conversation || first.current.archive !== bound.archive)
+      ) {
+        onResolve(first.current, bound);
+        return;
+      }
       const stamp = JSON.stringify([
         bound,
         fresh.type === 'social'
@@ -119,7 +131,7 @@ export function ChatThread(props: ChannelProps) {
       disconnect(true);
       fail(explain(e));
     }
-  }, []);
+  }, [onResolve]);
   useEffect(() => {
     live.current = true;
     void load();
@@ -483,15 +495,18 @@ function RoomSurface(
             {wa && c && (
               <>
                 <p>
-                  {wa.sending.brand} · {wa.sending.alias || '未选业务号'} · {wa.sending.businessNumber} →{' '}
-                  {wa.sending.recipient || c.whatsapp || c.phone || '待确认号码'}
+                  {[wa.sending.brand, wa.sending.alias || '未选业务号', wa.sending.businessNumber].filter(Boolean).join(' · ')}
+                  {wa.archive ? ' · 只读历史' : ' → ' + (wa.sending.recipient || c.whatsapp || c.phone || '待确认号码')}
                 </p>
                 <p>
                   {c.country} {c.contactTimezone ? '· 当地时间 ' + formatTime(new Date().toISOString(), c.contactTimezone) : ''}
                 </p>
                 <p>
-                  {wa.sending.templates ? '可选择已审核模板' : '当前通道不提供审核模板'} ·{' '}
-                  {wa.sending.optedOut ? '禁联' : '发送前将再次核对授权和联系人'}
+                  {wa.archive
+                    ? '历史消息不能直接回复。切换业务号后请重新核对收件人。'
+                    : (wa.sending.templates ? '可选择已审核模板' : '当前通道不提供审核模板') +
+                      ' · ' +
+                      (wa.sending.optedOut ? '禁联' : '发送前将再次核对授权和联系人')}
                 </p>
                 <label>
                   切换业务号

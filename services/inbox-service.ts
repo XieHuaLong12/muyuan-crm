@@ -20,7 +20,7 @@ import { retryTransaction } from '@/lib/transaction-retry';
 import {restrictedWaHistory} from './wa-metric-visibility';
 import {allowedUnmatched,allowedWaContacts} from './wa-visibility';
 import {readableHistoryMessages} from './wa-metric-visibility';
-import { waBusinesses, businessKey } from './wa-business-service';
+import { waBusinesses, businessKey, maskAccount } from './wa-business-service';
 import { archiveSelector } from './inbox-context-service';
 import { queueFilters, workPriority } from './bos-sales-service';
 import { messagePreview } from '@/lib/message-preview';
@@ -311,9 +311,9 @@ export async function inboxThread(user: Actor, input: unknown) {
   if(archive&&(conversationId||requested))throw new HttpError(409,'历史记录与指定账号不匹配');
   // Pin a concrete conversation, even when there is only one. Never combine messages
   // from the default sender, an archive and a different business account.
-  const options=await waBusinesses(user,db,true);
-  const enabled=options.filter(o=>o.mode!=='REVOKED');
-  const account=requested?enabled.find(o=>o.key===requested):undefined;
+  const account = requested
+    ? (await waBusinesses(user, db, true)).find(o => o.mode !== 'REVOKED' && o.key === requested)
+    : undefined;
   if(requested&&!account)throw new HttpError(403,'业务号已停用或无权访问');
   if(!conversationId&&!archive){
     const rooms=await db.whatsAppConversation.findMany({
@@ -332,12 +332,20 @@ export async function inboxThread(user: Actor, input: unknown) {
     }
   }
   const history=archive?await archiveSelector(user,customerId,archive):undefined;
-  if(history&&options.some(o=>o.key===businessKey(history.source,history.providerAccountId||'archive')&&o.mode==='REVOKED'))
-    throw new HttpError(403,'此业务号已停用');
+  const archiveAccount = history
+    ? (await waBusinesses(user, db, history)).find(o => o.key === businessKey(history.source, history.providerAccountId || 'archive'))
+    : undefined;
+  if (archiveAccount?.mode === 'REVOKED') throw new HttpError(403, '此业务号已停用');
+  // An archive has a receiving identity but never a usable sending credential.
+  const historyAlias = history ? archiveAccount?.alias || '历史 WhatsApp ' + maskAccount(history.providerAccountId || '') : '';
   const first=!conversationId&&!history;
-  const connected=enabled.filter(o=>o.connected);
+  const connected = first && !requested
+    ? (await waBusinesses(user, db, true)).filter(o => o.mode !== 'REVOKED' && o.connected)
+    : [];
   const picked=requested||(first&&connected.length===1?connected[0].key:undefined);
   const timeline=conversationId||(history?(await db.whatsAppMessage.aggregate({where:history,_min:{id:true}}))._min.id:null);
+  if (history && !timeline) throw new HttpError(409, '历史会话已变更，请重新打开');
+  if (history && timeline) archive = timeline;
   const revision=await waRoomRevision(timeline);
   const [chat, customer, task, events, tags, mark, deals, suggestion] = await Promise.all([
     listWhatsAppMessages(customerId,user,before,conversationId,picked,history,first),
@@ -371,6 +379,6 @@ export async function inboxThread(user: Actor, input: unknown) {
     messages, nextCursor: chat.nextCursor,
     window: { status: chat.conversationWindowStatus, expiresAt: chat.conversationWindowExpiresAt, lastCustomerMessageAt: chat.lastCustomerMessageAt },
     sending: { revision,recipient:chat.recipient,configured: chat.configured, businessNumber:chat.businessNumber,provider:chat.provider, templates:chat.templates,
-      businessKey:chat.businessKey,businessVersion:chat.businessVersion,alias:chat.alias,brand:chat.brand,reason:chat.reason, optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
+      businessKey:chat.businessKey,businessVersion:chat.businessVersion,alias:historyAlias || chat.alias,brand:archiveAccount?.brand || chat.brand,reason:chat.reason, optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
     ai: await sceneStates().then(scenes=>({configured:scenes.reply_draft,scenes})) };
 }

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../lib/db';
 import { hashPassword, type Actor } from '../lib/auth';
 import { notificationFeed } from '../services/notification-service';
+import { inboxThread } from '../services/inbox-service';
 import { identityKey } from '../lib/contact-identity';
 import { businessKey } from '../services/wa-business-service';
 import { inboxUnreadSnapshot, unifiedRooms } from '../services/inbox-rooms-service';
@@ -144,6 +145,57 @@ test('M01 角标保留无回执会话的回复判定，混合回执时只计一�
     await check();
   } finally {
     await db.inboxBusinessPolicy.deleteMany({ where: { key: asset } });
+    await deleteTestCustomers({ where: { id: customer.id } });
+  }
+});
+
+test('M01 U04 历史来信深链按同号规范到唯一列表行并显示脱敏账号，不绑定发送权限', async () => {
+  const admin = await db.user.findUniqueOrThrow({
+    where: { email: 'admin@example.com' },
+    select: { id: true, email: true, name: true, role: true },
+  });
+  const key = randomUUID();
+  const customer = await db.customer.create({ data: { ownerId: admin.id, name: key } });
+  try {
+    const add = (i: number, business: string) =>
+      db.whatsAppMessage.create({
+        data: {
+          id: key + '-' + i,
+          customerId: customer.id,
+          source: 'cloud_api',
+          providerAccountId: business,
+          waId: key,
+          content: key + '-' + i,
+          direction: 'INBOUND',
+          status: 'RECEIVED',
+          sentAt: new Date(Date.now() - 60000 + i * 1000),
+          raw: '{}',
+        },
+      });
+    const first = await add(1, key + '9001');
+    const other = await add(2, key + '9002');
+    const latest = await add(3, key + '9001');
+    const rooms = await unifiedRooms(admin, { q: key, platform: 'WHATSAPP' });
+    assert.equal(rooms.items.length, 2);
+    for (const archive of [undefined, latest.id, first.id, other.id]) {
+      const response = await inboxThread(admin, { customerId: customer.id, archive, focus: '1' });
+      const anchor = archive === other.id ? other.id : first.id;
+      assert.equal(response.archive, anchor);
+      assert.equal(response.activeRoom, undefined);
+      const item = rooms.items.find((r) => r.id === anchor);
+      assert.ok(item);
+      assert.equal(response.sending.alias, item.assetName);
+      assert.ok(response.sending.alias.endsWith(archive === other.id ? '9002' : '9001'));
+      assert.ok(!response.sending.alias.includes(key));
+      assert.equal(response.sending.businessKey, null);
+      assert.equal(response.sending.configured, false);
+      assert.equal(response.sending.templates, false);
+      assert.deepEqual(
+        response.messages.map((m) => m.id),
+        archive === other.id ? [other.id] : [first.id, latest.id],
+      );
+    }
+  } finally {
     await deleteTestCustomers({ where: { id: customer.id } });
   }
 });

@@ -10,6 +10,7 @@ export type ChannelProps = CenterProps & {
   selection: Selection;
   businesses: Business[];
   onOpen: (target: Selection) => void;
+  onResolve: (requested: Selection, target: Selection) => void;
   onBack: () => void;
   onChanged: () => void;
   fullscreen: boolean;
