@@ -1,15 +1,17 @@
 'use client';
 import { workspaceHome } from '@/lib/role-workspace';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { ArrowRight } from 'lucide-react';
 import { BrandMark } from '@/components/ui/brand';
 
 export default function Login(){
+  const [ready,setReady]=useState(false);
+  useEffect(()=>setReady(true),[]);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
   return <main className="mu-login">
-    <form onSubmit={async e=>{
-      e.preventDefault();setBusy(true);setError('');
+    <form method="post" action="/api/auth/login" onSubmit={async e=>{
+      e.preventDefault();if(!ready||busy)return;setBusy(true);setError('');
       try{
         const user=await api<{role:string}>('auth/login','POST',Object.fromEntries(new FormData(e.currentTarget)));
         if(typeof BroadcastChannel==='function')new BroadcastChannel('muyuan-auth').postMessage('login');
@@ -24,7 +26,8 @@ export default function Login(){
       <label>邮箱<input name="email" type="email" required autoComplete="username"/></label>
       <label>密码<input name="password" type="password" required autoComplete="current-password"/></label>
       {error&&<p role="alert">{error}</p>}
-      <button disabled={busy}>{busy?'正在登录…':'进入工作台'}<ArrowRight size={17}/></button>
+      <noscript>浏览器需要启用 JavaScript 才能安全登录。</noscript>
+      <button type="submit" disabled={!ready||busy}>{busy?'正在登录…':'进入工作台'}<ArrowRight size={17}/></button>
     </form>
   </main>;
 }
