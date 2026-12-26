@@ -1,0 +1,119 @@
+.bos.muyuan .channel-accounts {min-width:0;max-width:1400px;font-size:14px;line-height:1.55;overflow-wrap:anywhere;container-type:inline-size}
+.channel-accounts :is(fieldset,dl,dd,p,h2,h3,ul) {margin:0;padding:0;min-width:0;border:0}
+.channel-accounts :is(p,small,dt,.ch-steps) {color:var(--mu-subtle);font-size:13px;line-height:1.65}
+.channel-accounts small {display:block;font-size:12px}
+.channel-accounts :is(h2,h3,strong,summary) {color:var(--mu-ink);font-weight:600}
+.channel-accounts :is(h2,h3) span {color:var(--mu-subtle);font-weight:400;font-size:13px;margin-left:4px}
+.channel-accounts h3 {font-size:14px}
+.channel-accounts :is(a:not(.ch-wa),.ch-notice button) {color:var(--mu-action);font-size:13px}
+.channel-accounts :is(a,button) svg {vertical-align:middle;flex:none}
+.channel-accounts :is(.ch-list,.ch-panel,.ch-empty,.ch-choice-list,.ch-dialog fieldset,.ch-dialog form,.ch-configuration,.ch-reconcile) {display:grid;gap:14px;min-width:0}
+.channel-accounts :is(.ch-line,.ch-inline,.ch-actions,.ch-steps,.ch-heading,.ch-wa,.ch-event,.ch-check,.ch-notice,.ch-history) {display:flex;gap:9px;align-items:center;min-width:0}
+.channel-accounts :is(.ch-line,.ch-inline,.ch-actions,.ch-steps,.ch-history) {flex-wrap:wrap}
+.channel-accounts :is(.ch-line,.ch-history) {justify-content:space-between}
+.channel-accounts .ch-actions {justify-content:flex-end}
+.channel-accounts :is(.bos-input,select) {background:var(--mu-surface);min-width:0;width:100%;border:1px solid #dfe0e9;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;color:var(--mu-ink);min-height:36px}
+.bos.muyuan .channel-accounts button:disabled,.channel-accounts fieldset[disabled] button {opacity:.5;cursor:not-allowed}
+.bos.muyuan .channel-accounts .bos-button {display:inline-flex;justify-content:center;align-items:center;gap:6px}
+.channel-accounts .ch-layout {display:grid;grid-template-columns:clamp(275px,28%,355px) minmax(0,1fr);gap:16px;align-items:start}
+.channel-accounts .ch-accounts {display:grid;gap:13px;min-width:0}
+.channel-accounts .ch-list {gap:4px;margin-inline:-7px;overflow:auto;padding:3px;max-height:55dvh;scrollbar-width:thin}
+.channel-accounts .ch-list p {padding:6px}
+.channel-accounts button.ch-account {border:0;border-radius:9px;display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;gap:9px;background:transparent;text-align:left;padding:10px 8px;min-width:0}
+.channel-accounts .ch-account :is(strong,small) {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.channel-accounts .ch-account strong {font-size:14px}
+.channel-accounts button.ch-account:hover {background:var(--mu-soft)}
+.channel-accounts button.ch-account[aria-current=true] {background:var(--mu-hover)}
+.channel-accounts .ch-mark {flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;font-size:12px;font-weight:650;color:#315cb6;background:#e6eeff}
+.channel-accounts .ch-mark[data-platform=INSTAGRAM] {color:#9c3862;background:#fbe9f0}
+.channel-accounts .ch-wa {padding:13px 4px 0;border-top:1px solid var(--mu-line);color:var(--mu-ink);font-size:13px;min-height:44px}
+.channel-accounts .ch-wa:hover {color:var(--mu-action)}
+.channel-accounts .ch-wa svg:last-child {margin-left:auto}
+.channel-accounts .ch-detail {min-width:0}
+.channel-accounts .ch-heading {gap:12px;align-items:center}
+.channel-accounts .ch-heading>div {min-width:0;flex:1}
+.channel-accounts .ch-heading .ch-mark {width:42px;height:42px;border-radius:12px}
+.channel-accounts .ch-tabs {display:flex;align-items:center;gap:22px;margin:12px 0 18px;border-bottom:1px solid var(--mu-line)}
+.channel-accounts .ch-tabs button,.channel-accounts .ch-notice button {padding:0;background:transparent;border:0;color:var(--mu-subtle);font-size:13px;border-radius:0}
+.channel-accounts .ch-tabs button {min-height:44px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.channel-accounts .ch-tabs button[aria-current=page] {color:var(--mu-action);font-weight:600;border-color:var(--mu-action)}
+.channel-accounts .ch-notice button {color:var(--mu-action)}
+.channel-accounts .ch-notice,.channel-accounts .ch-configuration {align-items:flex-start;background:var(--mu-soft);color:var(--mu-subtle);border-radius:9px;padding:11px 13px;font-size:13px}
+.channel-accounts .ch-notice svg {margin-top:2px;flex:none}
+.channel-accounts>.ch-notice {margin-bottom:14px}
+.channel-accounts .ch-warn {background:#fff5e6;color:#8e5009}
+.channel-accounts .ch-facts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px}
+.channel-accounts .ch-facts dt {font-size:12px;margin-bottom:2px}
+.channel-accounts .ch-facts dd {font-size:14px}
+.channel-accounts .ch-checks {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--mu-line);gap:10px;padding:15px 0}
+.channel-accounts .ch-checks>div {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:3px 7px;font-size:13px}
+.channel-accounts .ch-checks small {grid-column:2}
+.channel-accounts .ch-checks svg {color:var(--mu-subtle)}
+.channel-accounts .ch-checks .ch-ok {color:#227354}
+.channel-accounts code {font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:normal;overflow-wrap:anywhere}
+.channel-accounts .ch-fold {border-block:1px solid var(--mu-line);padding-block:2px}
+.channel-accounts summary {padding:11px 1px;font-size:13px;cursor:pointer}
+.channel-accounts .ch-fold[open]>*:not(summary) {margin-bottom:16px}
+.channel-accounts .ch-fold ul {display:grid;gap:8px}
+.channel-accounts .ch-fold li {display:flex;align-items:center;justify-content:space-between;gap:9px}
+.channel-accounts .ch-fold span.bos-badge {flex:none}
+.channel-accounts .ch-review,.channel-accounts .ch-member,.channel-accounts .ch-gap {display:grid;align-items:end;gap:12px;grid-template-columns:1fr 1.3fr auto auto}
+.channel-accounts label:not(.ch-check) {display:grid;gap:4px;min-width:0;font-size:13px}
+.channel-accounts .ch-check {font-size:13px;cursor:pointer;min-height:36px}
+.channel-accounts .ch-check input {width:16px;height:16px;accent-color:var(--mu-action);flex:none}
+.channel-accounts .ch-member {align-items:center;grid-template-columns:1fr minmax(110px,.8fr) auto auto;border-top:1px solid var(--mu-line);padding-top:12px}
+.channel-accounts .ch-gap {grid-template-columns:1fr auto}
+.channel-accounts .ch-permissions .bos-table {width:100%;min-width:0;table-layout:fixed}
+.channel-accounts .ch-permissions .bos-table :is(td,th) {padding:10px 8px;white-space:normal;overflow-wrap:anywhere;font-size:13px}
+.channel-accounts .ch-permissions .bos-table :is(td,th):nth-child(2) {width:42%}
+.channel-accounts .ch-mobile-select {display:none}
+.channel-accounts .ch-permissions code {color:#8e5009}
+.channel-accounts .ch-permissions .bos-badge {white-space:normal}
+.channel-accounts .ch-history {border-bottom:1px solid var(--mu-line);padding-bottom:13px}
+.channel-accounts .ch-history>div,.channel-accounts .ch-reconcile input {flex:1;min-width:min(210px,100%)}
+.channel-accounts .ch-event {align-items:start;font-size:13px}
+.channel-accounts .ch-event .bos-badge {flex:none}
+.channel-accounts .ch-reconcile {background:var(--mu-nav);padding:14px;border-radius:9px;gap:8px}
+.channel-accounts .ch-empty {justify-items:start;max-width:640px;margin:32px auto;padding:12px}
+.channel-accounts .ch-empty .bos-empty {width:100%;min-width:0;padding:18px 0}
+.channel-accounts .ch-timezone {padding-top:16px;font-size:12px}
+.channel-accounts .ch-configuration {gap:5px}
+.bos.muyuan .channel-accounts .ch-dialog {position:fixed;inset:0;margin:auto;padding:22px;max-height:88dvh;overflow:auto;overscroll-behavior:contain;width:min(570px,calc(100vw - 28px));border:1px solid var(--mu-line);border-radius:14px;background:white;color:var(--mu-ink);box-shadow:0 12px 54px #1d183d28}
+.channel-accounts .ch-dialog::backdrop {background:#181a3444}
+.channel-accounts .ch-dialog h2 {font-size:17px}
+.channel-accounts .ch-dialog>header {margin-bottom:18px}
+.channel-accounts .ch-dialog>header button {padding:4px 10px}
+.channel-accounts .ch-dialog>.ch-notice {margin-top:10px}
+.channel-accounts .ch-platforms,.channel-accounts .ch-purposes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.bos.muyuan .channel-accounts .ch-platforms .bos-button {padding:11px 8px;justify-content:flex-start;text-align:left;white-space:normal}
+.bos.muyuan .channel-accounts .ch-platforms .bos-button[aria-pressed=true] {border-color:var(--mu-action);color:var(--mu-action);background:var(--mu-hover)}
+.channel-accounts .ch-choice-list section {display:grid;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--mu-line)}
+.bos.muyuan .channel-accounts .ch-remove {color:#ad3737;border-color:#ecdada}
+.bos.muyuan .channel-accounts .ch-danger {background:#a93535;color:white}
+@container (max-width:870px) {
+  .channel-accounts .ch-layout {grid-template-columns:minmax(0,1fr)}
+  .channel-accounts .ch-list {max-height:208px;grid-template-columns:repeat(auto-fit,minmax(min(258px,100%),1fr))}
+}
+@container (max-width:610px) {
+  .channel-accounts .ch-mobile-select {display:block;text-overflow:ellipsis}
+  .channel-accounts .ch-accounts .ch-list,.channel-accounts .ch-search:not(.ch-many) {display:none}
+  .channel-accounts .ch-review,.channel-accounts .ch-member,.channel-accounts .ch-checks {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .channel-accounts .ch-platforms,.channel-accounts .ch-gap {grid-template-columns:1fr}
+  .channel-accounts .ch-facts {gap:11px}
+  .channel-accounts .ch-history>div {min-width:100%}
+  .channel-accounts .ch-tabs {gap:14px}
+  .channel-accounts .ch-check {min-height:44px}
+  .channel-accounts .ch-permissions .bos-table :is(td,th) {font-size:12px;padding-inline:4px;}
+  .channel-accounts .ch-steps {gap:5px;font-size:12px}
+  .bos.muyuan .channel-accounts .ch-dialog {padding:16px}
+  .channel-accounts :is(.bos-input,select) {font-size:16px;min-height:44px}
+}
+@container (max-width:370px) {
+  .channel-accounts .ch-heading .ch-mark {display:none}
+  .channel-accounts .ch-tabs {justify-content:space-between;gap:6px}
+  .channel-accounts .ch-tabs button {font-size:12px}
+  .channel-accounts .ch-facts dd {font-size:13px}
+}
+.bos.muyuan .channel-accounts .bos-page-header {padding:0}
+.channel-accounts .ch-facts>div {display:block;padding:0}
+.channel-accounts .ch-dialog footer a,.channel-accounts .ch-reconcile a {display:inline-flex;align-items:center;gap:5px}
