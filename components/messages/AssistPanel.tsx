@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowDownLeft, Check, RefreshCw, X } from 'lucide-react';
 import { api } from '@/lib/client';
@@ -102,12 +102,14 @@ export function AssistPanel({
   controller: p,
   selection,
   close,
+  onInserted,
   locate,
   changed,
   onHealth,
 }: Inputs & {
   selection: AssistSelection;
   close: () => void;
+  onInserted: () => void;
   locate: (id: string) => Promise<void>;
   changed: () => void;
   onHealth: () => void;
@@ -129,6 +131,30 @@ export function AssistPanel({
   const expired = p.info?.snapshot !== stamp || !p.readyToSend;
   const changedText = p.edits.current !== counter;
   const [initialLanguage] = useState(language);
+  const obsolete = expired || initialLanguage !== language || (changedText && mode !== 'summary');
+  const insertDisabled = obsolete || p.stale || p.conflict || !!p.saveError;
+  // 两次请求之间，用户可能已换语言、切换会话或修改草稿。
+  const canInsert = useRef(false);
+  useLayoutEffect(() => {
+    canInsert.current = !insertDisabled;
+    return () => {
+      canInsert.current = false;
+    };
+  }, [insertDisabled]);
+  function checkDraft() {
+    if (!canInsert.current || counter !== p.edits.current || stamp !== p.current.current)
+      throw new Error('草稿或会话状态已变化，未替换输入框内容。');
+  }
+  async function apply(out: AssistResult, text: string) {
+    checkDraft();
+    const replace = mode === 'suggest' ? text : source.slice(0, start) + text + source.slice(end);
+    if (replace.length > (scope.platform === 'SOCIAL' ? (scope.audience === 'PUBLIC' ? 1000 : 2000) : 4096))
+      throw new Error('内容过长，请精简原稿。');
+    await p.call({ op: 'insert', snapshot: stamp, requestId: out.requestId });
+    checkDraft();
+    p.update({ ...p.value.current, text: replace, kind: 'draft', original: source || out.meaningZh }, true);
+    onInserted();
+  }
   async function generate(next = tone, reverse = false, initial = false) {
     if (busy || expired) return;
     const seq = ++calls.current;
@@ -149,11 +175,12 @@ export function AssistPanel({
         previous: !reverse && mode === 'suggest' ? result?.draft : undefined,
       });
       if (!mounted.current || seq !== calls.current) return;
-      if (out.snapshot !== p.current.current) throw new Error('会话有新消息，这份结果已过期。');
+      if (out.snapshot !== stamp || out.snapshot !== p.current.current) throw new Error('会话有新消息，这份结果已过期。');
       if (reverse) backtranslate(out.draft);
       else {
         display(out);
         backtranslate('');
+        if (mode === 'translate' && !compareTerms(input, out.draft).changed) await apply(out, out.draft);
       }
     } catch (e) {
       if (mounted.current && seq === calls.current) fail(explain(e));
@@ -173,22 +200,12 @@ export function AssistPanel({
     // One initial request per explicit user selection. Subsequent model calls are all manual.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const obsolete = expired || initialLanguage !== language || (changedText && mode !== 'summary');
   async function insert(text: string) {
     if (!result || busy || obsolete) return;
-    const replace = mode === 'suggest' ? text : source.slice(0, start) + text + source.slice(end);
-    if (replace.length > (scope.platform === 'SOCIAL' ? (scope.audience === 'PUBLIC' ? 1000 : 2000) : 4096)) {
-      fail('内容过长，请精简原稿。');
-      return;
-    }
     wait(true);
     fail('');
     try {
-      await p.call({ op: 'insert', snapshot: stamp, requestId: result.requestId });
-      if (!mounted.current || counter !== p.edits.current || stamp !== p.current.current)
-        throw new Error('输入或上下文已经改变，保留了原稿。');
-      p.update({ ...p.value.current, text: replace, kind: 'draft', original: source || result.meaningZh }, true);
-      close();
+      await apply(result, text);
     } catch (e) {
       fail(explain(e));
     } finally {
@@ -235,9 +252,13 @@ export function AssistPanel({
             已核对金额、数量、尺寸、币种与条款差异
           </label>
         )}
-        <button className="mi-primary" disabled={busy || obsolete || (risk && ack !== text)} onClick={() => void insert(text)}>
+        <button
+          className="mi-primary"
+          disabled={busy || insertDisabled || (risk && ack !== text)}
+          onClick={() => void insert(text)}
+        >
           <ArrowDownLeft size={14} />
-          {source ? '替换并保留原稿' : '填入草稿'}
+          {mode === 'polish' ? '用这条' : source ? '替换并保留原稿' : '填入草稿'}
         </button>
       </>
     );
@@ -266,7 +287,7 @@ export function AssistPanel({
           <p dir="auto">{input}</p>
         </div>
       )}
-      {busy && <p role="status">正在请求{modes[mode]}…</p>}
+      {busy && <p role="status">{mode === 'translate' ? '正在翻译…' : '正在请求' + modes[mode] + '…'}</p>}
       {obsolete && (
         <p className="mi-alert">
           <AlertTriangle size={14} />
@@ -305,13 +326,21 @@ export function AssistPanel({
       {result &&
         mode === 'polish' &&
         result.versions.map((v) => (
-          <div key={v.text} className="mi-version">
+          <div key={v.text} className="mi-version mi-polish">
             <small>{v.label}</small>
             <p dir="auto">{v.text}</p>
+            <p className="mi-meaning" lang="zh-CN">
+              中文意思　{v.meaningZh}
+            </p>
             {insertButton(v.text)}
           </div>
         ))}
-      {result && mode !== 'polish' && mode !== 'summary' && (
+      {result && mode === 'back' && (
+        <p className="mi-meaning" lang="zh-CN">
+          {result.draft}
+        </p>
+      )}
+      {result && (mode === 'suggest' || (mode === 'translate' && !busy)) && (
         <>
           <div className="mi-version">
             <small>将发送内容 · {language}</small>

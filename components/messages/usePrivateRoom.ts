@@ -15,7 +15,7 @@ import { explain, type DisplayMessage } from './RoomTypes';
 
 // A short-lived promise is the only cross-component state. Payloads do not enter persistent
 // browser storage. A quick A → B → A switch waits for A's outstanding save before reading it.
-const writes = new Map<string, Promise<void>>();
+const writes = new Map<string, Promise<boolean>>();
 const hasDraft = (d: ConversationDraft) => !!d.text || !!d.attachments.length;
 type FileInfo = PrivateRoom['attachments'][number];
 type Preferences = PrivateRoom['preference'];
@@ -48,10 +48,11 @@ export function usePrivateRoom(
     stamp = useRef(''),
     current = useRef(''),
     locked = useRef(false),
-    savingPromise = useRef<Promise<void> | null>(null);
+    savingPromise = useRef<Promise<boolean> | null>(null);
   const autoStarted = useRef(new Set<string>()),
     lastRead = useRef('');
   const [readyToSend, ready] = useState(false);
+  const [changingLanguage, setChangingLanguage] = useState(false);
   const body = JSON.stringify({ actorId, scope });
   const ids = messages
     .slice(-300)
@@ -70,9 +71,11 @@ export function usePrivateRoom(
     }
     fail(explain(e));
   }, []);
-  const flush = useCallback((): Promise<void> => {
+  // 发送方需立即获知保存时发现的过期状态，不能等待下一次渲染。
+  const flush = useCallback((): Promise<boolean> => {
     if (savingPromise.current) return savingPromise.current;
-    if (!initialized.current || locked.current || edits.current === saved.current) return Promise.resolve();
+    if (!initialized.current || locked.current) return Promise.resolve(false);
+    if (edits.current === saved.current) return Promise.resolve(true);
     const task = (async () => {
       if (live.current) {
         savingNow(true);
@@ -105,13 +108,17 @@ export function usePrivateRoom(
           saved.current = at;
           if (live.current && at === edits.current) {
             mark(false);
-            if (result.data.stale && hasDraft(payload)) expire(true);
+            if (result.data.stale && hasDraft(payload)) {
+              expire(true);
+              return false;
+            }
           }
         } catch (e) {
           if (live.current) setSaveError(explain(e));
-          break;
+          return false;
         }
       }
+      return !locked.current && edits.current === saved.current;
     })().finally(() => {
       if (live.current) savingNow(false);
       savingPromise.current = null;
@@ -183,7 +190,8 @@ export function usePrivateRoom(
           stamp.current = result.stale ? '0'.repeat(64) : result.snapshot;
           initialized.current = true;
           locked.current = false;
-          saved.current = edits.current = 0;
+          // 重新载入其他窗口的草稿后，旧的选区和翻译必须保持失效。
+          saved.current = ++edits.current;
           setDraft(result.draft);
           setFiles(result.attachments);
           version.current = result.version;
@@ -217,11 +225,14 @@ export function usePrivateRoom(
   }, [reload]);
   const preference = useCallback(
     async (patch: Partial<Pick<Preferences, 'language' | 'autoTranslate'>>) => {
+      if (patch.language !== undefined) setChangingLanguage(true);
       try {
         await call({ op: 'preference', ...patch });
         if (live.current) setInfo((old) => old && { ...old, preference: { ...old.preference, ...patch } });
       } catch (e) {
         report(e);
+      } finally {
+        if (patch.language !== undefined && live.current) setChangingLanguage(false);
       }
     },
     [call, report],
@@ -305,7 +316,8 @@ export function usePrivateRoom(
   return {
     info,
     current,
-    readyToSend,
+    readyToSend: readyToSend && !changingLanguage,
+    changingLanguage,
     error,
     saveError,
     reload,

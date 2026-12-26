@@ -1266,6 +1266,21 @@
 .mi-inbox .mi-composer .mi-version button {
   justify-self: start;
 }
+.mi-inbox .mi-polish {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+}
+.mi-inbox .mi-polish .mi-meaning {
+  padding: 0;
+}
+.mi-inbox .mi-polish .mi-primary {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: center;
+}
+.mi-inbox .mi-polish :is(.mi-check, .mi-diff) {
+  grid-column: 1 / -1;
+}
 .mi-file-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
