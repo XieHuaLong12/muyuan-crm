@@ -97,6 +97,10 @@ jobs:
           mysql -h127.0.0.1 -uroot -proot -e 'CREATE DATABASE muyuan_reuse'
           mkdir /tmp/identity-ci-migrations
           trap 'for migration in /tmp/identity-ci-migrations/*; do [ ! -d "$migration" ] || mv "$migration" prisma/migrations/; done' EXIT
+          # The same 13-migration baseline must remain reproducible after new additive migrations.
+          for migration in prisma/migrations/20*; do
+            if [[ "${migration##*/}" > 20261225103000_crm_follow_up_text ]]; then mv "$migration" /tmp/identity-ci-migrations/; fi
+          done
           mv prisma/migrations/20261003153000_identity_chain_foundation /tmp/identity-ci-migrations/
           mv prisma/migrations/20261003163000_whatsapp_provider_account_identity /tmp/identity-ci-migrations/
           mv prisma/migrations/20261003170000_meta_import_result_payload /tmp/identity-ci-migrations/
@@ -146,6 +150,14 @@ jobs:
           pnpm exec prisma migrate deploy
           pnpm exec prisma migrate deploy
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e 'SELECT COUNT(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL')" = "37"
+          # Exercise the published V3.1 -> V4.1 upgrade and a repeat deployment.
+          mysql -h127.0.0.1 -uroot -proot muyuan_reuse -e "INSERT INTO Customer (id,name,ownerId,updatedAt) VALUES ('crm41-sentinel','keep-original','reuse-sentinel',NOW())"
+          for migration in /tmp/identity-ci-migrations/20*; do mv "$migration" prisma/migrations/; done
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma migrate status
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM Customer WHERE id='crm41-sentinel' AND name='keep-original' AND ownerId='reuse-sentinel'")" = "1"
+          test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('SocialAsset','SocialThread','SocialEvent','SocialAction','ExpenseEntry','ExpenseMatch','InboxDraft','InboxTranslation','InboxPreference')")" = "9"
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AiConfig WHERE version=7 AND paused=1")" = "1"
           test "$(mysql -h127.0.0.1 -uroot -proot -N muyuan_reuse -e "SELECT COUNT(*) FROM AdDailyMetric WHERE id='ad-sentinel' AND spend=12.34 AND metaPurchases IS NULL AND metaPurchaseValue IS NULL AND metaPurchaseRoas IS NULL AND metaAttribution IS NULL")" = "1"
           # Meta 平台购买数据允许为空，覆盖记录按账户、日期和粒度唯一。

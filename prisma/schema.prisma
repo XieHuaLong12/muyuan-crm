@@ -21,6 +21,7 @@ model User {
  viewPreferences UserViewPreference[]
 }
 model Customer {
+ socialVisitors SocialVisitor[]
  remarkName String?
  gender String? @db.VarChar(32)
  avatarUrl String? @db.VarChar(512)
@@ -2297,4 +2298,520 @@ model CrmReview {
  createdAt DateTime @default(now())
  updatedAt DateTime @updatedAt
  @@index([status,createdAt])
+}
+
+// V4.1 销售费用。按系统工作区 + 服务器核准的管理员权限访问，平台消耗仍从原 AD 事实读取。
+model ExpenseEntry {
+ id String @id @default(cuid())
+ workspaceId String @default("system") @db.VarChar(64)
+ actorId String
+ occurredOn DateTime @db.Date
+ currency String @db.VarChar(3)
+ amount Decimal @db.Decimal(14, 2)
+ category String @db.VarChar(64)
+ businessLine String @default("") @db.VarChar(80)
+ project String @default("") @db.VarChar(100)
+ kind String @db.VarChar(24)
+ source String @default("MANUAL") @db.VarChar(24)
+ externalKey String? @db.VarChar(160)
+ adAccountId String?
+ adId String?
+ customerId String?
+ orderId String?
+ note String @db.Text
+ status String @db.VarChar(24)
+ version Int @default(1)
+ reversalOf String? @unique
+ refundOf String?
+ planId String?
+ allocated Decimal @default(0) @db.Decimal(14, 2)
+ channel String @default("") @db.VarChar(40)
+ exchangeRate Decimal? @db.Decimal(18, 8)
+ exchangeCurrency String? @db.VarChar(3)
+ exchangeSource String? @db.VarChar(120)
+ exchangeOn DateTime? @db.Date
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ changes ExpenseChange[]
+ matches ExpenseMatch[]
+ receipts ExpenseReceipt[]
+ @@unique([workspaceId, source, externalKey])
+ @@index([workspaceId, occurredOn, currency])
+ @@index([workspaceId, businessLine, occurredOn])
+ @@index([workspaceId, status, occurredOn])
+ @@index([adAccountId, adId, occurredOn])
+ @@index([customerId, occurredOn])
+ @@index([orderId])
+ @@index([refundOf])
+ @@index([planId, occurredOn])
+}
+
+model ExpenseChange {
+ id String @id @default(cuid())
+ workspaceId String @default("system") @db.VarChar(64)
+ actorId String
+ requestId String @db.VarChar(100)
+ digest String @db.Char(64)
+ expenseId String?
+ expense ExpenseEntry? @relation(fields:[expenseId], references:[id], onDelete:Restrict)
+ planId String?
+ operation String @db.VarChar(32)
+ reason String @default("") @db.VarChar(255)
+ before Json?
+ after Json
+ createdAt DateTime @default(now())
+ @@unique([workspaceId, actorId, requestId])
+ @@index([expenseId, createdAt])
+ @@index([planId, createdAt])
+}
+
+model ExpenseMatch {
+ id String @id @default(cuid())
+ expenseId String
+ expense ExpenseEntry @relation(fields:[expenseId], references:[id], onDelete:Restrict)
+ // 核销占用键含工作区、来源、规范账户、账户日、广告、币种。释放时置空，不删核销历史。
+ activeKey String? @unique @db.Char(64)
+ factKey String @db.Char(64)
+ adAccountId String
+ adId String
+ metricDate DateTime @db.Date
+ currency String @db.VarChar(3)
+ amount Decimal @db.Decimal(14, 2)
+ actorId String
+ createdAt DateTime @default(now())
+ releasedAt DateTime?
+ @@index([expenseId, releasedAt])
+ @@index([factKey])
+}
+
+model ExpenseReceipt {
+ id String @id @default(cuid())
+ expenseId String
+ expense ExpenseEntry @relation(fields:[expenseId], references:[id], onDelete:Restrict)
+ filename String @db.VarChar(160)
+ mime String @db.VarChar(64)
+ bytes Bytes @db.MediumBlob
+ size Int
+ actorId String
+ createdAt DateTime @default(now())
+ @@index([expenseId, createdAt])
+}
+
+model ExpensePlan {
+ id String @id @default(cuid())
+ workspaceId String @default("system") @db.VarChar(64)
+ actorId String
+ kind String @db.VarChar(20)
+ title String @db.VarChar(100)
+ businessLine String @default("") @db.VarChar(80)
+ category String @default("") @db.VarChar(64)
+ amount Decimal @db.Decimal(14, 2)
+ currency String @db.VarChar(3)
+ startsOn DateTime @db.Date
+ reminderDays Int @default(7)
+ threshold Int @default(80)
+ enabled Boolean @default(true)
+ version Int @default(1)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([workspaceId, startsOn, enabled])
+ @@index([workspaceId, businessLine, currency])
+}
+
+// 每个账户单独记录补拉工作进度与最近失败；密钥只来自该账户的服务器配置。
+model AdSyncCheckpoint {
+ accountId String @id
+ leaseId String?
+ leaseUntil DateTime?
+ requestedFrom DateTime? @db.Date
+ requestedTo DateTime? @db.Date
+ nextFrom DateTime? @db.Date
+ lastSuccessAt DateTime?
+ lastRunId String?
+ status String @db.VarChar(20)
+ error String? @db.VarChar(500)
+ updatedAt DateTime @updatedAt
+}
+
+// 素材预览由管理员按需从对应账户读取，不在页面加载时发出外部请求。
+model AdCreativeSnapshot {
+ id String @id @default(cuid())
+ accountId String
+ adId String
+ creativeId String?
+ title String? @db.Text
+ copy String? @db.Text
+ previewUrl String? @db.Text
+ regions Json?
+ formId String?
+ status String @db.VarChar(24)
+ error String? @db.VarChar(300)
+ syncedAt DateTime @default(now())
+ @@unique([accountId, adId])
+ @@index([creativeId])
+}
+
+
+
+// V4.1. A workspace is one existing Setting / CRM installation. Page tokens never fall back to the Lead Ads token.
+model SocialAsset {
+ id String @id @default(cuid())
+ workspaceId String @default("system") @db.VarChar(48)
+ platform String @db.VarChar(16)
+ appId String @db.VarChar(64)
+ externalId String @db.VarChar(128)
+ pageId String @db.VarChar(128)
+ brand String
+ name String
+ loginType String @default("FACEBOOK_LOGIN") @db.VarChar(40)
+ apiVersion String @db.VarChar(16)
+ principal String
+ grantedBy String
+ encryptedToken String? @db.LongText
+ tokenExpiresAt DateTime?
+ permissions Json
+ tasks Json
+ subscriptions Json
+ evidence Json?
+ accessLevel String @default("UNVERIFIED") @db.VarChar(24)
+ state String @default("PENDING") @db.VarChar(24)
+ enabled Boolean @default(false)
+ writeEnabled Boolean @default(false)
+ authVersion Int @default(1)
+ reason String @default("") @db.VarChar(500)
+ retryAt DateTime?
+ lastSyncAt DateTime?
+ lastCallbackAt DateTime?
+ lastVerifiedAt DateTime?
+ gapSince DateTime?
+ syncCursor Json?
+ purgePending Boolean @default(false)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ grants SocialGrant[]
+ visitors SocialVisitor[]
+ events SocialEvent[]
+ threads SocialThread[]
+ posts SocialPost[]
+ actions SocialAction[]
+ @@unique([workspaceId,appId,platform,externalId])
+ @@index([workspaceId,enabled,state])
+ @@index([appId,pageId])
+}
+
+model SocialGrant {
+ id String @id @default(cuid())
+ assetId String
+ asset SocialAsset @relation(fields:[assetId],references:[id],onDelete:Restrict)
+ userId String
+ canWrite Boolean @default(false)
+ canReviewVisitors Boolean @default(false)
+ revokedAt DateTime?
+ updatedAt DateTime @updatedAt
+ @@unique([assetId,userId])
+ @@index([userId,revokedAt])
+}
+
+// A single-use OAuth state, bound to the signed-in administrator. Temporary asset choices are sealed server-side.
+model SocialAuthorization {
+ id String @id @default(cuid())
+ stateHash String @unique @db.Char(64)
+ actorId String
+ platform String @db.VarChar(16)
+ permissions Json
+ expiresAt DateTime
+ consumedAt DateTime?
+ encryptedSelection String? @db.LongText
+ createdAt DateTime @default(now())
+ @@index([actorId,expiresAt])
+}
+
+model SocialVisitor {
+ id String @id @default(cuid())
+ assetId String
+ asset SocialAsset @relation(fields:[assetId],references:[id],onDelete:Restrict)
+ key String @unique @db.Char(64)
+ externalId String @db.VarChar(191)
+ name String
+ status String @default("UNMATCHED") @db.VarChar(20)
+ customerId String?
+ customer Customer? @relation(fields:[customerId],references:[id],onDelete:Restrict)
+ blocked Boolean @default(false)
+ version Int @default(1)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ threads SocialThread[]
+ @@index([assetId,status])
+ @@index([customerId])
+}
+
+model SocialPost {
+ id String @id @default(cuid())
+ assetId String
+ asset SocialAsset @relation(fields:[assetId],references:[id],onDelete:Restrict)
+ key String @unique @db.Char(64)
+ externalId String
+ kind String @default("UNKNOWN") @db.VarChar(24)
+ title String @default("")
+ text String @db.Text
+ url String? @db.Text
+ adCandidates Json?
+ publishedAt DateTime?
+ verifiedAt DateTime?
+ deletedAt DateTime?
+ updatedAt DateTime @updatedAt
+ threads SocialThread[]
+ @@index([assetId,publishedAt])
+}
+
+model SocialThread {
+ id String @id @default(cuid())
+ key String @unique @db.Char(64)
+ assetId String
+ asset SocialAsset @relation(fields:[assetId],references:[id],onDelete:Restrict)
+ visitorId String
+ visitor SocialVisitor @relation(fields:[visitorId],references:[id],onDelete:Restrict)
+ kind String @db.VarChar(16)
+ externalId String
+ category String @default("UNSORTED") @db.VarChar(24)
+ source String @default("UNKNOWN") @db.VarChar(32)
+ postId String?
+ post SocialPost? @relation(fields:[postId],references:[id],onDelete:Restrict)
+ parentId String?
+ rootId String?
+ adId String?
+ adName String?
+ inquiryId String?
+ reference String? @db.Text
+ hidden Boolean @default(false)
+ invitationEligible Boolean?
+ inviteCheckedAt DateTime?
+ inviteReason String? @db.VarChar(300)
+ invitedAt DateTime?
+ ignoredAt DateTime?
+ handledAt DateTime?
+ deletedAt DateTime?
+ pendingSince DateTime?
+ lastInboundAt DateTime?
+ lastAt DateTime
+ expiresAt DateTime?
+ version Int @default(1)
+ purgePending Boolean @default(false)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ messages SocialMessage[]
+ actions SocialAction[]
+ readStates SocialReadState[]
+ @@index([assetId,kind,pendingSince])
+ @@index([assetId,kind,lastAt])
+ @@index([assetId,parentId])
+ @@index([assetId,externalId])
+ @@index([visitorId,lastAt])
+ @@index([postId,lastAt])
+ @@index([category,pendingSince])
+ @@index([adId])
+ @@index([inquiryId])
+}
+
+model SocialReadState {
+ id String @id @default(cuid())
+ userId String
+ threadId String
+ thread SocialThread @relation(fields:[threadId],references:[id],onDelete:Restrict)
+ version Int
+ readAt DateTime @default(now())
+ @@unique([threadId,userId])
+ @@index([userId,readAt])
+}
+
+model SocialMessage {
+ seq Int @id @default(autoincrement())
+ id String @unique @default(cuid())
+ key String @unique @db.Char(64)
+ threadId String
+ thread SocialThread @relation(fields:[threadId],references:[id],onDelete:Restrict)
+ externalId String @db.VarChar(512)
+ direction String @db.VarChar(16)
+ origin String @db.VarChar(24)
+ text String @db.Text
+ human Boolean?
+ mediaKind String? @db.VarChar(48)
+ sealedMedia String? @db.LongText
+ reference String? @db.Text
+ replyTo String? @db.VarChar(512)
+ status String @db.VarChar(24)
+ version Int @default(1)
+ countsReply Boolean @default(false)
+ countsContact Boolean @default(false)
+ answeredBy String?
+ sentAt DateTime
+ changedAt DateTime
+ deletedAt DateTime?
+ createdAt DateTime @default(now())
+ @@index([threadId,sentAt,seq])
+ @@index([threadId,answeredBy,sentAt])
+ @@index([direction,sentAt])
+}
+
+// One row per signed child, never a copy of a mixed webhook payload. Successful rows retain a digest, not the raw customer text.
+model SocialEvent {
+ id String @id @default(cuid())
+ fingerprint String @unique @db.Char(64)
+ assetId String?
+ asset SocialAsset? @relation(fields:[assetId],references:[id],onDelete:Restrict)
+ authVersion Int?
+ resourceKey String? @db.Char(64)
+ kind String @db.VarChar(32)
+ occurredAt DateTime?
+ encryptedPayload String? @db.LongText
+ status String @default("PENDING") @db.VarChar(20)
+ attempts Int @default(0)
+ reason String @default("") @db.VarChar(500)
+ retryAt DateTime?
+ processedAt DateTime?
+ receivedAt DateTime @default(now())
+ @@index([status,retryAt])
+ @@index([assetId,status,receivedAt])
+ @@index([assetId,resourceKey])
+}
+
+model SocialAction {
+ id String @id @default(cuid())
+ requestKey String @unique @db.Char(64)
+ lockKey String? @unique @db.Char(64)
+ inputHash String @db.Char(64)
+ actorId String
+ assetId String
+ asset SocialAsset @relation(fields:[assetId],references:[id],onDelete:Restrict)
+ threadId String
+ thread SocialThread @relation(fields:[threadId],references:[id],onDelete:Restrict)
+ authVersion Int
+ version Int
+ coversThrough Int?
+ kind String @db.VarChar(24)
+ text String? @db.Text
+ status String @db.VarChar(20)
+ reason String @default("") @db.VarChar(500)
+ evidence Json?
+ externalId String? @db.VarChar(512)
+ receiptKey String? @unique @db.Char(64)
+ sentAt DateTime?
+ returnThreadId String?
+ returnMessageId String? @unique
+ returnAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([threadId,kind,status])
+ @@index([assetId,status,createdAt])
+ @@index([kind,sentAt])
+ @@index([returnThreadId])
+}
+
+// Administrative changes and identity corrections use internal references. No credentials or conversation bodies.
+model SocialAudit {
+ id String @id @default(cuid())
+ assetId String
+ actorId String
+ kind String @db.VarChar(32)
+ threadId String?
+ visitorId String?
+ previousCustomerId String?
+ customerId String?
+ reason String @db.VarChar(500)
+ evidence Json?
+ createdAt DateTime @default(now())
+ @@index([assetId,createdAt])
+ @@index([visitorId,createdAt])
+}
+
+// Personal workspace state. No message copy or customer surrogate. Keys are derived server side
+// from the authorized actor, account, conversation and audience; payloads are sealed with AUTH_SECRET.
+model InboxDraft {
+ key         String   @id @db.Char(64)
+ userId      String
+ assetId     String
+ threadId    String
+ audience    String   @db.VarChar(12)
+ snapshot    String   @db.Char(64)
+ ciphertext  String   @db.LongText
+ version     Int      @default(1)
+ updatedAt   DateTime @updatedAt
+ @@index([assetId,threadId])
+ @@index([userId,updatedAt])
+}
+
+model InboxAnnotation {
+ key         String   @id @db.Char(64)
+ userId      String
+ assetId     String
+ threadId    String
+ messageId   String
+ starred     Boolean  @default(false)
+ note        String   @db.Text
+ version     Int      @default(1)
+ updatedAt   DateTime @updatedAt
+ @@index([userId,threadId])
+ @@index([assetId,threadId])
+}
+
+model InboxTranslation {
+ key         String   @id @db.Char(64)
+ assetId     String
+ threadId    String
+ messageId   String
+ revision    String   @db.Char(64)
+ target      String   @db.VarChar(24)
+ state       String   @db.VarChar(16)
+ requestId   String   @db.VarChar(64)
+ provider    String   @db.VarChar(48)
+ model       String   @db.VarChar(128)
+ failure     String   @db.VarChar(64)
+ ciphertext  String   @db.LongText
+ createdAt   DateTime @default(now())
+ updatedAt   DateTime @updatedAt
+ @@index([assetId,threadId])
+ @@index([messageId,target])
+}
+
+model InboxPreference {
+ key         String   @id @db.Char(64)
+ userId      String
+ assetId     String
+ threadId    String
+ language    String   @default("") @db.VarChar(48)
+ autoTranslate Boolean?
+ readAt      DateTime?
+ updatedAt   DateTime @updatedAt
+ @@index([userId,threadId])
+ @@index([assetId,threadId])
+}
+
+// Independent of the encrypted credentials in WhatsAppIntegration. One number may be
+// read-only while another is allowed to send. No change to the singleton Gupshup config.
+model InboxBusinessPolicy {
+ key         String   @id @db.Char(64)
+ provider    String   @db.VarChar(24)
+ accountId   String
+ brand       String   @db.VarChar(80)
+ alias       String   @db.VarChar(80)
+ mode        String   @db.VarChar(20)
+ updatedBy   String
+ updatedAt   DateTime @updatedAt
+ version     Int      @default(1)
+ @@unique([provider,accountId])
+}
+
+// Traces are identifiers only. Never store prompt, reply, cost, private notes or credentials here.
+model InboxOperation {
+ key         String   @id @db.Char(64)
+ userId      String
+ assetId     String
+ threadId    String
+ audience    String   @db.VarChar(12)
+ action      String   @db.VarChar(24)
+ reference   String   @db.VarChar(191)
+ snapshot    String   @db.Char(64)
+ createdAt   DateTime @default(now())
+ @@index([assetId,threadId])
+ @@index([userId,createdAt])
 }
