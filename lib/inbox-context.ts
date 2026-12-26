@@ -89,7 +89,7 @@ export type AssistResult = {
   nextAction: string;
   sourceMessageIds: string[];
   sourceRecordIds: string[];
-  versions: { label: string; text: string }[];
+  versions: { label: string; text: string; meaningZh: string }[];
   summary: { label: string; text: string; sourceMessageIds: string[] }[];
 };
 export type SceneHealth = {

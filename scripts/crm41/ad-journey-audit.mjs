@@ -89,7 +89,7 @@ try {
   assert.equal(key('conversation'), original.conversationId);
   assert.equal(key('customer'), t.customer);
   await p.getByText('Can you show the fabric samples?', { exact: true }).last().waitFor();
-  assert.equal(await button('核对并发送').isDisabled(), true);
+  assert.equal(await button('回复私信').isDisabled(), true);
   assert.match(await p.locator('.mi-selected').innerText(), /仅可读|仅可读取|只读/);
   await shot('02-wa-origin');
   pass('广告点击精确返回该客户的第二业务号，保留只读状态与原始来信');

@@ -445,7 +445,7 @@ function RoomSurface(
             </button>
             <select
               aria-label="客户语言"
-              disabled={!p.info}
+              disabled={!p.info || p.changingLanguage}
               title={p.info?.preference.source}
               value={p.info?.preference.language || ''}
               onChange={(e) => void p.preference({ language: e.target.value })}

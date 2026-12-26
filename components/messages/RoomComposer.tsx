@@ -30,11 +30,12 @@ import { Difference } from './MessageLog';
 import { OutreachBar, OutreachProfile, useOutreach } from './OutreachPanel';
 import { TemplatePicker, waResult, type WaOutcome } from './TemplatePicker';
 import { submitSocial } from './SocialControls';
-import { formatDateTime, requestId } from './types';
+import { requestId } from './types';
 
 const accept =
   'image/jpeg,image/png,image/webp,image/gif,video/mp4,audio/mpeg,audio/ogg,audio/mp4,audio/aac,audio/amr,application/pdf,text/plain,application/zip,.docx,.xlsx';
 type Panel = 'replies' | 'materials' | 'templates' | 'more' | 'experiment' | 'health' | '';
+type SendSnapshot = { stamp: string; edit: number };
 type Props = CenterProps & {
   scope: MessageScope;
   channel: Channel;
@@ -72,7 +73,8 @@ export function RoomComposer({
     social = channel.type === 'social' ? channel.thread : null;
   const [panel, open] = useState<Panel>(''),
     [assist, show] = useState<AssistSelection>(),
-    [review, confirmSend] = useState<{ stamp: string; edit: number }>(),
+    [translation, setTranslation] = useState<AssistSelection>(),
+    [review, confirmSend] = useState<SendSnapshot>(),
     [busy, wait] = useState(''),
     [error, fail] = useState(''),
     [notice, tell] = useState(''),
@@ -85,7 +87,8 @@ export function RoomComposer({
     mounted = useRef(true);
   const composer = useComposerSize(text, container);
   const { outreach, reloadOutreach } = useOutreach(wa?.customer.id || '', !!wa && panel === 'experiment');
-  const isPublic = scope.audience === 'PUBLIC',
+  const direct = scope.audience === 'DM',
+    isPublic = scope.audience === 'PUBLIC',
     limit = wa ? 4096 : isPublic ? 1000 : 2000;
   const slash = /^\/([^\n]*)$/.exec(text);
   const repliesOpen = panel === 'replies' || (!closeSlash && !!slash);
@@ -96,15 +99,15 @@ export function RoomComposer({
       : /内部(?:价|报价|成本|备注)|采购底价|supplier cost|internal (?:price|cost|notes?)/i.test(text)
         ? '内容包含内部资料，请核对后删除'
         : '';
-  const identity = wa ? wa.sending.alias || '未选业务号' : social?.assetName;
-  const recipient = wa ? wa.customer.remarkName || wa.customer.name : social?.name;
   const fileRows = draft.attachments.map((id) => p.files.find((f) => f.id === id));
   const missingFiles = fileRows.some((f) => !f);
+  const choosingText = assist?.mode === 'translate' || assist?.mode === 'polish';
   const canSubmit =
     !!info &&
     p.readyToSend &&
     !blocked &&
     !invalid &&
+    !choosingText &&
     !busy &&
     !p.stale &&
     !p.conflict &&
@@ -114,6 +117,7 @@ export function RoomComposer({
     text.length <= limit;
   const context = info?.snapshot,
     edits = p.edits.current;
+  const applied = translation?.counter === edits && translation.stamp === context ? translation : undefined;
   const onClose = () => {
     open('');
     show(undefined);
@@ -126,7 +130,7 @@ export function RoomComposer({
     tell('');
   }
   function begin(mode: AssistMode) {
-    if (!info || !p.readyToSend) return;
+    if (!info || !p.readyToSend || sending.current || busy) return;
     const node = composer.input.current;
     const selected = !!node && node.selectionStart !== node.selectionEnd && (mode === 'polish' || mode === 'translate');
     const start = selected ? node.selectionStart : 0,
@@ -141,7 +145,24 @@ export function RoomComposer({
     tell('');
     show({ mode, source: text, start, end, stamp: info.snapshot, counter: p.edits.current, requestId: requestId() });
   }
+  function revisitTranslation(previous: AssistSelection, mode: 'translate' | 'back') {
+    onClose();
+    fail('');
+    tell('');
+    // 换一版使用原始选区，回译只读取刚填入的译文。
+    const end = text.length - (previous.source.length - previous.end);
+    show({
+      ...previous,
+      ...(mode === 'back' ? { source: text, end } : {}),
+      mode,
+      requestId: requestId(),
+    });
+  }
   function restore(text: string) {
+    if (sending.current) {
+      tell('正在发送，请稍后再填入。');
+      return;
+    }
     if (p.value.current.text.trim() && !confirm('当前输入框已有文字。替换后可还原这份原稿，确定继续？')) return;
     p.update({ ...p.value.current, kind: 'manual', text, original: p.value.current.text });
     composer.input.current?.focus();
@@ -161,7 +182,7 @@ export function RoomComposer({
     onSummary(() => begin('summary'));
     onHealth(() => switchPanel('health'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onSummary, onHealth, context, edits, p.readyToSend]);
+  }, [onSummary, onHealth, context, edits, p.readyToSend, busy]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -169,7 +190,7 @@ export function RoomComposer({
     };
   }, []);
   async function upload(chosen?: File) {
-    if (!chosen || !wa) return;
+    if (!chosen || !wa || sending.current) return;
     wait('upload');
     fail('');
     try {
@@ -188,12 +209,14 @@ export function RoomComposer({
       if (file.current) file.current.value = '';
     }
   }
-  function preview() {
-    if (!canSubmit) return;
+  function submit() {
+    if (!canSubmit || !context || sending.current) return;
     onClose();
     fail('');
     tell('');
-    confirmSend({ stamp: p.current.current, edit: p.edits.current });
+    const snapshot = { stamp: context, edit: edits };
+    if (direct) void send(snapshot);
+    else confirmSend(snapshot);
   }
   // An uncertain transport must retain the same idempotency key on retry. Known rejection
   // can be edited/reviewed. Never fall through to another business or another channel.
@@ -205,8 +228,8 @@ export function RoomComposer({
     }
     return value;
   }
-  async function send() {
-    if (!review || !canSubmit || sending.current || review.stamp !== p.current.current || review.edit !== p.edits.current)
+  async function send(snapshot: SendSnapshot) {
+    if (!canSubmit || sending.current || snapshot.stamp !== p.current.current || snapshot.edit !== p.edits.current)
       return;
     sending.current = true;
     wait('send');
@@ -214,11 +237,17 @@ export function RoomComposer({
     let completed = 0,
       feedback = '';
     try {
-      await p.flush();
-      if (p.edits.current !== p.saved.current || review.stamp !== p.current.current || !mounted.current)
+      const saved = await p.flush();
+      if (
+        !saved ||
+        snapshot.edit !== p.edits.current ||
+        snapshot.edit !== p.saved.current ||
+        snapshot.stamp !== p.current.current ||
+        !mounted.current
+      )
         throw new Error('会话或草稿已更新，请重新核对。');
       if (social) {
-        const key = JSON.stringify([review.stamp, scope.audience, text, kind]);
+        const key = JSON.stringify([snapshot.stamp, scope.audience, text, kind]);
         const r = await submitSocial(social, {
           kind: scope.audience,
           text: text.trim(),
@@ -244,6 +273,7 @@ export function RoomComposer({
         let based = info!.latest;
         for (const [i, id] of files.entries()) {
           if (!mounted.current) break;
+          if (snapshot.edit !== p.edits.current) throw new Error('草稿已更新，请重新核对附件。');
           const key = JSON.stringify([wa.sending.businessKey, wa.activeRoom, based, i ? null : text, id]);
           const r = await api<WaOutcome>('whatsapp/send', 'POST', {
             customerId: wa.customer.id,
@@ -269,7 +299,7 @@ export function RoomComposer({
     } catch (e) {
       fail((completed ? '前 ' + completed + ' 份已提交，请只核对剩余内容。' : '') + explain(e));
     } finally {
-      if (completed && p.edits.current === review.edit) {
+      if (completed && p.edits.current === snapshot.edit) {
         p.update({ ...emptyDraft, attachments: draft.attachments.slice(completed) }, true);
         await p.flush();
       }
@@ -313,6 +343,11 @@ export function RoomComposer({
           locate={locate}
           changed={changed}
           close={onClose}
+          onInserted={() => {
+            setTranslation(assist.mode === 'translate' ? { ...assist, counter: p.edits.current } : undefined);
+            onClose();
+            composer.input.current?.focus();
+          }}
           onHealth={() => open('health')}
         />
       )}
@@ -429,24 +464,24 @@ export function RoomComposer({
       )}
       <ComposerHandle dragging={composer.dragging} handle={composer.handle} />
       <div className="mi-toolbar" role="group" aria-label="撰写工具">
-        <button disabled={!info} aria-pressed={repliesOpen} onClick={() => switchPanel('replies')}>
+        <button disabled={!info || !!busy} aria-pressed={repliesOpen} onClick={() => switchPanel('replies')}>
           <BookOpen size={14} />
           常用回复
         </button>
-        <button disabled={!p.readyToSend} onClick={() => begin('suggest')}>
+        <button disabled={!p.readyToSend || !!busy} onClick={() => begin('suggest')}>
           <Sparkles size={14} />
           {wa && !info?.latest ? '首联建议' : '推荐回复'}
         </button>
-        <button disabled={!p.readyToSend} onClick={() => begin('translate')}>
+        <button disabled={!p.readyToSend || !!busy} onClick={() => begin('translate')}>
           <Languages size={14} />
           翻译
         </button>
-        <button disabled={!p.readyToSend} onClick={() => begin('polish')}>
+        <button disabled={!p.readyToSend || !!busy} onClick={() => begin('polish')}>
           <Wand2 size={14} />
           优化
         </button>
         {wa?.activeRoom ? (
-          <button disabled={!info} onClick={() => switchPanel('materials')}>
+          <button disabled={!info || !!busy} onClick={() => switchPanel('materials')}>
             <FileText size={14} />
             资料
           </button>
@@ -456,7 +491,7 @@ export function RoomComposer({
             资料
           </Link>
         )}
-        <button aria-label="更多撰写工具" aria-expanded={panel === 'more'} onClick={() => switchPanel('more')}>
+        <button disabled={!!busy} aria-label="更多撰写工具" aria-expanded={panel === 'more'} onClick={() => switchPanel('more')}>
           <Ellipsis size={18} />
         </button>
         {wa && (
@@ -475,7 +510,7 @@ export function RoomComposer({
       <div className="mi-issues">
         {info && p.stale && (
           <div className="mi-alert">
-            有新消息或身份变更。<button onClick={p.acknowledge}>已核对，保留本稿</button>
+            有新消息或身份变更。<button disabled={!!busy} onClick={p.acknowledge}>已核对，保留本稿</button>
           </div>
         )}
         {p.error && (
@@ -507,6 +542,7 @@ export function RoomComposer({
             )}
             <button
               aria-label="移除附件"
+              disabled={!!busy}
               onClick={() => p.update({ ...draft, attachments: draft.attachments.filter((_, idx) => i !== idx) })}
             >
               <X size={14} />
@@ -519,7 +555,20 @@ export function RoomComposer({
               <summary>原稿</summary>
               <p dir="auto">{original}</p>
             </details>
-            <button onClick={() => p.update({ ...draft, text: original, kind: 'manual', original: '' })}>
+            {applied && !assist && !busy && p.readyToSend && (
+              <>
+                <button onClick={() => revisitTranslation(applied, 'back')}>中文回译</button>
+                <button onClick={() => revisitTranslation(applied, 'translate')}>换一版</button>
+              </>
+            )}
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                onClose();
+                p.update({ ...draft, text: original, kind: 'manual', original: '' });
+                composer.input.current?.focus();
+              }}
+            >
               <Undo2 size={13} />
               还原
             </button>
@@ -561,7 +610,7 @@ export function RoomComposer({
           }
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
-            preview();
+            if (!e.repeat) submit();
           }
         }}
       />
@@ -570,19 +619,21 @@ export function RoomComposer({
           <span>
             {audienceLabel[scope.audience]} · {saveLabel}
           </span>
-          {blocked ? <span title={blocked}>{blocked}</span> : <span>手动核对后发送</span>}
+          <span title={blocked || undefined}>
+            {blocked || (choosingText ? '选用或关闭建议后可发送' : direct ? '点击直接发送' : '手动核对后发送')}
+          </span>
         </div>
         {wa?.sending.templates && wa.window.status !== 'OPEN' ? (
-          <button className="mi-primary" disabled={wa.sending.optedOut} onClick={() => switchPanel('templates')}>
+          <button className="mi-primary" disabled={wa.sending.optedOut || !!busy} onClick={() => switchPanel('templates')}>
             选择模板
           </button>
         ) : (
           <button
             className="mi-primary"
-            aria-label="核对并发送"
-            title={blocked || invalid || '核对并发送（Ctrl / ⌘ Enter）'}
+            aria-label={direct ? '回复私信' : '核对并发送'}
+            title={blocked || invalid || (direct ? '直接发送' : '核对并发送') + '（Ctrl / ⌘ Enter）'}
             disabled={!canSubmit}
-            onClick={preview}
+            onClick={submit}
           >
             <Send size={15} />
             {busy === 'send'
@@ -596,7 +647,7 @@ export function RoomComposer({
         )}
       </div>
       <Dialog
-        open={!!review}
+        open={!direct && !!review}
         title={'核对' + audienceLabel[scope.audience]}
         onClose={() => {
           if (!busy) confirmSend(undefined);
@@ -604,32 +655,14 @@ export function RoomComposer({
         className="mi-dialog"
       >
         <div className="mi-form">
-          <p>发送身份　{identity}</p>
-          <p>
-            接收人　{recipient} {wa?.sending.recipient}
-          </p>
-          <strong>
-            {isPublic ? '所有可查看原帖的人均可看到' : scope.audience === 'INVITE' ? '私下邀请 · 只能发送一次' : '仅本次私信'}
-          </strong>
-          {wa && (
-            <p>
-              窗口截止　{wa.window.expiresAt ? formatDateTime(wa.window.expiresAt, timezone) : '尚未核实'} ·{' '}
-              {wa.sending.templates ? '有审核模板通道' : '无模板通道'}
-            </p>
-          )}
+          <p>发送身份　{social?.assetName}</p>
+          <p>接收人　{social?.name}</p>
+          <strong>{isPublic ? '所有可查看原帖的人均可看到' : '私下邀请 · 只能发送一次'}</strong>
           {original && <p className="mi-original">原稿　{original}</p>}
           <strong>将发送内容</strong>
           <p dir="auto" className="mi-original">
             {text}
           </p>
-          {fileRows.map(
-            (f) =>
-              f && (
-                <p key={f.id}>
-                  {f.fileName} · {fileSize(f.size)}
-                </p>
-              ),
-          )}
           <Difference source={original} text={text} />
           <p>请确认型号、数量、币种、运费、税费、交货条件和交期均已经核实。</p>
           {(blocked || review?.stamp !== context || review?.edit !== edits) && (
@@ -638,9 +671,9 @@ export function RoomComposer({
           <button
             className="mi-primary"
             disabled={!canSubmit || review?.stamp !== context || review?.edit !== edits}
-            onClick={send}
+            onClick={() => review && void send(review)}
           >
-            {busy ? '正在提交…' : '确认发送' + (fileRows.length > 1 ? ' ' + fileRows.length + ' 份' : '')}
+            {busy ? '正在提交…' : '确认发送'}
           </button>
         </div>
       </Dialog>

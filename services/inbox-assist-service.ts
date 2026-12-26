@@ -35,6 +35,11 @@ const suggestion = z.object({
   sourceMessageIds: ids,
   sourceRecordIds: ids,
 });
+const polishedVersion = z.object({
+  label: txt.max(100),
+  text: txt,
+  meaningZh: txt.regex(/\p{Script=Han}/u),
+});
 const brief = z.object({
   label: z.enum(['上次谈到', '客户需求', '尚待确认', '下一问']),
   text: txt.max(600),
@@ -61,7 +66,9 @@ Write outbound text in the specified output language. For a public comment use o
 const prompts = {
   suggest: `Write ONE short, natural answer to the latest inbound. If this is a first contact, thank them for their inquiry and ask one useful question based on the form. Never ask for a fact already supplied. If freight is unknown ask only for essential missing delivery details such as postcode and warehouse versus store, and offer to check freight without quoting. A profile with hasPostcode=true already has the postcode. Preserve quantity and size when relevant. For public comments ask the person to continue privately. Respect the selected tone (short, question, quote preparation or main). The previous draft is for variation only. No internal reasoning.
 JSON {"draft":"...","meaningZh":"简明中文意思","reason":"一项可核实的业务依据","nextAction":"销售下一步","sourceMessageIds":["exact message id"],"sourceRecordIds":["exact record id"],"missingFacts":["尚待核实"],"riskFlags":["风险"]}. Cite only IDs actually supplied in messages and records. Cite the latest customer message, or the form/profile for a first contact.`,
-  polish: `Edit only the supplied selection. Keep its facts, intent and trade terms exactly unchanged. Give three genuinely distinct versions. JSON {"versions":[{"label":"中文改动说明","text":"..."}]}.`,
+  polish: `Edit only the supplied selection. Keep its facts, intent and trade terms exactly unchanged. Give three genuinely distinct versions.
+For each version, put only the customer-facing wording in text. In meaningZh, faithfully translate that specific version into concise Simplified Chinese, preserving its tone, numbers, units and trade terms. Keep the description of the edit in label only.
+JSON {"versions":[{"label":"中文改动说明","text":"...","meaningZh":"这一版话术的完整中文意思"}]}.`,
   translate:
     'Translate only the selection faithfully, keeping all numbers, product codes, Queen/King names, units, currencies and trade terms. JSON {"draft":"..."}.',
   back: 'Translate the selection back to simplified Chinese literally. Retain currency, model, sizes and units. JSON {"draft":"..."}.',
@@ -244,7 +251,13 @@ export function parseAssistant(
     return { ...r, summary, sourceMessageIds: [...new Set(summary.flatMap((x) => x.sourceMessageIds))] };
   }
   if (mode === 'polish') {
-    const { versions } = z.object({ versions: z.array(z.object({ label: txt.max(100), text: txt })).length(3) }).parse(raw);
+    const parsed = z.object({ versions: z.array(polishedVersion).length(3) }).safeParse(raw);
+    if (!parsed.success) {
+      if (parsed.error.issues.some((issue) => issue.path.at(-1) === 'meaningZh'))
+        throw rejected('部分优化话术缺少中文释义，请重新生成');
+      throw parsed.error;
+    }
+    const { versions } = parsed.data;
     if (new Set(versions.map((v) => v.text)).size !== 3) throw rejected('优化结果重复，请核对原文');
     versions.forEach((v) => check(v.text));
     return { ...r, versions };

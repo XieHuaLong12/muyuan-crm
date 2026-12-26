@@ -20,6 +20,11 @@ import { acceptWaTest, seedInboxFixture } from './support/inbox-fixture';
 import { deleteTestCustomers } from './identity-test-cleanup';
 
 const reply = (content: object) => Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
+const polishedVersions = [
+  { label: '自然说明', text: "Here's the situation.", meaningZh: '情况是这样的。' },
+  { label: '口语表达', text: "So, here's the thing.", meaningZh: '事情是这样的。' },
+  { label: '简洁引入', text: 'Let me explain.', meaningZh: '我来解释一下。' },
+];
 const status = (code: number) => (err: unknown) => !!err && (err as { status: number }).status === code;
 const read = (user: Actor, scope: MessageScope, ids: string[] = []) =>
   inboxPrivate(user, { scope, actorId: user.id, action: { op: 'load', ids } }) as Promise<PrivateRoom>;
@@ -62,6 +67,17 @@ test('X10 X26 · 变量、数字、型号和公开敏感内容单独核对', () 
       ),
     status(422),
   );
+});
+
+test('X11 · 每版优化话术都需要中文释义，仍校验重复及公开敏感内容', () => {
+  const parse = (versions: unknown[]) =>
+    parseAssistant('polish', { versions }, { messages: [], records: [], selection: '是这样的', public: true });
+  const [first, second, third] = polishedVersions;
+  for (const meaningZh of [undefined, '  ', 'Let me explain.']) {
+    assert.throws(() => parse([first, second, { ...third, meaningZh }]), { status: 422, message: /中文释义/ });
+  }
+  assert.throws(() => parse([first, second, { ...third, text: first.text }]), status(422));
+  assert.throws(() => parse([first, second, { ...third, text: 'Freight is 40' }]), status(422));
 });
 
 test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果', async (t) => {
@@ -356,12 +372,11 @@ test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果',
     assert.equal(await db.whatsAppMessage.count({ where: { customerId, direction: 'OUTBOUND' } }), 0);
     globalThis.fetch = async (_url, init) => {
       body = String(init?.body);
-      return reply({ versions: ['A', 'B', 'C'].map((label) => ({ label, text: label + ' hello' })) });
+      return reply({ versions: polishedVersions });
     };
-    assert.equal(
-      (await inboxAssist(sales, { ...req, requestId: randomUUID(), text: 'hello', mode: 'polish' })).versions.length,
-      3,
-    );
+    const polished = await inboxAssist(sales, { ...req, requestId: randomUUID(), text: '是这样的', mode: 'polish' });
+    assert.deepEqual(polished.versions, polishedVersions);
+    assert.ok(body.includes('meaningZh'));
     assert.ok(!body.includes('Sydney'));
     const summary = ['上次谈到', '客户需求', '尚待确认', '下一问'].map((label) => ({
       label,
