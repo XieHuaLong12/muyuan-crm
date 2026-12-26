@@ -464,6 +464,7 @@ export async function readProfile(user: Actor, input: unknown) {
         orderBy: [{ occurredAt: 'asc' }, { leadKey: 'asc' }],
         select: {
           leadKey: true,
+          accountId: true,
           occurredAt: true,
           platform: true,
           adId: true,
@@ -544,7 +545,7 @@ export async function readProfile(user: Actor, input: unknown) {
     }
     const {answers,updatedAt,...lead}=l;
     const original=l.source==='MANUAL'&&l.status==='MANUAL'&&l.occurredAt?manualEntry(answers):null;
-    return {...lead,need,manual:original?{...original,leadKey:l.leadKey,occurredAt:l.occurredAt!.toISOString(),revision:updatedAt.toISOString()}:null};
+    return {...lead,accountId:user.role==='ADMIN'?lead.accountId:null,need,manual:original?{...original,leadKey:l.leadKey,occurredAt:l.occurredAt!.toISOString(),revision:updatedAt.toISOString()}:null};
   });
   return {
     customer,

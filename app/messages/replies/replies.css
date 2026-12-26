@@ -1,0 +1,53 @@
+.qr-page{max-width:1240px;margin:0 auto;min-width:0}
+.qr-box{background:var(--mu-surface);border:1px solid var(--mu-line);border-radius:12px;overflow:clip}
+.qr-page :is(input,button,select),.qr-editor .mi-form button{border:1px solid var(--mu-line);border-radius:7px;background:#fff;font:13px/1.5 var(--mu-font);color:var(--mu-ink);padding:6px 10px;min-height:34px;min-width:0}
+.qr-page :is(a,button){cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:5px;justify-content:center}
+.qr-page a{font-size:13px;color:var(--mu-action)}
+.qr-page button:disabled{opacity:.6;cursor:wait}
+.qr-page button:hover:not(:disabled),.qr-page button[aria-pressed=true]{color:var(--mu-action);background:var(--mu-hover);border-color:transparent}
+.qr-page button.qr-main{background:var(--mu-action);color:#fff;border-color:var(--mu-action)}
+.qr-page button.qr-main:hover:not(:disabled){background:#4936b2;color:white}
+.qr-filters{padding:15px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.qr-filters [role=group]{margin-right:auto;display:flex;gap:2px}
+.qr-filters [aria-pressed],.qr-page .qr-row button{border-color:transparent}
+.qr-find{display:flex;align-items:center;color:var(--mu-subtle);position:relative;min-width:0}
+.qr-find svg{position:absolute;left:10px}
+.qr-page .qr-find input{padding-left:31px;width:222px}
+.qr-starters{padding:14px 16px;gap:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));background:var(--mu-nav);border-top:1px solid var(--mu-line)}
+.qr-page .qr-starters p{grid-column:1/-1;font-size:13px;color:var(--mu-subtle);margin:0 0 3px}
+.qr-page .qr-starters button{padding:12px;align-items:flex-start;text-align:left;justify-content:space-between;gap:8px}
+.qr-starters svg{flex:none}
+.qr-page small,.qr-help{color:var(--mu-subtle);font-size:12px}
+.qr-starters small,.qr-entry>span>small:last-child,.qr-entry>span>span{display:block;margin-top:4px}
+.qr-row{display:flex;gap:10px;align-items:center;padding:8px 15px;border-top:1px solid var(--mu-line)}
+.qr-page .qr-row .qr-entry{display:grid;text-align:left;flex:1;grid-template-columns:minmax(150px,1fr) minmax(130px,18%) 128px 18px;gap:16px}
+.qr-page .qr-entry strong{font-size:14px}
+.qr-entry>span{min-width:0;overflow-wrap:anywhere}
+.qr-entry>span>span{overflow:hidden;white-space:nowrap;color:var(--mu-subtle);text-overflow:ellipsis}
+.qr-help{margin-top:15px;line-height:1.75}
+.qr-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;padding:clamp(34px,7vh,80px) 16px;border-top:1px solid var(--mu-line)}
+.qr-empty strong{font-size:16px}
+.qr-empty p{color:var(--mu-subtle);font-size:13px;margin:0}
+.qr-page :is([role=alert],[role=status]){color:var(--mu-subtle);margin:0;padding:8px 18px;background:var(--mu-nav)}
+.qr-page [role=alert],.qr-editor [role=alert]{color:#933921}
+.mi-dialog.qr-editor{width:min(620px,94vw)}
+.qr-editor fieldset{margin:0;padding:0;border:0;display:grid;grid-template-columns:minmax(0,1fr);gap:13px}
+.qr-editor fieldset :is(textarea,input){width:100%;resize:vertical}
+.qr-editor .qr-buttons{justify-content:flex-end;position:sticky;bottom:-28px;background:white;border-top:1px solid var(--mu-line);padding:13px 0}
+.qr-editor .qr-buttons button:first-child:not(:nth-last-child(2)){margin-right:auto}
+@media(max-width:767px){
+  .qr-page :is(input,select,button,a),.qr-editor .mi-form :is(input,select,button){min-height:44px}
+  .qr-page button,.qr-editor button{min-width:44px}
+  .qr-page input,.qr-editor :is(input,select,textarea){font-size:16px}
+  .qr-filters{padding:10px;gap:7px}
+  .qr-filters [role=group]{width:100%;justify-content:space-between}
+  .qr-filters [role=group] button{padding:5px}
+  .qr-page .qr-find,.qr-page .qr-find input{width:100%}
+  .qr-filters select{flex:1}
+  .qr-row{gap:0;padding:6px}
+  .qr-page .qr-row .qr-entry{grid-template-columns:minmax(0,1fr) 14px;gap:6px;padding:7px}
+  .qr-entry>span:nth-of-type(2){display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;grid-column:1}
+  .qr-entry>svg{grid-column:2;grid-row:1/3}
+  .qr-entry>small{display:none}
+  .qr-editor .qr-buttons{bottom:-14px}
+}

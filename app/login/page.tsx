@@ -1,4 +1,5 @@
 'use client';
+import {workspaceReturn} from '@/lib/workspace-return';
 import { workspaceHome } from '@/lib/role-workspace';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
@@ -16,8 +17,7 @@ export default function Login(){
         const user=await api<{role:string}>('auth/login','POST',Object.fromEntries(new FormData(e.currentTarget)));
         if(typeof BroadcastChannel==='function')new BroadcastChannel('muyuan-auth').postMessage('login');
         const next=new URL(location.href).searchParams.get('next')||'';
-        const destination=next.startsWith('/')&&!next.startsWith('//')&&!next.includes('\\')&&!/^\/(?:login|api)(\/|\?|$)/.test(next)
-          &&new URL(next,location.origin).origin===location.origin?next:workspaceHome(user.role);
+        const destination=workspaceReturn(next)||workspaceHome(user.role);
         window.location.replace(destination);
       }catch(e){setError((e as Error).message);}finally{setBusy(false);}
     }}>

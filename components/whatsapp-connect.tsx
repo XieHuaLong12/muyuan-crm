@@ -60,12 +60,14 @@ function parseMetaMessage(data: unknown) {
   return data && typeof data === 'object' ? data as Record<string, unknown> : null;
 }
 
-export function WhatsAppConnect() {
+export function WhatsAppConnect({isolated=false}:{isolated?:boolean}) {
   const [status, setStatus] = useState<ConnectionStatus>();
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
   const [sdkReady, setSdkReady] = useState(false);
+  const [requested,request]=useState(false);
+  const running=useRef(false);
   const sessionRef = useRef<EmbeddedSession | null>(null);
 
   const refresh = useCallback(async () => {
@@ -80,10 +82,10 @@ export function WhatsAppConnect() {
   useEffect(() => { void refresh(); }, [refresh]);
 
   useEffect(() => {
-    if (!status?.configured || !status.appId) return;
+    if (!requested||isolated||!status?.configured || !status.appId) return;
     const init = () => {
       if (!window.FB) return;
-      window.FB.init({ appId: status.appId, cookie: true, xfbml: false, version: status.graphVersion });
+      window.FB.init({ appId: status.appId, cookie: false, xfbml: false, version: status.graphVersion });
       setSdkReady(true);
     };
     if (window.FB) {
@@ -98,13 +100,15 @@ export function WhatsAppConnect() {
       script.defer = true;
       script.crossOrigin = 'anonymous';
       script.src = 'https://connect.facebook.net/en_US/sdk.js';
+      script.onerror=()=>{script.remove();request(false);setError('官方登录组件加载失败，请检查网络后重试。');};
       document.body.appendChild(script);
     }
-  }, [status]);
+    return ()=>{if(window.fbAsyncInit===init)delete window.fbAsyncInit;};
+  }, [status,requested,isolated]);
 
   useEffect(() => {
     const receive = (event: MessageEvent) => {
-      if (!['https://www.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com'].includes(event.origin)) return;
+      if (!running.current || !['https://www.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com'].includes(event.origin)) return;
       const data = parseMetaMessage(event.data);
       if (!data || data.type !== 'WA_EMBEDDED_SIGNUP') return;
       const eventName = typeof data.event === 'string' ? data.event : '';
@@ -120,7 +124,7 @@ export function WhatsAppConnect() {
       } else if (eventName === 'CANCEL' || eventName === 'CANCEL_WHATSAPP_BUSINESS_APP_ONBOARDING') {
         setInfo('你取消了 WhatsApp 连接，没有修改现有号码。');
       } else if (eventName === 'ERROR') {
-        setError(typeof payload.error_message === 'string' ? payload.error_message : 'Meta Embedded Signup 返回错误');
+        setError('Meta 未批准本次连接，请在官方后台核对权限。');
       }
     };
     window.addEventListener('message', receive);
@@ -136,12 +140,14 @@ export function WhatsAppConnect() {
   };
 
   const connect = () => {
-    if (!status?.configured || !window.FB || !sdkReady) return;
+    if (isolated||running.current||!status?.configured || !window.FB || !sdkReady) return;
+    running.current=true;
     sessionRef.current = null;
     setBusy(true);
     setError('');
     setInfo('正在打开 Meta 官方 WhatsApp 共存授权…');
-    window.FB.login(async (response) => {
+    try{window.FB.login(async (response) => {
+      if(!running.current)return;
       try {
         const code = response.authResponse?.code;
         if (!code) {
@@ -162,6 +168,7 @@ export function WhatsAppConnect() {
       } catch (e) {
         setError((e as Error).message);
       } finally {
+        running.current=false;sessionRef.current=null;
         setBusy(false);
       }
     }, {
@@ -174,47 +181,49 @@ export function WhatsAppConnect() {
         version: 'v4',
         sessionInfoVersion: '3',
       },
-    });
+    });}catch{running.current=false;setBusy(false);setError('无法打开授权，请检查浏览器弹窗和登录配置。');}
   };
 
   const connection = status?.connection;
   const connected = connection?.status === 'CONNECTED';
-  return <section className="card full">
-    <div className="card-title">
+  return <section className="wa-business">
+    <div className="wa-connect-head">
       <div>
         <h3>WhatsApp Business 连接</h3>
-        <p className="muted">使用 Meta 官方 Coexistence，让手机 WhatsApp Business 保持可用，同时把新消息同步进 CRM。</p>
+        <p className="muted">使用 Meta 官方共存授权。号码是否支持共存、历史可见范围与收发权限以实际授权和联测为准。</p>
       </div>
-      <span className={connected ? 'green' : 'muted'}>{connected ? '● 已连接' : '○ 未连接'}</span>
+      <span>{connected ? '主连接已登记' : '主连接未启用'}</span>
     </div>
 
-    {!status ? <div className="loading">正在检查 WhatsApp 配置…</div> : <>
+    {isolated&&<p>隔离环境不加载官方登录组件，也不会改变线上授权。</p>}
+    {error&&<p role="alert">{error}</p>}
+    {!status ? error?<button onClick={()=>void refresh()}>重试</button>:<p>正在检查配置…</p> : <>
       {!status.configured && <div className="notice">
-        CRM 代码已就绪，但 Hostinger 还缺少：<strong>{status.missing.join('、')}</strong>
+        服务端尚未配置 <strong>{status.missing.join('、')}</strong>
       </div>}
 
       <div className="target-grid">
         <div className="target-item"><div className="between"><strong>Webhook</strong><ShieldCheck size={18}/></div><small>{status.webhookUrl}</small></div>
         <div className="target-item"><div className="between"><strong>连接模式</strong><Link2 size={18}/></div><small>WhatsApp Business App + Cloud API 共存</small></div>
         {connected && <>
-          <div className="target-item"><strong>{connection.displayPhoneNumber || '已连接号码'}</strong><small>{connection.verifiedName || 'WhatsApp Business'}</small></div>
+          <div className="target-item"><strong>{connection.displayPhoneNumber?'•••• '+connection.displayPhoneNumber.slice(-4):'已连接号码'}</strong><small>{connection.verifiedName || 'WhatsApp Business'}</small></div>
           <div className="target-item"><strong>Phone Number ID</strong><small>{'•••• '+connection.phoneNumberId.slice(-4)}</small></div>
           <div className="target-item"><strong>WABA ID</strong><small>{'•••• '+connection.wabaId.slice(-4)}</small></div>
           <div className="target-item"><div className="between"><strong>Webhook 订阅</strong><CheckCircle2 size={18}/></div><small>{connection.subscribedAt ? '已完成' : '等待确认'}</small></div>
         </>}
       </div>
 
-      {connection?.lastError && <p className="error">上次连接错误：{connection.lastError}</p>}
-      {error && <p className="error">{error}</p>}
+      {connection?.lastError&&<p role="alert">上次连接未完成，请核对权限后重试。</p>}
       {info && <p className="muted">{info}</p>}
 
       <div className="actions">
-        <button className="primary" disabled={!status.configured || !sdkReady || busy} onClick={connect}>
+        {!sdkReady?<button className="primary" disabled={isolated||!status.configured||requested} onClick={()=>{setError('');request(true);}}>
+          {requested?'正在加载…':'加载官方登录组件'}</button>:<button className="primary" disabled={isolated||!status.configured || busy} onClick={connect}>
           {busy ? <RefreshCw size={17}/> : <Link2 size={17}/>}{connected ? '添加或重新授权业务号' : '连接现有 WhatsApp'}
-        </button>
+        </button>}
         <button disabled={busy} onClick={()=>void refresh()}><RefreshCw size={17}/>刷新状态</button>
       </div>
-      <p className="muted">此按钮不会执行“迁移号码”或“解除 WhatsApp Business App”。只有 Meta 官方 Embedded Signup 共存流程完成后，CRM 才会保存连接。</p>
+      <p className="muted">请在官方界面核对企业、WABA 与具体号码。连接完成后仍需分别核验入站、回执、消息和模板。</p>
     </>}
   </section>;
 }

@@ -22,6 +22,7 @@ export async function testConnection(actorId:string,operationId:string,r:AiRoute
 }
 async function run<T>(job:Job<T>,testRoute?:AiRoute):Promise<AiResult<T>>{
   const {scene,actorId,parse,systemPrompt,context,temperature,step='main'}=job;
+  if(process.env.CRM_BLOCK_EXTERNAL==='1')throw new HttpError(409,'隔离体验环境不调用外部模型');
   if(stopped())throw aiError('STOPPED');
   const cfg=await published();
   if(cfg?.paused)throw aiError('STOPPED');

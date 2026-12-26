@@ -74,7 +74,7 @@ html,body{font-family:var(--mu-font);background:var(--mu-bg);color:var(--mu-ink)
 .mu-notification-prefs>span:first-child{margin-right:auto}
 .bos.muyuan .bos-section-tabs{margin:0;flex:none;display:flex;gap:22px;align-items:stretch;overflow:auto;white-space:nowrap;background:white;padding:0 24px;border-bottom:1px solid var(--mu-line);scrollbar-width:none}
 .bos.muyuan .bos-section-tabs a{display:flex;align-items:center;padding:0 2px;height:44px;font-size:13px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mu-subtle)}
-.bos.muyuan .bos-section-tabs a[aria-current]{color:var(--mu-action);border-color:var(--mu-action);font-weight:570}
+.bos.bos-v2.muyuan .bos-section-tabs a[aria-current=page]{background:white;color:var(--mu-action);border-color:var(--mu-action);font-weight:570}
 .bos.muyuan .bos-section-tabs a:hover{color:var(--mu-action)}
 .bos.muyuan .bos-main:not(:has(.my-day,.bos-messages-page,.customer-card,.v-report,.mu-full)){padding:22px 24px 48px;display:block}
 .bos.muyuan .bos-main .bos-page-header{gap:16px;margin:0 0 18px;align-items:center;flex-wrap:wrap}
@@ -129,7 +129,7 @@ html,body{font-family:var(--mu-font);background:var(--mu-bg);color:var(--mu-ink)
   .bos.bos-v2.muyuan .bos-mobile-nav{background:white;border-top:1px solid var(--mu-line);box-shadow:none}
   .bos.bos-v2.muyuan .bos-mobile-nav :is(a,button){color:var(--mu-subtle)}
   .bos.bos-v2.muyuan .bos-mobile-nav :is([aria-current=page],.is-current){color:var(--mu-action);font-weight:600}
-  .bos.bos-v2.muyuan .bos-mobile-nav [aria-current=page] .bos-mobile-nav-icon{background:var(--mu-hover)}
+  .bos.bos-v2.muyuan .bos-mobile-nav :is([aria-current=page],.is-current) .bos-mobile-nav-icon{background:var(--mu-hover)}
   .bos-more-sheet,.bos-more-grid a,.bos-more-account,.bos-more-sheet .bos-more-account button{background:var(--mu-nav);color:var(--mu-ink)}
   .bos-more-grid a svg,.bos-more-avatar{color:var(--mu-action)}
   .bos-more-account,.bos-more-grid a{background:white;border-color:var(--mu-line)}

@@ -1,4 +1,4 @@
-import { assertWaSend, businessKey } from './wa-business-service';
+import { assertExplicitBusiness,assertWaSend, businessKey } from './wa-business-service';
 import { templateHoles } from '@/lib/inbox-guard';
 import { bindSend } from './crm-reply-service';
 import { Prisma } from '@prisma/client';
@@ -22,7 +22,7 @@ const providerTemplate = z.object({ id: z.string().min(1).max(100), elementName:
 const CACHE_MS = 5 * 60_000;
 let cache: { at: number; key: string; templates: ApprovedTemplate[] } | null = null;
 
-export const templatesConfigured = () => gupshupReady() && !!process.env.GUPSHUP_APP_ID?.trim();
+export const templatesConfigured = () => process.env.CRM_BLOCK_EXTERNAL!=='1' && gupshupReady() && !!process.env.GUPSHUP_APP_ID?.trim();
 /** Highest {{n}} in the body: Gupshup expects one parameter per numbered placeholder, in order. */
 export const templateVariables = (body: string) => Math.max(0, ...[...body.matchAll(/\{\{\s*(\d{1,2})\s*\}\}/g)].map(match => Number(match[1])));
 export const renderTemplate = (body: string, params: string[]) => body.replace(/\{\{\s*(\d{1,2})\s*\}\}/g, (whole, n) => params[Number(n) - 1] ?? whole);
@@ -189,10 +189,11 @@ async function checkTemplateAccount(customerId:string,conversationId?:string,sel
   const accountId=gupshupSource()!;
   if(selected&&selected!==businessKey('gupshup',accountId))throw new HttpError(409,'当前业务号不支持模板发送，不会切换到其他业务号');
   if(conversationId&&!await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{provider:'gupshup',accountId,customerId,status:{in:['MATCHED','MANUAL']}}},select:{id:true}}))throw new HttpError(409,'模板与当前业务号码不匹配');
+  await assertExplicitBusiness(customerId,'gupshup',accountId,selected,conversationId);
   await assertWaSend('gupshup',accountId,version);
 }
 
-export const templateSendSchema = z.object({businessKey:z.string().length(64).optional(),businessVersion:z.number().int().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
+export const templateSendSchema = z.object({expectedText:z.string().max(20000).optional(),businessKey:z.string().length(64).optional(),businessVersion:z.number().int().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
   params: z.array(z.string().trim().min(1, '请填写模板中的每个变量').max(1000)).max(20).default([]), requestId: z.string().uuid() });
 
 export async function sendTemplateMessage(input: unknown, user: Actor) {
@@ -200,10 +201,11 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   const customer = await accessible(v.customerId, user);
   if (!templatesConfigured()) throw new HttpError(503, '尚未配置 Gupshup 模板发送（需要 GUPSHUP_APP_ID 等配置）');
   await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,v.businessVersion);
-  const template = (await approvedTemplates()).find(item => item.id === v.templateId);
+  const template = (await approvedTemplates(v.expectedText!==undefined)).find(item => item.id === v.templateId);
   if (!template) throw new HttpError(404, '模板不存在或尚未审核通过');
   if (v.params.length !== template.variables) throw new HttpError(400, `这个模板需要填写 ${template.variables} 个变量`);
   const content = renderTemplate(template.body, v.params);
+  if(v.expectedText!==undefined&&content!==v.expectedText)throw new HttpError(409,'平台模板内容已变化，请重新预览');
   if(templateHoles(content))throw new HttpError(409,'模板仍有未填写的变量');
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId: v.requestId } });
   if (existing) {
@@ -232,7 +234,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
 
   let providerMessageId = '';
   try {
-    const response = await fetch('https://api.gupshup.io/wa/api/v1/template/msg', { method: 'POST',
+    const response = await fetch('https://api.gupshup.io/wa/api/v1/template/msg', { method: 'POST',redirect:'error',
       headers: { apikey: process.env.GUPSHUP_API_KEY!.trim(), 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': process.env.GUPSHUP_APP_NAME!.trim(),
         template: JSON.stringify({ id: template.id, params: v.params }) }),

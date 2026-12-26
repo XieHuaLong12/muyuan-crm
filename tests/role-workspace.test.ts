@@ -44,8 +44,8 @@ test('the sidebar is short: related pages are tabs of one section',()=>{
 });
 
 test('the phone bar shows four sections and keeps every other one behind 更多',()=>{
-  assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['工作台','/workbench'],['消息','/messages'],['客户','/customers'],['数据','/command-center']]);
-  assert.deepEqual(phoneNavigation('SALES').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['消息','/messages'],['客户','/customers'],['报价','/products']]);
+  assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/command-center/customers']]);
+  assert.deepEqual(phoneNavigation('SALES').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/outreach']]);
   assert.deepEqual(phoneNavigation('ADMIN').more.map(section=>section.label),['获客','记账']);
   assert.deepEqual(phoneNavigation('SALES').more.map(section=>section.label),[]);
   for(const role of ['SALES','ADMIN']){

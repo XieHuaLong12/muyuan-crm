@@ -6,6 +6,7 @@ import path from 'node:path';
 import { db } from '@/lib/db';
 import { Actor, HttpError } from '@/lib/auth';
 import { graphVersion } from '@/lib/meta-graph';
+import {assertWaMediaReadable} from './wa-business-service';
 import { accessible } from './customer-service';
 export const MEDIA_TYPES_ALLOWED = new Set(['image/jpeg','image/png','image/webp','image/gif','application/pdf','audio/mpeg','audio/ogg','audio/ogg; codecs=opus','audio/mp4','audio/wav','audio/aac','audio/amr','video/mp4','text/plain','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
 export function mediaKind(mimeType:string){return ['image/jpeg','image/png'].includes(mimeType)?'image':['audio/mpeg','audio/mp4','audio/aac','audio/amr','audio/ogg; codecs=opus'].includes(mimeType)?'audio':mimeType==='video/mp4'?'video':'file';}
@@ -131,10 +132,13 @@ async function fetchProviderMedia(message:MediaMessage,ref:NonNullable<ReturnTyp
 export async function archiveMessageMedia(messageId:string){
   const message=await db.whatsAppMessage.findUnique({where:{id:messageId},select:{id:true,customerId:true,source:true,providerAccountId:true,messageType:true,mediaUrl:true,mimeType:true,fileName:true,raw:true}});
   if(!message)throw new HttpError(404,'消息不存在');
+  await assertWaMediaReadable(messageId,'message');
   if(archived(message.mediaUrl))return message.mediaUrl!.slice('/api/whatsapp/media/'.length);
   const ref=providerMediaRef(message);
   if(!ref)throw new HttpError(404,'这条消息没有可下载的文件');
+  if(process.env.CRM_BLOCK_EXTERNAL==='1')throw new HttpError(409,'仅可预览本地已有附件，隔离环境不下载外部媒体');
   const file=await fetchProviderMedia(message,ref);
+  await assertWaMediaReadable(messageId,'message');
   if(!file.buffer.length)throw new HttpError(404,'媒体文件为空，请在手机 WhatsApp 中查看');
   const mimeType=ref.mimeType||file.mimeType||'application/octet-stream',bare=mimeType.split(';')[0];
   const fileName=ref.fileName||`${message.messageType.toLowerCase()}-${message.id}.${extensions[bare]||'bin'}`;

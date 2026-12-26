@@ -160,7 +160,7 @@ export async function completeWhatsAppEmbeddedSignup(input: unknown) {
   const meta=await (initialPhoneId?phoneMetadata(initialPhoneId,token.accessToken):discoverPhoneNumber(value.wabaId,token.accessToken))
     .catch(error=>{throw new HttpError(409,error instanceof HttpError&&error.status===409?error.message:'无法核实官方号码，请检查授权范围');});
   if(!/^\d{1,48}$/.test(meta.id)||!meta.displayPhoneNumber)throw new HttpError(409,'平台未返回可核对的业务号码');
-  if(initialPhoneId&&value.phoneNumberId){
+  if(initialPhoneId){
     const url=new URL(graphBase()+'/'+value.wabaId+'/phone_numbers');
     url.searchParams.set('fields','id');url.searchParams.set('limit','100');
     const check=await fetch(url,{headers:{Authorization:'Bearer '+token.accessToken},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)}).catch(()=>null);

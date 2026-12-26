@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
 import { activeWorkspace } from '@/lib/role-workspace';
+import {loginHref} from '@/lib/workspace-return';
 import { SalesHistory } from '@/components/sales-history';
 import { Sidebar } from '@/components/ui/Sidebar';
 import { WorkspaceToolbar } from '@/components/ui/workspace-toolbar';
@@ -45,7 +46,7 @@ export function BOSShell({boot,children}:{boot:Bootstrap;children:React.ReactNod
       const controller=new AbortController();current=controller;
       try{
         const res=await fetch('/api/notifications',{cache:'no-store',signal:controller.signal});
-        if(res.status===401){window.location.replace('/login');return;}
+        if(res.status===401){window.location.replace(loginHref(location.pathname+location.search));return;}
         const body=await res.json();
         if(!body.success)throw Error();
         if(!controller.signal.aborted){setFeed(body.data);setError('');}

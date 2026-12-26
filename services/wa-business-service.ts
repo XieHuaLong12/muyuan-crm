@@ -97,3 +97,28 @@ export async function waAccountForRoom(user:Actor,customerId:string,conversation
   if(!selected||selected.mode==='REVOKED')throw new HttpError(403,'业务号未授权或已停用');
   return selected;
 }
+
+/** Re-check legacy routes and previously issued media links against current policy.
+ * Old inbound rows may have only a contact, only providerAccountId, or both. */
+export async function revokedWaMessages(tx:Prisma.TransactionClient=db):Promise<Prisma.WhatsAppMessageWhereInput|null>{
+  const keys=await tx.inboxBusinessPolicy.findMany({where:{mode:'REVOKED'},select:{provider:true,accountId:true}});
+  return keys.length?{OR:[
+    ...keys.map(k=>({source:k.provider,providerAccountId:k.accountId})),
+    {conversation:{contact:{OR:keys}}},
+  ]}:null;
+}
+export async function assertWaMediaReadable(id:string,by:'asset'|'message'='asset'){
+  const revoked=await revokedWaMessages();
+  if(revoked&&await db.whatsAppMessage.findFirst({where:{
+    ...(by==='asset'?{mediaUrl:'/api/whatsapp/media/'+id}:{id}),AND:[revoked],
+  },select:{id:true}}))throw new HttpError(403,'此业务号已停用，不能访问媒体');
+}
+export async function assertExplicitBusiness(customerId:string,provider:string,accountId:string,selected?:string,roomId?:string){
+  if(selected||roomId)return;
+  const choices=await db.whatsAppConversation.findMany({
+    where:{contact:{customerId,status:{in:['MATCHED','MANUAL']}}},take:2,
+    select:{contact:{select:{provider:true,accountId:true}}},
+  });
+  if(choices.length>1||choices.some(({contact:c})=>c.provider!==provider||c.accountId!==accountId))
+    throw new HttpError(409,'当前客户的会话与默认号码不唯一或不匹配，请明确选择收件人和业务号');
+}

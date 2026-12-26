@@ -1,4 +1,4 @@
-import { assertWaSend, businessKey, gupshupUsable, waAccountForRoom } from './wa-business-service';
+import { assertExplicitBusiness,assertWaMediaReadable,revokedWaMessages,assertWaSend, businessKey, gupshupUsable, waAccountForRoom } from './wa-business-service';
 import { templateHoles } from '@/lib/inbox-guard';
 import { canonicalPhone } from '@/lib/contact-identity';
 import { lockIdentity, resolveActiveContact } from './contact-identity-service';
@@ -34,7 +34,8 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
   const room=conversationId?await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{customerId,status:{in:['MATCHED','MANUAL']}}},include:{contact:true}}):null;
   if(conversationId&&!room)throw new HttpError(404,'会话不可用');
   const requested=await waAccountForRoom(user,customerId,conversationId,requestedKey);
-  const filter=archive||{conversationId,...(first?{id:{in:[] as string[]}}:{})};
+  const revoked=await revokedWaMessages();
+  const filter:Prisma.WhatsAppMessageWhereInput={...(archive||{conversationId,...(first?{id:{in:[] as string[]}}:{})}),...(revoked?{NOT:revoked}:{})};
   const cursor = before ? await db.whatsAppMessage.findFirst({ where: { customerId,...filter, id: before } }) : null;
   if (before && !cursor) throw new HttpError(400, '无效的聊天分页位置');
   const messages = await db.whatsAppMessage.findMany({ where: { customerId,...filter }, select: messageSelect,
@@ -61,14 +62,16 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   if(templateHoles(content))throw new HttpError(400,'还有未替换的变量，请核对后发送');
   const asset = mediaAssetId ? await db.mediaAsset.findFirst({where:{id:mediaAssetId,customerId}}) : null;
   if(mediaAssetId && !asset)throw new HttpError(404,'附件不存在或不属于此客户');
+  if(asset)await assertWaMediaReadable(asset.id);
   const mediaUrl=asset?`/api/whatsapp/media/${asset.id}`:null;
+  const business=await waAccountForRoom(user,customerId,conversationId,requestedKey);
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId } });
   if (existing) {
-    if (existing.sentById!==user.id || (conversationId&&existing.conversationId!==conversationId)||existing.sendKind!==sendKind||existing.customerId !== customerId || existing.content !== content || existing.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
+    await assertWaMediaReadable(existing.id,'message');
+    if ((requestedKey&&businessKey(existing.source,existing.providerAccountId||'')!==requestedKey)||existing.sentById!==user.id || (conversationId&&existing.conversationId!==conversationId)||existing.sendKind!==sendKind||existing.customerId !== customerId || existing.content !== content || existing.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
     return { message: existing };
   }
 
-  const business=await waAccountForRoom(user,customerId,conversationId,requestedKey);
   if(business&&!business.canSend)throw new HttpError(409,business.reason);
   if(!business){
     const [connected,rooms]=await Promise.all([
@@ -113,9 +116,15 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
 
   const provider=transport==='META'?'cloud_api':'gupshup', providerAccountId=transport==='META'?phoneNumberId:gupshupSource()!;
   if(business&&businessKey(provider,providerAccountId)!==business.key)throw new HttpError(409,'发送身份发生变化，请核对');
+  await assertExplicitBusiness(customerId,provider,providerAccountId,requestedKey,conversationId);
   await assertWaSend(provider,providerAccountId,businessVersion);
   const destination = await recipientNumber(customer, provider, providerAccountId,conversationId);
-  await requireOpenWindow(customerId,user,{provider,accountId:providerAccountId});
+  const window=await requireOpenWindow(customerId,user,{provider,accountId:providerAccountId,conversationId});
+  if(!conversationId&&window.conversationId){
+    const latest=await db.whatsAppConversation.findUnique({where:{id:window.conversationId},select:{contact:{select:{phoneE164:true}}}});
+    if(latest?.contact.phoneE164&&normalizeWhatsApp(latest.contact.phoneE164)!==destination)
+      throw new HttpError(409,'服务窗口属于另一个收件人，请选择对应会话');
+  }
   if(customer.whatsappOptInStatus==='OPTED_OUT')throw new HttpError(409,'客户已明确退订，请先人工核对后续沟通许可');
   await (await import('./outreach-engine-service')).outreachSendGuard(customerId,'FREE');
   const mediaOrigin=process.env.PUBLIC_APP_URL?.replace(/\/$/,'')||origin;
@@ -131,7 +140,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId } });
-      if (duplicate.sentById!==user.id || (conversationId&&duplicate.conversationId!==conversationId)||duplicate.sendKind!==sendKind||duplicate.customerId !== customerId || duplicate.content !== content || duplicate.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
+      if ((requestedKey&&businessKey(duplicate.source,duplicate.providerAccountId||'')!==requestedKey)||duplicate.sentById!==user.id || (conversationId&&duplicate.conversationId!==conversationId)||duplicate.sendKind!==sendKind||duplicate.customerId !== customerId || duplicate.content !== content || duplicate.mediaUrl !== mediaUrl) throw new HttpError(409, '发送请求编号已使用');
       return { message: duplicate };
     }
     throw error;
@@ -217,6 +226,8 @@ export async function recipientNumber(customer: { id: string; waId: string | nul
   const destination = normalizeWhatsApp(selected?.contact.phoneE164 || customer.waId || customer.whatsapp || customer.phone);
   if (!/^[1-9]\d{6,14}$/.test(destination)) throw new HttpError(400, '客户 WhatsApp 号码需要有效国家码');
   const identity=await resolveActiveContact({phones:[canonicalPhone(destination,undefined,true)!].filter(Boolean)});
+  if(await db.crmChannel.findFirst({where:{customerId:customer.id,normalized:canonicalPhone(destination,undefined,true)!,OR:[{blocked:true},{valid:false},{available:false}]},select:{id:true}}))
+    throw new HttpError(409,'该号码已禁联、停用或标记无效');
   const manual=await db.whatsAppContact.findFirst({where:{provider,accountId:providerAccountId,phoneE164:canonicalPhone(destination,undefined,true),status:'MANUAL',customerId:customer.id}});
   if(!manual&&(identity.status!=='MATCHED'||identity.customerId!==customer.id))throw new HttpError(409,'此号码身份不明确，请先人工认领后发送');
   return destination;

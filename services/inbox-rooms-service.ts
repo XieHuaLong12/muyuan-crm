@@ -18,7 +18,7 @@ export const roomQuery=inboxQuery.extend({
   status:z.string().max(100).default('').transform(s=>s?s.split(','):[]).pipe(z.array(z.enum(['PENDING','UNREAD','VISITOR','DONE','IGNORED'])).max(5)),
   category:z.enum(['INQUIRY','COMPLAINT','SPAM','OTHER','UNSORTED']).optional(),
   highIntent:z.enum(['0','1']).optional(),group:z.enum(['THREAD','POST']).default('THREAD'),
-  sort:z.enum(['LATEST','OLDEST','EXPIRING']).default('LATEST'),
+  sort:z.enum(['LATEST','OLDEST','EXPIRING']).default('OLDEST'),
   waAfter:id,socialAfter:id,limit:z.coerce.number().int().min(1).max(60).default(30),
 });
 type Query=z.infer<typeof roomQuery>;
@@ -69,8 +69,8 @@ export async function waStats(user:Actor,filters:Prisma.Sql=Prisma.empty){
 export async function ownUnread(user:Actor){
   return (await waStats(user,Prisma.sql`AND c.ownerId=${user.id}`)).filter(r=>Number(r.unread)>0);
 }
-export async function ownMessages(user:Actor,since:Date){
-  const ids=(await ownUnread(user)).flatMap(r=>r.newest?[r.newest.slice(r.newest.indexOf('|')+1)]:[]);
+export async function ownMessages(user:Actor,since:Date,unread?:RoomStat[]){
+  const ids=(unread||await ownUnread(user)).flatMap(r=>r.newest?[r.newest.slice(r.newest.indexOf('|')+1)]:[]);
   if(!ids.length)return [];
   const rows=await db.whatsAppMessage.findMany({where:{id:{in:ids},customer:{...scope(user),ownerId:user.id},sentAt:{gte:since}},
     orderBy:[{sentAt:'desc'},{id:'desc'}],take:20,select:{id:true,customerId:true,conversationId:true,

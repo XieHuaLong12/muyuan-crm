@@ -93,7 +93,9 @@ test('Gupshup CTWA database: concurrent create, immutable referral, scoped windo
     const earlyId=`out-${marker}`,waId=`wamid.${marker}`;
     receiptIds.push(earlyId,waId);
     await recordWhatsAppReceipt({id:waId,gsId:earlyId,status:'READ',provider:'gupshup',accountId:business,occurredAt:new Date()});
-    const sent=await sendWhatsAppMessage({customerId:c.id,content:'Hello confirmed buyer',requestId:randomUUID()},actor);
+    await assert.rejects(sendWhatsAppMessage({customerId:c.id,content:'Room ambiguous',requestId:randomUUID()},actor),/多个业务号|明确选择/);
+    assert.equal(calls,0);
+    const sent=await sendWhatsAppMessage({customerId:c.id,conversationId:first.conversationId!,content:'Hello confirmed buyer',requestId:randomUUID()},actor);
     assert.equal(sent.message.status,'READ','early receipt is replayed after provider ID is saved');assert.ok(sent.message.readAt);assert.equal(calls,1);
     await recordWhatsAppReceipt({id:waId,gsId:earlyId,status:'SENT',provider:'gupshup',accountId:business,occurredAt:new Date()});
     assert.equal((await db.whatsAppMessage.findUniqueOrThrow({where:{id:sent.message.id}})).status,'READ');
@@ -103,7 +105,7 @@ test('Gupshup CTWA database: concurrent create, immutable referral, scoped windo
     assert.ok((await integrationDebug({q:peer},actor)).checks.some(check=>check.name==='Acquisition attribution'&&check.status==='PASS'));
     await ingestWhatsAppWebhook(event(`stop-${marker}`,peer,'STOP'));
     assert.equal((await db.customer.findUniqueOrThrow({where:{id:c.id}})).whatsappOptInStatus,'OPTED_OUT');
-    await assert.rejects(sendWhatsAppMessage({customerId:c.id,content:'After opt out',requestId:randomUUID()},actor),/退订/);assert.equal(calls,1);
+    await assert.rejects(sendWhatsAppMessage({customerId:c.id,conversationId:first.conversationId!,content:'After opt out',requestId:randomUUID()},actor),/退订/);assert.equal(calls,1);
     // Same native message ID on another business account is scoped, not dropped by the old global ID.
     process.env.GUPSHUP_SOURCE_NUMBER='+19195550202';await ingestWhatsAppWebhook(input);
     assert.equal(await db.whatsAppMessage.count({where:{customerId:c.id,sourceMessageId:marker}}),2);

@@ -1,3 +1,4 @@
+import {workspaceReturn} from './lib/workspace-return';
 import { NextRequest, NextResponse } from 'next/server';
 
 // Machine-to-machine endpoints authenticate with their own signatures, secrets or extension tokens.
@@ -25,7 +26,14 @@ export function middleware(req: NextRequest) {
       status: 403, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' },
     });
   }
-  if (!req.nextUrl.pathname.startsWith('/api/') || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return NextResponse.next();
+  if(!req.nextUrl.pathname.startsWith('/api/')){
+    const headers=new Headers(req.headers);
+    headers.delete('x-muyuan-return');
+    const path=workspaceReturn(req.nextUrl.pathname+req.nextUrl.search);
+    if(path)headers.set('x-muyuan-return',path);
+    return NextResponse.next({request:{headers}});
+  }
+  if(['GET','HEAD','OPTIONS'].includes(req.method))return NextResponse.next();
   const path = req.nextUrl.pathname;
   if (EXEMPT_PREFIXES.some(prefix => path === prefix || path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`))) return NextResponse.next();
   const origin = req.headers.get('origin');
