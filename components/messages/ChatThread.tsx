@@ -195,6 +195,7 @@ function RoomSurface(props:ChannelProps&{channel:Channel;scope:MessageScope;mess
       <Dialog open={tools} onClose={()=>showTools(false)} title="会话与处理状态" className="mi-dialog">
         <div className="mi-form">
           <strong>{name} · {audienceLabel[audience]}</strong>
+          {s&&<p>{platformLabels[s.platform]} · {s.assetName} · {comment?'评论':'私信'}</p>}
           {wa&&c&&<>
             <p>{wa.sending.brand} · {wa.sending.alias||'未选业务号'} · {wa.sending.businessNumber} → {wa.sending.recipient||c.whatsapp||c.phone||'待确认号码'}</p>
             <p>{c.country} {c.contactTimezone?'· 当地时间 '+formatTime(new Date().toISOString(),c.contactTimezone):''}</p>
