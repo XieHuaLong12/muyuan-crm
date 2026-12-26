@@ -5,7 +5,7 @@ import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { POLISH_COUNT, asksPrice, polishProblems } from '@/lib/reply-polish';
 import { randomUUID } from 'node:crypto';
-import { getConversation } from './whatsapp-ai-service';
+import { checkConversation,getConversation } from './whatsapp-ai-service';
 
 const CJK = /[㐀-鿿豈-﫿]/;
 
@@ -63,7 +63,7 @@ export async function polishReply(user: Actor, raw: unknown) {
   const operationId='polish:'+v.customerId+':'+(v.operationId??randomUUID());
   const ask = (extra?: object) => runAi({scene:'reply_polish',actorId:user.id,operationId,step:extra?'revision':'draft',
     systemPrompt:prompt,context:{ ...context, ...extra },parse:value=>answerSchema.parse(value),timeoutMs:40000,temperature:v.avoid.length?0.9:0.7,
-    before:async()=>{await getConversation(v.customerId,user,v.conversationId);}}).then(r=>r.data);
+    before:()=>checkConversation(customer,user,v.conversationId)}).then(r=>r.data);
   const judge = (list: z.infer<typeof suggestionSchema>[]) => list.slice(0, POLISH_COUNT).map(s => ({ ...s, problems: polishProblems(s.text, allowed, customerWritesChinese) }));
 
   let suggestions = judge((await ask()).suggestions);
@@ -73,7 +73,7 @@ export async function polishReply(user: Actor, raw: unknown) {
     // Keep whichever try broke fewer rules.
     if (retry.reduce((n, s) => n + s.problems.length, 0) <= suggestions.reduce((n, s) => n + s.problems.length, 0)) suggestions = retry;
   }
-  if((await getConversation(v.customerId,user,v.conversationId)).whatsappMessages[0].id!==customer.whatsappMessages[0].id)throw new HttpError(409,'有新消息，请重新优化');
+  await checkConversation(customer,user,v.conversationId);
   return {
     suggestions: suggestions.map(({ problems, ...s }) => ({ ...s, warnings: problems.map(p => p.zh) })),
     // The customer asked about price: the chat reminds that prices come from a quotation.

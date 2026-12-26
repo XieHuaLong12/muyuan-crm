@@ -1,3 +1,4 @@
+import {visibleLegacyTasks} from './wa-legacy-visibility';
 import { Prisma } from '@prisma/client';
 import { quotationAmount } from '@/lib/quotation-amount';
 import { db } from '@/lib/db';
@@ -5,7 +6,6 @@ import { Actor, scope } from '@/lib/auth';
 import { dayKey, localDate, periodRange } from '@/lib/time';
 import { biggestFunnelLoss, bucketIndex, changeRate, cockpitSelection, customerFunnel, rate, trendBuckets, type CockpitSelection } from '@/lib/business-cockpit';
 import { dealsIn, inquiryIn, ordersIn, overdueTasks as overdueTaskWhere, sentQuotesIn, staleQuotes as staleQuoteWhere } from '@/lib/metrics';
-import { taskScope } from './task-service';
 
 type Query = Parameters<typeof cockpitSelection>[0];
 const within = (date: Date, start: Date, end: Date) => date >= start && date < end;
@@ -30,7 +30,7 @@ export async function businessCockpit(user: Actor, query: Query, now = new Date(
  const currency = target?.currency || settings.currency;
  const weekKey = selected.range === 'week' ? periodRange('WEEK', today, timezone).key : '';
  const campaignScope = user.role === 'ADMIN' ? {} : { createdBy: user.id };
- const tasks = taskScope(user);
+ const tasks = await visibleLegacyTasks(user);
  const data = { start: dataStart, end: effectiveEnd }, period = { start: selected.start, end: effectiveEnd };
  const [deals, orders, quotes, customers, previousCustomers, metrics, periodTargets, overdueTasks, dueTasks, doneTasks, lateQuotes] = await Promise.all([
   db.deal.findMany({ where: dealsIn(data, customerScope), select: { dealDate: true, currency: true, dealAmount: true, grossProfit: true, customer: { select: { source: true } } } }),

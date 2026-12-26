@@ -1,3 +1,5 @@
+import { visibleLegacyTasks } from './wa-legacy-visibility';
+export { taskScope } from '@/lib/task-scope';
 import { retryTransaction } from '@/lib/transaction-retry';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -12,14 +14,6 @@ const taskInput = z.object({ customerId: z.string().min(1).max(191).nullable().d
   dueDate: z.string().datetime({ offset: true }), reminderMinutes: z.number().int().min(0).max(10080).default(30) });
 const patchInput = taskInput.partial().omit({ customerId: true, assigneeId: true }).extend({ updatedAt: z.string().datetime({ offset: true }).optional() });
 export const taskInclude = { customer: { select: { id: true, name: true, country: true } }, reminders: true } as const;
-/**
- * Customer tasks belong to the customer's current owner. Tasks without a customer belong to their
- * assignee, or to their creator when nobody was assigned.
- */
-export function taskScope(user: Actor): Prisma.TaskWhereInput {
-  return user.role === 'ADMIN' ? { deletedAt: null, OR: [{ customerId: null }, { customer: { deletedAt: null } }] }
-    : { deletedAt: null, OR: [{ customerId: null, assigneeId: user.id }, { customerId: null, assigneeId: null, createdBy: user.id }, { customer: scope(user) }] };
-}
 export async function taskReminders(tx: Prisma.TransactionClient, taskId: string, dueDate: Date, minutes: number, done = false) {
   for (const kind of ['EARLY', 'OVERDUE']) {
     const remindAt = kind === 'EARLY' ? new Date(dueDate.getTime() - minutes * 60000) : dueDate;
@@ -62,11 +56,12 @@ export async function updateTask(id: string, input: unknown, user: Actor) {
 
 export async function updateTaskInTx(tx: Prisma.TransactionClient, id: string, input: unknown, user: Actor, manualOnly = false) {
     const { updatedAt, ...v } = patchInput.parse(input);
-    const old = await tx.task.findFirst({ where: { id, ...taskScope(user) } });
+    const readable=await visibleLegacyTasks(user,tx);
+    const old = await tx.task.findFirst({ where: { id, ...readable } });
     if (!old) throw new HttpError(404, '任务不存在或无访问权限');
     if (manualOnly && (old.automationKey || old.source !== 'MANUAL')) throw new HttpError(409,'自动任务请从业务原页面处理');
     const status = v.status || old.status;
-    const result = await tx.task.updateMany({ where: { id, ...taskScope(user), updatedAt: updatedAt ? new Date(updatedAt) : old.updatedAt },
+    const result = await tx.task.updateMany({ where: { id, ...readable, updatedAt: updatedAt ? new Date(updatedAt) : old.updatedAt },
       data: { ...v, dueDate: v.dueDate ? new Date(v.dueDate) : undefined,
         completedAt: status === 'DONE' ? old.completedAt || new Date() : null } });
     if (!result.count) throw new HttpError(409, '任务已更新，请刷新后重试');
@@ -78,17 +73,18 @@ export async function updateTaskInTx(tx: Prisma.TransactionClient, id: string, i
 
 }
 export async function deleteTask(id: string, user: Actor) {
-  const result = await db.task.deleteMany({ where: { id, ...taskScope(user), source: 'MANUAL' } });
+  const readable=await visibleLegacyTasks(user);
+  const result = await db.task.deleteMany({ where: { id, ...readable, source: 'MANUAL' } });
   if (result.count) return { deleted: true };
   // Keep automation keys as tombstones so deleted generated tasks cannot reappear.
-  const old = await db.task.findFirst({ where: { id, ...taskScope(user) } });
+  const old = await db.task.findFirst({ where: { id, ...readable } });
   if (!old) throw new HttpError(404, '任务不存在或无访问权限');
   await updateTask(id, { status: 'DONE' }, user);
   await db.task.update({ where: { id }, data: { deletedAt: new Date() } });
   return { deleted: true };
 }
 export async function listTasks(user: Actor, query: { status?: string; view?: string; customerId?: string; cursor?: string } = {}) {
-  const where: Prisma.TaskWhereInput = { ...taskScope(user) };
+  const where = await visibleLegacyTasks(user);
   if (query.customerId) { await accessible(query.customerId, user); where.customerId = query.customerId; }
   if (query.status && query.status !== 'ALL') where.status = query.status === 'OPEN' ? { not: 'DONE' } : z.enum(['TODO','DOING','DONE']).parse(query.status);
   const settings = await db.setting.findUniqueOrThrow({ where: { id: 'system' } });

@@ -1,3 +1,4 @@
+import { legacyWaRows } from './wa-legacy-visibility';
 import { singleMessageScope } from './inbox-context-service';
 import { runAi } from './ai/gateway';
 import { z } from 'zod';
@@ -97,13 +98,24 @@ function verifyTerms(reply:string,catalog:Awaited<ReturnType<typeof catalogFacts
 export async function getConversation(customerId: string, user?: Actor, conversationId?:string) {
   const room=await singleMessageScope(customerId,user,conversationId);
   const customer = await db.customer.findFirst({ where: { id: customerId, ...(user ? scope(user) : { deletedAt: null }) },
-    include: { owner: { select: { name: true } },
+    select: {id:true,name:true,companyName:true,language:true,country:true,countryCode:true,waId:true,phone:true,whatsapp:true,
+      productInterest:true,productModel:true,quantity:true,purchaseType:true,purchaseTimeline:true,shippingCountry:true,
+      currency:true,stage:true,leadGrade:true,owner: { select: { name: true } },
       submissions: { orderBy: { ordinal: 'desc' }, take: 1, select: { raw: true } },
-      whatsappMessages: { where: { ...room, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
-        orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 20 } } });
+      whatsappMessages: { where: { AND:[room,await legacyWaRows(customerId,user)],status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
+        orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 20,
+        select:{id:true,content:true,direction:true,messageType:true,sentAt:true,conversationId:true,providerAccountId:true,source:true,waId:true} } } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
   if (!customer.whatsappMessages.length) throw new HttpError(400, '暂无聊天记录，请先接收客户消息');
   return customer;
+}
+
+// A non-latest message may have been moved or hidden during a provider wait. Recheck
+// the complete selected window before each invocation and before exposing generated text.
+export async function checkConversation(basis:Awaited<ReturnType<typeof getConversation>>,user:Actor,conversationId?:string) {
+  const fresh=await getConversation(basis.id,user,conversationId);
+  if(JSON.stringify(fresh.whatsappMessages)!==JSON.stringify(basis.whatsappMessages))
+    throw new HttpError(409,'会话、原消息或业务号权限已变化，请重新生成');
 }
 
 /** Scripts that won their test, in the customer's language: how our team writes when it works. */
@@ -118,7 +130,7 @@ async function styleExamples(language: ScriptLanguage) {
  * check; whatever is still wrong after that is shown with the draft rather than hidden. `previous` asks for a
  * different version of a draft the salesperson did not take.
  */
-export async function generateWhatsAppReply(customerId: string, user: Actor, previous?: string, operationId:string=randomUUID(), managedOnly=false, conversationId?:string) {
+export async function generateWhatsAppReply(customerId: string, user: Actor, previous?: string, operationId:string=randomUUID(), managedOnly=false, conversationId?:string,onSources?:(ids:string[])=>void) {
   const customer = await getConversation(customerId, user, conversationId);
   const messages = [...customer.whatsappMessages].reverse();
   const context = {
@@ -136,7 +148,7 @@ export async function generateWhatsAppReply(customerId: string, user: Actor, pre
   const temperature = previous ? 0.9 : undefined;
   const draft = (context: object,step:string) => runAi({scene:'reply_draft',actorId:user.id,operationId:'reply:'+customerId+':'+operationId,step,
     systemPrompt:prompt,context,parse:value=>draftSchema.parse(value),temperature,managedOnly,
-    before:async()=>{await getConversation(customerId,user,conversationId);}});
+    before:()=>checkConversation(customer,user,conversationId)});
   const customerWritesChinese = messages.some(m => m.direction === 'INBOUND' && CJK.test(m.content));
   let {data:result,meta} = await draft(context,'draft');
   let problems = draftProblems(result.reply, customerWritesChinese);
@@ -148,8 +160,8 @@ export async function generateWhatsAppReply(customerId: string, user: Actor, pre
   const models = await knownModels();
   const quoteItems = result.quoteItems.flatMap(item => { const model = models.get(item.model.trim().toLowerCase()); return model ? [{ model, quantity: item.quantity }] : []; });
   if(meta.configVersion>0)verifyTerms(result.reply,context.catalog);
-  if((await getConversation(customerId,user,conversationId)).whatsappMessages[0].id!==customer.whatsappMessages[0].id)
-    throw new HttpError(409,'会话有新消息，请重新生成');
+  await checkConversation(customer,user,conversationId);
+  onSources?.(messages.map(m=>m.id));
   return { meta,model:meta.model,language:customer.language,reply: result.reply, replyZh: result.replyZh, nextStep: result.nextStep, warnings: problems.map(p => p.zh),
     quoteItems, quoteHref: quoteItems.length ? `/products/quotes/new?customerId=${encodeURIComponent(customerId)}&items=${encodeURIComponent(quoteItems.map(i => `${i.model}:${i.quantity}`).join(','))}` : null,
     basedOnMessageId: customer.whatsappMessages[0].id };

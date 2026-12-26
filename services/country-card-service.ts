@@ -1,3 +1,5 @@
+import { allowedWaMessages } from './wa-visibility';
+import { visibleWaHistory } from './wa-metric-visibility';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -63,7 +65,7 @@ export async function countryCard(user: Actor, query: Record<string, string | un
   const won = effective.filter(c => funnelDepth(c) >= 5).length;
 
   // Messages of these customers: first send per customer, touches, read receipts.
-  const messages = ids.length ? await db.whatsAppMessage.findMany({ where: { customerId: { in: ids }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
+  const messages = ids.length ? await db.whatsAppMessage.findMany({ where: { ...await allowedWaMessages(),customerId: { in: ids }, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
     select: { customerId: true, direction: true, sentAt: true, readAt: true }, orderBy: [{ sentAt: 'asc' }, { id: 'asc' }] }) : [];
   const byCustomer = new Map<string, Msg[]>();
   for (const m of messages) byCustomer.set(m.customerId, [...byCustomer.get(m.customerId) ?? [], m]);
@@ -123,7 +125,7 @@ export async function countryCard(user: Actor, query: Record<string, string | un
   const ads = await adsFor(ab, code, period, zone, timezone);
 
   // 6. 需求画像 of effective customers (confirmed values only).
-  const demandRows = effective.length ? await db.customerDemandField.findMany({ where: { customerId: { in: effective.map(c => c.id) }, status: 'CONFIRMED' }, select: { customerId: true, field: true, value: true } }) : [];
+  const demandRows = effective.length ? await db.customerDemandField.findMany({ where: { customerId: { in: effective.map(c => c.id) }, status: 'CONFIRMED', OR:[{source:'HUMAN'},{customer:await visibleWaHistory()}] }, select: { customerId: true, field: true, value: true } }) : [];
   const profiled = new Set(demandRows.map(r => r.customerId)).size;
   const needs = (['category', 'size', 'quantity', 'buyer', 'packaging', 'port'] as const).map(field => {
     const counts = new Map<string, number>();

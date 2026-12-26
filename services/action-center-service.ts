@@ -1,10 +1,13 @@
+import { visibleLegacyFollowUps, visibleLegacyTasks } from './wa-legacy-visibility';
+import { allowedWaMessages } from './wa-visibility';
+import { restrictedWaHistory, visibleWaHistory } from './wa-metric-visibility';
 import { Prisma } from '@prisma/client';
 import { quotationAmount } from '@/lib/quotation-amount';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError, scope } from '@/lib/auth';
 import { smartPriority, priorityReason, TASK_SOURCES, TASK_PRIORITIES, TASK_STATUS } from '@/lib/task-meta';
-import { taskReminders,taskScope,updateTask } from './task-service';
+import { taskReminders,updateTask } from './task-service';
 import { dayKey, localDate } from '@/lib/time';
 import { overdueTasks, staleQuotes } from '@/lib/metrics';
 
@@ -96,7 +99,7 @@ const include = {
 /** 首页聚合：统计卡 + AI 今日建议 + 任务列表 + 执行效率。 */
 export async function actionCenter(user: Actor, input: unknown = {}) {
   const query = actionQuery.parse(input);
-  const base = taskScope(user);
+  const base = await visibleLegacyTasks(user);
   const now = new Date();
   const { timezone } = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true } });
   const today = startOfToday(timezone);
@@ -186,7 +189,7 @@ async function recommend(user: Actor): Promise<Recommendation[]> {
     }),
     // ③ 客户来过消息但超过 24 小时未回
     db.customer.findMany({
-      where: { ...scope(user), lastInboundAt: { lt: dayAgo }, AND: [
+      where: { ...scope(user), lastInboundAt: { lt: dayAgo }, AND: [await visibleWaHistory(),
         { OR: [{ lastOutboundAt: null }, { lastInboundAt: { gt: db.customer.fields.lastOutboundAt } }] },
         { OR: [{ lastFollowUpAt: null }, { lastInboundAt: { gt: db.customer.fields.lastFollowUpAt } }] },
       ] },
@@ -260,22 +263,25 @@ async function recommend(user: Actor): Promise<Recommendation[]> {
 
 /** 抽屉：客户信息 + 历史沟通 + AI 建议下一步 + 订单金额。 */
 export async function taskInsight(user: Actor, taskId: string) {
-  const task = await db.task.findFirst({ where: { AND: [taskScope(user), { id: taskId }] }, include });
+  const task = await db.task.findFirst({ where: { AND: [await visibleLegacyTasks(user), { id: taskId }] }, include });
   if (!task) throw new HttpError(404, '任务不存在或无权查看');
 
-  const customer = task.customerId
+  const restricted=task.customerId && (await restrictedWaHistory([task.customerId])).has(task.customerId);
+  const row = task.customerId
     ? await db.customer.findFirst({
-        where: { id: task.customerId },
+        where: { id: task.customerId,...scope(user) },
         select: {
           id: true, name: true, companyName: true, country: true, stage: true, whatsapp: true, email: true, phone: true, language: true,
           productInterest: true, estimatedOrderValue: true, currency: true, aiScore: true, aiIntent: true, aiNextAction: true, nextFollowUpAt: true,
-          followUps: { orderBy: { followUpAt: 'desc' }, take: 5, select: { id: true, type: true, content: true, followUpAt: true } },
-          whatsappMessages: { orderBy: { sentAt: 'desc' }, take: 5, where: user.role==='ADMIN'?{}:{id:{in:[]}}, select: { id: true, direction: true, content: true, sentAt: true } },
+          followUps: { where:await visibleLegacyFollowUps(user),orderBy: { followUpAt: 'desc' }, take: 5, select: { id: true, type: true, content: true, followUpAt: true } },
+          whatsappMessages: { orderBy: { sentAt: 'desc' }, take: 5, where: user.role==='ADMIN'?await allowedWaMessages():{id:{in:[]}}, select: { id: true, direction: true, content: true, sentAt: true } },
           quotations: { orderBy: { createdAt: 'desc' }, take: 3, select: { id: true, quoteNumber: true, product: true, quantity: true, unitPrice: true, currency: true, status: true, sentAt: true } },
         },
       })
     : null;
 
+  if(task.customerId&&!row)throw new HttpError(404,'客户不可访问');
+  const customer=row&&restricted?{...row,aiScore:null,aiIntent:null,aiNextAction:null}:row;
   const timeline = [
     ...(customer?.followUps ?? []).map(f => ({ kind: 'FOLLOW_UP' as const, at: f.followUpAt.toISOString(), text: f.content || '(无摘要)', channel: f.type })),
     ...(customer?.whatsappMessages ?? []).map(m => ({ kind: 'WHATSAPP' as const, at: m.sentAt.toISOString(), text: m.content, channel: m.direction === 'INBOUND' ? '客户发来' : '我们发出' })),
@@ -318,7 +324,7 @@ function suggestNext(title: string, language: string | null | undefined, aiNextA
 /** 完成反馈：记录完成时间、执行人与结果，而不是让任务直接消失。 */
 export async function completeTask(user: Actor, taskId: string, input: unknown) {
   const v = z.object({ outcome: z.string().trim().max(500).default('') }).parse(input);
-  const task = await db.task.findFirst({ where: { AND: [taskScope(user), { id: taskId }] }, select: { id: true, description: true,updatedAt:true } });
+  const task = await db.task.findFirst({ where: { AND: [await visibleLegacyTasks(user), { id: taskId }] }, select: { id: true, description: true,updatedAt:true } });
   if (!task) throw new HttpError(404, '任务不存在或无权查看');
 
   const note = v.outcome ? `\n\n完成结果：${v.outcome}` : '';

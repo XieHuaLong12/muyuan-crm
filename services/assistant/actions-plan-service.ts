@@ -7,7 +7,7 @@ import { stageQualifies } from '@/lib/constants';
 import { dayKey, localDate } from '@/lib/time';
 import { inquiryDate } from '@/lib/customer-date';
 import { reasonRequiredStages } from '@/lib/validation';
-import { taskScope } from '../task-service';
+import { visibleLegacyTasks } from '../wa-legacy-visibility';
 import { tagsOf } from '../customer-tag-service';
 import { ownedThread, requireAssistant } from './guard-service';
 import { readSnapshot } from './snapshot-service';
@@ -106,7 +106,7 @@ function follow(action:Extract<ActionInput,{tool:'add_followup'}>, c:Customer, t
 const remind = (date:string,minutes:number)=>new Date(Date.parse(date)-minutes*60000).toISOString();
 async function taskChanges(user:Actor,a:Extract<ActionInput,{tool:'update_task'}>) {
   const ids=distinct(a.taskIds);
-  const tasks=await db.task.findMany({where:{...taskScope(user),id:{in:ids}},
+  const tasks=await db.task.findMany({where:{...await visibleLegacyTasks(user),id:{in:ids}},
     include:{customer:{select:{updatedAt:true,owner:{select:{name:true}}}}},orderBy:{id:'asc'}});
   if(tasks.length!==ids.length) throw unavailable();
   return tasks.map(t=>{

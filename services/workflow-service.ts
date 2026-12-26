@@ -1,3 +1,4 @@
+import {visibleLegacyTasks} from './wa-legacy-visibility';
 import { lockCustomer } from './contact-identity-service';
 import { retryTransaction } from '@/lib/transaction-retry';
 import { Prisma } from '@prisma/client';
@@ -7,7 +8,7 @@ import { Actor, HttpError, scope } from '@/lib/auth';
 import { AD_LEAD_FRESH_HOURS, isTerminalStage } from '@/lib/constants';
 import { qualifiedFeedback } from './advertising-feedback-service';
 import { accessible } from './customer-service';
-import { taskReminders, taskScope, taskInclude } from './task-service';
+import { taskReminders, taskInclude } from './task-service';
 
 export async function automatedTask(tx: Prisma.TransactionClient, data: { customerId: string; createdBy: string; title: string; description?: string; type: string; dueDate: Date; automationKey: string; priority?: string; source?: string }) {
   const task = await tx.task.upsert({ where: { automationKey: data.automationKey }, update: {},
@@ -118,7 +119,7 @@ export async function syncAllWorkflows() {
 }
 export async function getReminders(user: Actor) {
   const now = new Date();
-  const rows = await db.reminder.findMany({ where: { status: 'PENDING', remindAt: { lte: now }, task: { ...taskScope(user), status: { not: 'DONE' } } },
+  const rows = await db.reminder.findMany({ where: { status: 'PENDING', remindAt: { lte: now }, task: { ...await visibleLegacyTasks(user), status: { not: 'DONE' } } },
     // Newest first: with more than 100 old reminders still pending, the oldest ones must not hide new ones.
     include: { task: { include: taskInclude } }, orderBy: { remindAt: 'desc' }, take: 100 });
   const byTask = new Map<string, typeof rows[number]>();
@@ -126,7 +127,7 @@ export async function getReminders(user: Actor) {
   return [...byTask.values()];
 }
 export async function dismissReminder(id: string, user: Actor) {
-  const r = await db.reminder.findFirst({ where: { id, task: taskScope(user) } });
+  const r = await db.reminder.findFirst({ where: { id, task: await visibleLegacyTasks(user) } });
   if (!r) throw new HttpError(404, '提醒不存在');
   await db.reminder.updateMany({ where: { taskId:r.taskId, remindAt:{lte:new Date()} }, data: { status: 'DISMISSED' } });
   return { dismissed: true };

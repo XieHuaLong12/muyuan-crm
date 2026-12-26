@@ -5,7 +5,8 @@ import { db } from '@/lib/db';
 import { type Actor, HttpError, scope } from '@/lib/auth';
 import { type AssistantCard, type AssistantTurnView, READ_TOOLS } from '@/lib/assistant';
 import { kinds } from '@/lib/assistant-canvas';
-import { taskScope } from '@/services/task-service';
+import { legacyWaRows,visibleLegacyTasks,visibleLegacyFollowUps,visibleDemandFields } from '@/services/wa-legacy-visibility';
+import { restrictedWaHistory } from '@/services/wa-metric-visibility';
 import { runAi,sceneStates } from '@/services/ai/gateway';
 import { assistantFlags,objectId,ownedThread,requireAssistant } from './guard-service';
 import { previewActions,undoPreview } from './actions-service';
@@ -33,8 +34,26 @@ async function checkAccess(user:Actor,refs:Dependencies){
     for(const r of results)ids.push(...r.ids as string[]);
   }
   await assertCustomers(user,unique(ids));
+  if(keys.length&&(await restrictedWaHistory(unique(ids))).size){
+    for(const id of keys)await readSnapshot(user,id,true);
+  }
+  // Pre-upgrade cards contain rendered text with no message ids. For these only, withhold
+  // the entire turn if any contributing customer now has inaccessible history.
+  if((await restrictedWaHistory(refs.wa?.summaries??unique(ids))).size)throw missing();
+  for(const source of refs.wa?.messages??[]){
+    const selected=unique(source.ids);
+    if(selected.length&&await db.whatsAppMessage.count({where:{...await legacyWaRows(source.customerId,user),id:{in:selected}}})!==selected.length)
+      throw missing();
+  }
+  for(const source of refs.wa?.demand??[]){
+    const fields=new Set((await visibleDemandFields(source.customerId)).map(f=>f.id));
+    if(source.ids.some(id=>!fields.has(id)))throw missing();
+  }
+  const notes=unique(refs.wa?.followUps??[]);
+  if(notes.length&&await db.followUp.count({where:{AND:[await visibleLegacyFollowUps(user),{customer:scope(user),id:{in:notes}}]}})!==notes.length)
+    throw missing();
   const tasks=unique(refs.tasks),products=unique(refs.products),orders=unique(refs.orders);
-  if(tasks.length&&await db.task.count({where:{...taskScope(user),id:{in:tasks}}})!==tasks.length)throw missing();
+  if(tasks.length&&await db.task.count({where:{...await visibleLegacyTasks(user),id:{in:tasks}}})!==tasks.length)throw missing();
   if(products.length&&await db.product.count({where:{id:{in:products},deletedAt:null}})!==products.length)throw missing();
   if(orders.length&&await db.order.count({where:{id:{in:orders},customer:scope(user)}})!==orders.length)throw missing();
 }
@@ -104,7 +123,10 @@ async function selection(user:Actor,threadId:string,input:TurnRequest,refs:Depen
     if(node.sourceId)refs.snapshots.push(node.sourceId);
   }
   if(c?.quoteId&&(!c.customerId||!await db.quotation.count({where:{id:c.quoteId,customerId:c.customerId,customer:scope(user)}})))throw missing();
-  if(c?.messageId&&(!c.customerId||!await db.whatsAppMessage.count({where:{id:c.messageId,customerId:c.customerId,customer:scope(user)}})))throw missing();
+  if(c?.messageId){
+    if(!c.customerId||!await db.whatsAppMessage.count({where:{...await legacyWaRows(c.customerId,user),id:c.messageId}}))throw missing();
+    refs.wa?.messages.push({customerId:c.customerId,ids:[c.messageId]});
+  }
   if(c?.customerId)refs.customers.push(c.customerId);
   if(ids)refs.customers.push(...ids);
   if(c?.taskId)refs.tasks.push(c.taskId);
