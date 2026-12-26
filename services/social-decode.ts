@@ -7,6 +7,19 @@ import { leadSourceInstant } from './meta-lead-source';
 const entries = z.object({object:z.string().max(40).optional(),entry:z.array(z.unknown()).max(1000).default([])});
 export type SocialChild = {object:string;receiver:string;at:unknown;field:string;value:unknown;history?:boolean};
 const array = (value:unknown):unknown[]=>Array.isArray(value)?value:[];
+// A private visibility transition can withdraw a public record. Never enqueue its new body,
+// attachments or actor profile, even while a later replay is waiting for the provider timestamp.
+function visibleChange(field:string,value:unknown) {
+  const v=asRecord(value);
+  if (!['feed','comments','live_comments'].includes(field)||v.is_private!==true) return value??null;
+  const ids=['id','comment_id','post_id','page_id','media_id','item','verb','action','created_time','updated_time','timestamp'];
+  const safe=Object.fromEntries(ids.filter(k=>['string','number'].includes(typeof v[k])).map(k=>[k,v[k]]));
+  const owner=(source:unknown)=>{
+    const ref=asRecord(source);
+    return {id:node(ref.id),owner:{id:node(asRecord(ref.owner).id)}};
+  };
+  return {...safe,is_private:true,post:owner(v.post),media:owner(v.media)};
+}
 export function socialChildren(body:unknown):SocialChild[] {
   const parsed = entries.safeParse(body);
   if (!parsed.success) return [];
@@ -19,7 +32,8 @@ export function socialChildren(body:unknown):SocialChild[] {
     for (const change of array(e.changes)) {
       const field = asRecord(change).field;
       if (field==='leadgen') continue;
-      children.push({...base,field:typeof field==='string'?field.slice(0,64):'unknown',value:asRecord(change).value??null});
+      const name=typeof field==='string'?field.slice(0,64):'unknown';
+      children.push({...base,field:name,value:visibleChange(name,asRecord(change).value)});
     }
     for (const message of array(e.messaging)) children.push({...base,field:'messaging',value:message});
     for (const message of array(e.standby)) children.push({...base,field:'standby',value:message});
@@ -166,10 +180,10 @@ function decodeFeed(asset:SocialAsset,child:SocialChild):Decoded {
   if (owner&&owner!==asset.externalId) return mismatch();
   const created=date(v.created_time,v.timestamp);
   const op =
-    ['remove','delete','deleted'].includes(verb)||v.is_deleted===true?'DELETE':
+    ['remove','delete','deleted'].includes(verb)||v.is_deleted===true||v.is_private===true?'DELETE':
     ['edit','edited','update'].includes(verb)?'EDIT':verb==='hide'?'HIDE':verb==='unhide'?'UNHIDE':
     ['add','create','created','publish'].includes(verb)?'CREATE':null;
-  if (!op || (v.is_private===true&&op==='CREATE')) return unsupported();
+  if (!op) return unsupported();
   const at=op==='CREATE'?created??date(child.at):date(v.updated_time,child.at)??created;
   if (!at) return invalid('评论或原帖事件缺少可验证时间');
   const m=init(isComment?'COMMENT':'POST',id,at,!!child.history);

@@ -8,6 +8,7 @@ import { POST } from '../app/api/leads/webhook/route';
 import { POST as compatibility } from '../app/api/whatsapp/webhook/route';
 import { extractLeadgenEvents } from '../services/meta-lead-source';
 import { socialChildren } from '../services/social-decode';
+import { roomContext } from '../services/inbox-context-service';
 import { POST as recover } from '../app/api/cron/social-replay/route';
 import { db } from '../lib/db';
 import { sealSecret } from '../lib/secret';
@@ -1054,6 +1055,16 @@ test('V4.1 社交收件箱 · 隔离 MySQL 与本地适配器，不触达 Meta',
     assert.equal(calls.filter(r=>r.method==='POST').length,0);
     assert.ok((await socialThread(admin,thread.id)).pendingSince);
     closeAdapter();
+    const privateUpdate=entry(c,[],[rootComment('replier','reply',{verb:'edited',is_private:true,
+      updated_time:origin+3100,message:'Private body',post:{message:'Private excerpt'}})]);
+    assert.doesNotMatch(JSON.stringify(socialChildren(privateUpdate)),/Private body|Private excerpt|replier/);
+    await deliver(privateUpdate);
+    await deliver(entry(c,[],[rootComment('replier','reply',{verb:'edited',message:'Late old edit',updated_time:origin+2400})]));
+    await assert.rejects(socialThread(admin,thread.id),/不可用/);
+    const hidden=await db.socialMessage.findFirstOrThrow({where:{threadId:thread.id}});
+    assert.equal(hidden.text,'');assert.ok(hidden.deletedAt);
+    const first=await getThread(c,'first');
+    assert.equal((await socialThread(admin,first.id)).replyCount,0);
   });
   await t.test('X23 · 兼容地址先校验完整签名，混合批次中仅表单必要字段进入旧队列',async()=>{
     const c=await createAsset(admin,'legacy-split');
@@ -1181,8 +1192,10 @@ test('V4.1 社交收件箱 · 隔离 MySQL 与本地适配器，不触达 Meta',
       const thread=await getThread(c,uid,'DM'),publicThread=await getThread(c,'partial-public');
       const msg=await db.socialMessage.findFirstOrThrow({where:{threadId:thread.id}});
       const key=identityKey(identifier,'draft-before-revocation',c.id);
-      await db.inboxDraft.create({data:{key,userId:admin.id,threadId:thread.id,assetId:c.id,audience:'DM',snapshot:key,
-        ciphertext:sealSecret('private draft')}});
+      await db.inboxDraft.createMany({data:['DM','INVITE','PUBLIC'].map(audience=>({
+        key:audience==='DM'?key:identityKey(key,audience),userId:admin.id,threadId:audience==='DM'?thread.id:publicThread.id,
+        assetId:c.id,audience,snapshot:key,ciphertext:sealSecret('draft for '+audience),
+      }))});
       await db.socialAsset.update({where:{id:c.id},data:{evidence:{authorizedAt:iso(origin-DAY),
         restrictions:{LIKE:{reason:'平台拒绝点赞',until:null,category:'PERMISSION'}}}}});
       const unknown=await db.socialAction.create({data:{
@@ -1220,7 +1233,11 @@ test('V4.1 社交收件箱 · 隔离 MySQL 与本地适配器，不触达 Meta',
         await assert.rejects(manage(admin,c,{action:'RECONCILE',operationId:unknown.id,
           externalId:'pending-remote',confirmed:true}),/读取权限已停用/);
         await assert.rejects(manage(admin,c,{action:'HISTORY',kind:'DM'}),/不可读取/);
-        assert.equal(await db.inboxDraft.count({where:{key}}),0);
+        assert.deepEqual(await db.inboxDraft.findMany({where:{assetId:c.id},select:{audience:true}}),[{audience:'PUBLIC'}]);
+        await assert.rejects(preview(admin,publicThread.id,'IGNORE',{reason:'Verify the complete scope'}),/不可查看的互动/);
+        const scope={platform:'SOCIAL' as const,assetId:c.id,threadId:publicThread.id};
+        await assert.rejects(roomContext(admin,{...scope,audience:'INVITE'}),/无私信读取权限/);
+        assert.equal((await roomContext(admin,{...scope,audience:'PUBLIC'})).party,null);
         assert.equal(await db.socialEvent.count({where:{assetId:c.id,encryptedPayload:{not:null}}}),0);
         assert.equal(await db.socialEvent.count({where:{id:{in:queued.ids},status:'CANCELLED'}}),1);
         assert.equal((await enqueueSocialWebhook(entry(c,[dm(c,uid,'suspended','Never store')]))).ids.length,0);
@@ -1232,6 +1249,7 @@ test('V4.1 社交收件箱 · 隔离 MySQL 与本地适配器，不触达 Meta',
         await assert.rejects(socialThread(admin,publicThread.id),/不可用/);
         assert.equal((await socialThread(admin,thread.id)).messages.length,1);
         assert.equal((await outstanding())[0].id,unknown.id);
+        assert.equal(await db.inboxDraft.count({where:{assetId:c.id}}),0);
         blockComments=false;
         await manage(admin,c,{action:'PROBE'});
         assert.equal((await list()).counts.total,2);

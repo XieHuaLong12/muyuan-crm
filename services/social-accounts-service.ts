@@ -211,6 +211,9 @@ async function probe(user:Actor,a:SocialAsset,writeSubscription:boolean):Promise
         await tx.socialMessage.updateMany({where:{thread:{assetId:a.id,kind:{in:stopped}},sealedMedia:{not:null}},
           data:{sealedMedia:null}});
         // A private invitation uses the DM grant even though its source is a public comment.
+        if (stopped.includes('DM')) {
+          await tx.inboxDraft.deleteMany({where:{assetId:a.id,audience:'INVITE'}});
+        }
         if (stopped.includes('DM')&&!stopped.includes('COMMENT')) {
           await tx.socialThread.updateMany({where:{assetId:a.id,kind:'COMMENT',inviteCheckedAt:{not:null}},
             data:{invitationEligible:null,inviteCheckedAt:null,version:{increment:1}}});

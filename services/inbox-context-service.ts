@@ -3,7 +3,9 @@ import type {Prisma} from '@prisma/client';
 import {db} from '@/lib/db';
 import {HttpError, scope, type Actor} from '@/lib/auth';
 import type {MessageScope} from '@/lib/inbox-context';
+import {readAllowed} from './social-policy';
 import {scopedSocialThread} from './social-inbox-service';
+import {allowedWaMessages} from './wa-visibility';
 import {businessKey,waAccountForRoom} from './wa-business-service';
 
 export const digest = (...values:unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
@@ -35,6 +37,7 @@ export async function roomContext(user:Actor,input:MessageScope,tx:Tx=db):Promis
     const t=await scopedSocialThread(tx,user,input.threadId);
     if(t.assetId!==input.assetId||t.purgePending||t.asset.purgePending||t.post?.deletedAt)throw new HttpError(403,'原帖或账号已失效');
     if((t.kind==='DM')!==(audience==='DM'))throw new HttpError(409,'消息受众与当前会话不一致');
+    if(audience==='INVITE'&&!readAllowed(t.asset,'DM'))throw new HttpError(403,'当前账号无私信读取权限');
     const {assetId,id:threadId,visitorId}=t;
     const key=digest(user.id,t.asset.platform,assetId,threadId,visitorId);
     const last=await tx.socialMessage.findFirst({where:{threadId,deletedAt:null},orderBy:[{sentAt:'desc'},{seq:'desc'}],select:{id:true,version:true}});
@@ -61,7 +64,7 @@ export async function roomContext(user:Actor,input:MessageScope,tx:Tx=db):Promis
     assetId=account?.key||digest('unassigned',customerId);
     authVersion=account?.version||0;
     threadId=conversationId||digest('first',customerId,assetId);
-    if(conversationId)wa={customerId,conversationId};
+    if(conversationId)wa={customerId,conversationId,...await allowedWaMessages(tx)};
     else if(await tx.whatsAppConversation.findFirst({where:{contact:{customerId,status:{in:['MANUAL','MATCHED']},
       ...(account?{accountId:account.accountId,provider:account.provider}:{})}},select:{id:true}}))
       throw new HttpError(409,'已有会话，请从会话列表中核对具体业务号');
