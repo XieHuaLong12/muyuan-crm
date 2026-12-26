@@ -180,6 +180,11 @@ export function MessageCenter(props: CenterProps) {
   const special = ['pending', 'todo', 'unmatched'].includes(f.filter || '');
   const filterString = JSON.stringify({ ...f, q: query });
   const changed = useCallback(() => refresh((v) => v + 1), []);
+  const inboxChanged = useCallback(() => {
+    changed();
+    // Refresh the shell after a confirmed mutation, not on each list poll or filter change.
+    window.dispatchEvent(new Event('crm:work-changed'));
+  }, [changed]);
   const raw = useMemo(() => JSON.parse(filterString) as Record<string, string>, [filterString]);
   const storage = 'mu-inbox:' + actorId;
   useEffect(() => {
@@ -390,7 +395,7 @@ export function MessageCenter(props: CenterProps) {
     try {
       const r = await api<{ imported: number; remaining: number }>('inbox/retry', 'POST', {});
       tell('已匹配 ' + r.imported + ' 条，剩余 ' + r.remaining + ' 条待确认');
-      changed();
+      inboxChanged();
     } catch (e) {
       fail(explain(e));
     } finally {
@@ -931,7 +936,7 @@ export function MessageCenter(props: CenterProps) {
             businesses={rooms?.businesses || []}
             onOpen={selectRoom}
             onBack={close}
-            onChanged={changed}
+            onChanged={inboxChanged}
             fullscreen={full}
             toggleFullscreen={toggleFull}
             profile={profile}
@@ -980,7 +985,7 @@ export function MessageCenter(props: CenterProps) {
           onClose={() => associate(undefined)}
           onLinked={(id) => {
             associate(undefined);
-            changed();
+            inboxChanged();
             if (id) selectRoom({ customer: id });
           }}
         />

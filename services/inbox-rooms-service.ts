@@ -118,7 +118,23 @@ export function waStatsSql(user: Actor, filters: Prisma.Sql, match?: Prisma.Sql)
 export async function ownUnread(user: Actor) {
   return (await waStats(user, Prisma.sql`AND c.ownerId=${user.id}`)).filter((r) => Number(r.unread) > 0);
 }
-export async function ownMessages(user: Actor, since: Date, unread?: RoomStat[]) {
+type NoticeRoom = Pick<RoomStat, 'customerId' | 'newest'>;
+
+/** The inbox badge covers the viewer's whole unfiltered inbox. Only the owner
+ * receives a new-message alert. Do not look up anyone else's message bodies. */
+export async function inboxUnreadSnapshot(user: Actor): Promise<{ total: number; personal: NoticeRoom[] }> {
+  if (user.role !== 'ADMIN') {
+    const personal = await ownUnread(user);
+    return { total: personal.length, personal };
+  }
+  const stats = waStatsSql(user, Prisma.empty);
+  const rows = await db.$queryRaw<(NoticeRoom & { ownerId: string | null })[]>(Prisma.sql`
+    SELECT r.customerId, r.newest, c.ownerId FROM (${stats}) r
+    JOIN Customer c ON c.id=r.customerId WHERE r.unread>0`);
+  return { total: rows.length, personal: rows.filter((r) => r.ownerId === user.id) };
+}
+
+export async function ownMessages(user: Actor, since: Date, unread?: NoticeRoom[]) {
   const rooms = unread || (await ownUnread(user));
   const ids = rooms.flatMap((r) => (r.newest ? [r.newest.slice(r.newest.indexOf('|') + 1)] : []));
   if (!ids.length) return [];

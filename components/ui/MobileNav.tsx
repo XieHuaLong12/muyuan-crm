@@ -38,7 +38,7 @@ export function MobileNav({ name, role, badges = {} }: { name: string; role: str
             <Link key={section.href} href={section.href} aria-current={active === section.href ? 'page' : undefined}>
               <span className="bos-mobile-nav-icon">
                 <Icon size={22} strokeWidth={1.7} aria-hidden />
-                {!!live?.count && <b className={live.urgent ? 'is-urgent' : undefined} aria-label={`${live.count} 项`}>{live.count > 99 ? '99+' : live.count}</b>}
+                {!!live?.count && <b className={live.urgent ? 'is-urgent' : undefined} aria-label={section.badge === 'messages' ? `全部可见账号未读 ${live.count}` : `${live.count} 项`}>{live.count > 99 ? '99+' : live.count}</b>}
               </span>
               {label}
             </Link>

@@ -93,7 +93,7 @@ async function conversationRows(user: Actor, query: z.infer<typeof inboxQuery>, 
     LIMIT ${page.take} OFFSET ${page.skip}`);
 }
 
-/** Conversations with unread customer messages among this person's own customers (the sidebar badge). */
+/** Conversations with unread customer messages among this person's own customers (legacy personal WhatsApp count). */
 export async function unreadConversationCount(user: Actor) {
   const {ownUnread}=await import('./inbox-rooms-service');
   return (await ownUnread(user)).length;

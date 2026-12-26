@@ -105,7 +105,8 @@ export function Sidebar({ name, role, badges = {} }: { name: string; role: strin
                 prefetch={false}
                 aria-current={active === href ? 'page' : undefined}
                 aria-label={label}
-                title={label}
+                title={badge === 'messages' && live?.count ? `${label} · 全部可见账号未读 ${live.count}` : label}
+                aria-description={badge === 'messages' && live?.count ? `全部可见账号未读 ${live.count}` : undefined}
               >
                 <Icon size={18} strokeWidth={1.7} />
                 <span>{label}</span>

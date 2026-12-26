@@ -7,7 +7,7 @@ import { getReminders } from './workflow-service';
 import { firstContactFocus } from './sales-team-service';
 import { TEST_LEAD_NOTE } from './meta-lead-service';
 import { todayWorkCounts } from './bos-sales-service';
-import { ownUnread,ownMessages } from './inbox-rooms-service';
+import { inboxUnreadSnapshot, ownMessages } from './inbox-rooms-service';
 import { currentCustomers } from '@/lib/customer-group';
 
 export type NotificationItem = {
@@ -37,7 +37,7 @@ export async function notificationFeed(user: Actor) {
   // Administrators see every reminder in the bell count, but are only interrupted for their own work:
   // other people's tasks are announced to the people who own them.
   const personal: Actor = { ...user, role: 'SALES' };
-  const unread=ownUnread(user);
+  const unread = inboxUnreadSnapshot(user);
   const {where:unreadSocial}=socialListConditions(user,{status:'UNREAD'});
   const [settings, reminders, ownReminders, focus, assignments, poolRows, oldestPool, humanEvents, todayWork, unreadConversations, newMessages, autoAssigned, social] = await Promise.all([
     db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { adLeadFirstContactMinutes: true } }),
@@ -56,9 +56,9 @@ export async function notificationFeed(user: Actor) {
       orderBy: { createdAt: 'desc' }, take: 10, select: { leadgenId: true, error: true, createdAt: true } }) : Promise.resolve([]),
     // Salespeople see one number for today's work: the same count as the first tab of /sales.
     admin ? Promise.resolve({ today: 0, todayOverdue: 0 }) : todayWorkCounts(user, now),
-    // Customer messages interrupt the customer's owner, administrators included for their own customers.
-    Promise.all([unread,db.socialThread.count({where:unreadSocial})]).then(([rooms,count])=>rooms.length+count),
-    unread.then(rooms=>ownMessages(user,since,rooms)),
+    // Match the visible inbox total without turning team messages into personal alerts.
+    Promise.all([unread, db.socialThread.count({ where: unreadSocial })]).then(([rooms, count]) => rooms.total + count),
+    unread.then(({ personal }) => ownMessages(user, since, personal)),
     // Administrators also hear about fresh leads the rules assigned straight to a salesperson.
     admin ? db.leadAlert.findMany({ where: { kind: 'NEW', createdAt: { gte: since }, customer: { deletedAt: null, pendingAssignment: false, OR: [{ inquiryAt: { gte: new Date(now.getTime() - AD_LEAD_FRESH_HOURS * 3600_000) } }, { inquiryAt: null }] } },
       orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, createdAt: true, customer: { select: { id: true, name: true, country: true, leadGrade: true, leadGradeReason: true, owner: { select: { name: true } } } } } }) : Promise.resolve([]),
