@@ -99,9 +99,9 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
         </div>
         <h3>销售资料</h3>
         <div className="form-grid">
-          <Field label="客户阶段">
-            <select {...register('stage')}><Options items={Object.fromEntries(Object.entries(stages).filter(([k]) => k !== 'WON' || customer?.deals.length))} /></select>
-          </Field>
+          {!customer && <Field label="客户阶段">
+            <select {...register('stage')}><Options items={Object.fromEntries(Object.entries(stages).filter(([k]) => k !== 'WON'))} /></select>
+          </Field>}
           <Field label={customer && admin ? '负责人（修改即转交）' : '负责人'}>
             <select {...register('ownerId')}>
               {owners.map(u => <option key={u.id} value={u.id}>{u.name}{u.role === 'ADMIN' ? '（管理员）' : ''}{u.isActive === false ? '（已停用）' : ''}</option>)}
@@ -119,7 +119,7 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
             <input list="invalid-reasons" {...register('invalidReason')} />
             <datalist id="invalid-reasons">{invalidReasons.map(r => <option key={r}>{r}</option>)}</datalist>
           </Field>
-          {text('quotedAmount', '报价金额', 'number')}{text('nextFollowUpAt', '下次跟进时间', 'datetime-local')}
+          {text('quotedAmount', '报价金额', 'number')}{!customer && text('nextFollowUpAt', '下次跟进时间', 'datetime-local')}
         </div>
         <Field label="客户备注"><textarea rows={3} {...register('notes')} /></Field></div>
         <p className="error" role={error ? 'alert' : undefined}>{errorText(error, errors)}</p>

@@ -41,8 +41,8 @@ export function MetaLeadIntake({ timezone }: { timezone: string }) {
     <section className="card full" id="meta-leads">
       <h3>Meta 广告线索接入</h3>
       <p className="muted">
-        客户提交 Meta 表单后，Webhook 实时推送并立即建档（通常几秒）；每 5 分钟的定时补拉会把 Webhook 没送到的线索补回来。
-        新线索进入待分配池，管理员分配后销售须在 {health?.adLeadFirstContactMinutes ?? 5} 分钟内首次联系（可在销售团队页调整）。
+        推送、补拉与自动重试共用同一事件编号。当前首联提醒阈值为 {health?.adLeadFirstContactMinutes??5} 分钟。
+        页面默认读取已保存的记录，点检测或补拉才会访问平台。
       </p>
       {!health && !error && <p className="muted">加载中…</p>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -50,7 +50,7 @@ export function MetaLeadIntake({ timezone }: { timezone: string }) {
         <>
           {health.alerts.length ? (
             <ul className="notice" role="status">{health.alerts.map(alert => <li key={alert}>⚠ {alert}</li>)}</ul>
-          ) : !health.problems.length && <div className="notice">● 线索接入正常</div>}
+          ) : !health.problems.length && <div className="notice">已存记录中未发现接入异常，实时授权状态需单独检测</div>}
           {health.problems.map(problem => (
             <div key={problem.cause} className="meta-lead-problem" role="alert">
               <strong>⚠ {problem.cause}</strong>
@@ -103,6 +103,7 @@ export function MetaLeadIntake({ timezone }: { timezone: string }) {
       <div className="inline-form meta-lead-actions">
         <button disabled={!!busy} onClick={() => run('live', async () => {
           const next = await load(true);
+          if(!next?.live)throw Error('未取得实时检测结果，请核对授权后重试');
           const readable = next?.live?.leadRead.length && next.live.leadRead.every(check => check.ok);
           return readable && next.retrying ? `线索可以正常读取，点「立即重试失败线索」导入等待中的 ${next.retrying} 条` : '已完成连接检测';
         })}>{busy === 'live' ? '检测中…' : '检测连接'}</button>
@@ -115,8 +116,9 @@ export function MetaLeadIntake({ timezone }: { timezone: string }) {
           {[1, 7, 30, 90].map(d => <option key={d} value={d}>{d} 天</option>)}
         </select>
         <button disabled={!!busy} onClick={() => run('retry', async () => {
-          const r = await api<{ succeeded: number; failed: number }>('meta/leads', 'POST', { action: 'retry' });
+          const r = await api<{ status:string; succeeded: number; failed: number }>('meta/leads', 'POST', { action: 'retry' });
           await load();
+          if(r.status==='NOT_CONNECTED')return '缺少 Meta 授权，未发起重试';
           return `重试成功 ${r.succeeded} 条，仍失败 ${r.failed} 条`;
         })}>{busy === 'retry' ? '重试中…' : '立即重试失败线索'}</button>
         {live?.subscription?.ok && !live.subscription.leadgen && (

@@ -4,6 +4,12 @@ import { db } from '@/lib/db';
 export type WaitingRoom = {
   customerId: string;
   conversationId?: string;
+  archive?: string;
+  account?: string;
+  social?: {
+    id:string; kind:'DM'|'COMMENT'; platform:'FACEBOOK'|'INSTAGRAM'; assetName:string;
+    brand:string; href:string; category:string; gapSince:Date|null;
+  };
   since: Date;
   incoming: number;
   historical: number;
@@ -13,6 +19,8 @@ type RoomRecord = {
   customerId: string;
   conversationId: string | null;
   firstAt: Date;
+  archive: string;
+  account: string|null;
   incoming: bigint;
   historical: bigint;
 };
@@ -37,7 +45,7 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
     const ids = candidates.slice(offset, offset + 500).map((c) => c.id);
     const rooms = await db.$queryRaw<RoomRecord[]>`
       SELECT wi.customerId, COALESCE(ci.conversationId, wi.conversationId) AS conversationId,
-             MIN(COALESCE(ci.receivedAt, wi.sentAt)) AS firstAt,
+             MIN(COALESCE(ci.receivedAt, wi.sentAt)) AS firstAt, MIN(wi.providerAccountId) AS account, MIN(wi.id) AS archive,
              COUNT(*) AS incoming, COUNT(*) - COUNT(ci.messageId) AS historical
       FROM WhatsAppMessage wi
       LEFT JOIN CrmInbound ci ON ci.messageId = wi.id
@@ -68,7 +76,9 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
       list.push({
         customerId: row.customerId,
         conversationId: row.conversationId ?? undefined,
+        ...(!row.conversationId ? {archive:row.archive} : {}),
         since: row.firstAt,
+        account: row.account ? (row.account.length > 5 ? '••••'+row.account.slice(-4) : row.account) : undefined,
         incoming: Number(row.incoming),
         historical: Number(row.historical),
       });

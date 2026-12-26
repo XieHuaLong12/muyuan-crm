@@ -1,4 +1,4 @@
-import { pendingReplies } from './crm-pending-reply-service';
+import { authorizedReplies } from './crm-queue-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -20,7 +20,7 @@ export async function salesPerformance(user:Actor,input:unknown={},now=new Date(
   const end=localDate(`${next.toISOString().slice(0,10)}T00:00`,settings.timezone),period={gte:start,lt:end};
   const users=await db.user.findMany({where:user.role==='ADMIN'?{role:'SALES'}:{id:user.id},select:{id:true,name:true,email:true,isActive:true},orderBy:[{isActive:'desc'},{name:'asc'}]});
   const ids=users.map(row=>row.id);
-  const replies = await pendingReplies({ ...scope(user), ownerId: { in: ids } });
+  const replies = await authorizedReplies(user,{ ...scope(user), ownerId: { in: ids } });
   const monthNumber=Number(selected.slice(5,7)),yearNumber=Number(selected.slice(0,4));
   // Counted up to now, like the cockpit, so a future-dated record cannot make the two pages disagree.
   const live={deletedAt:null},range={start,end:new Date(Math.min(now.getTime(),end.getTime()))};
@@ -102,7 +102,7 @@ export async function saveFirstContactPolicy(input:unknown,user:Actor){
 }
 export async function firstContactFocus(user:Actor){
   // The top-bar numbers count 新客户 only; 旧客户 are handled on their own page (lib/customer-group).
-  const replies = await pendingReplies(scope(user));
+  const replies = await authorizedReplies(user,scope(user));
   const where={...scope(user),id:{notIn:[...replies.keys()]},stage:{notIn:[...TERMINAL_STAGES]},historyState:null,replyItems:{none:{answeredBy:null}},manualContactAt:null,firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null,AND:[currentCustomers]};
   const [pending,overdue,pool]=await Promise.all([db.customer.count({where}),db.customer.count({where:{...where,firstContactDueAt:{lt:new Date()}}}),
     user.role==='ADMIN'?db.customer.count({where:{deletedAt:null,pendingAssignment:true,AND:[currentCustomers]}}):Promise.resolve(0)]);

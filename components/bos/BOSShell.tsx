@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
 import { activeWorkspace } from '@/lib/role-workspace';
+import { SalesHistory } from '@/components/sales-history';
 import { Sidebar } from '@/components/ui/Sidebar';
 import { WorkspaceToolbar } from '@/components/ui/workspace-toolbar';
 import { MobileNav } from '@/components/ui/MobileNav';
@@ -74,6 +75,7 @@ export function BOSShell({boot,children}:{boot:Bootstrap;children:React.ReactNod
   const active=activeWorkspace(path,boot.user.role);
   return <div className="bos bos-v2 crm-v3 muyuan" data-section={active?.section.icon} data-screen={active?.tab?.label||active?.section.label}>
     <a className="bos-skip" href="#bos-main">跳到主要内容</a>
+    <SalesHistory actor={actor}/>
     <Sidebar name={boot.user.name} role={boot.user.role} badges={badges}/>
     <div className="bos-main-frame">
       <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error}/>

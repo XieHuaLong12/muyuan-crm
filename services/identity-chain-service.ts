@@ -1,3 +1,8 @@
+import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
+import {socialEvidence} from './crm-touch-service';
+import { adAccountKey,adAccountAliases } from '@/lib/ad-account';
+import { adDate,shiftAdDate } from '@/lib/ad-dates';
+import { localDate } from '@/lib/time';
 import { identityKey } from '@/lib/contact-identity';
 import { recordChannelMessage } from './crm-reply-service';
 import { finalIntelligence } from './customer-intelligence-service';
@@ -11,18 +16,28 @@ import { lockIdentity, rememberCustomerContacts, recordLeadAttribution, resolveA
 import { ensureConversation, messageFacts } from './conversation-identity-service';
 import { freezeOrderAttribution } from './order-attribution-service';
 import { retryTransaction } from '@/lib/transaction-retry';
+import { enrichLead } from './crm-fields-service';
 import { mapLeadFields, type LeadField } from '@/lib/meta-lead-fields';
 
 const id = z.string().trim().min(1).max(191);
 export async function adIdentityChain(input:unknown,user:Actor){
-  const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(input);
-  const where={adId:q.adId,status:'MATCHED',customer:scope(user)};
+  const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1),accountId:id.optional().transform(v=>v?adAccountKey(v):''),from:adDate.optional(),to:adDate.optional()}).parse(input);
+  const dates=q.from&&q.to&&q.from<=q.to?{from:q.from,to:q.to}:null;
+  const setting=dates?await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}}):null;
+  const where={adId:q.adId,status:'MATCHED',customer:scope(user),
+    ...(q.accountId?{accountId:{in:adAccountAliases(q.accountId)}}:{}),
+    ...(dates&&setting?{occurredAt:{gte:localDate(dates.from+'T00:00',setting.timezone),lt:localDate(shiftAdDate(dates.to,1)+'T00:00',setting.timezone)}}:{})};
   const [leads,total]=await Promise.all([
-    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,purchaseType:true,quotations:{select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},orders:{where:{attribution:{adId:q.adId}},select:{id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},attribution:{select:{lastLeadKey:true}}},take:50,orderBy:{orderDate:'desc'}},whatsappContacts:{select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:true}}}}}}),
+    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},quotations:{where:{status:'SENT',sentAt:{not:null}},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},orders:{where:{status:{not:'CANCELLED'},attribution:{status:'ATTRIBUTED',adId:q.adId}},select:{id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},attribution:{select:{lastLeadKey:true}}},take:50,orderBy:{orderDate:'desc'}},whatsappContacts:{select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:true}}}}}}),
     db.customerLeadAttribution.count({where}),
   ]);
   for (const lead of leads) hideClickId(lead.answers);
-  return {query:q,total,leads,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'留资可重复；报价是该客户历史事实，订单仅列固定归属于本广告的记录'};
+  const safe=leads.map(lead=>{
+    if (!lead.customer) return {...lead,customer:null};
+    const {manualFields,purchaseType,demandFields,intelligence,...customer}=lead.customer;
+    return {...lead,customer:{...customer,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
+  });
+  return {query:q,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'留资可重复；报价是该客户历史事实，订单仅列固定归属于本广告的记录'};
 }
 export async function identityReview(input:unknown,user:Actor) {
   const q=z.object({q:z.string().trim().max(120).default(''),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(input);
@@ -47,9 +62,10 @@ export async function identityChain(input: unknown, user: Actor) {
   const cursor=query.cursor?await db.whatsAppMessage.findFirst({where:{id:query.cursor,customerId},select:{id:true,sentAt:true}}):null;
   if(query.cursor&&!cursor)throw new HttpError(400,'聊天分页位置不合法');
   const before = query.before ? { lt: new Date(query.before) } : undefined;
+  const evidence=await socialEvidence(user,[customerId]);
   const [contacts, leads, conversations, messages, quotations, orders, events,firstQuote,intelligence,followUps] = await Promise.all([
-    db.contactIdentity.findMany({ where: { customerId }, orderBy: { createdAt: 'asc' }, take: 100 }),
-    db.customerLeadAttribution.findMany({ where: { customerId }, orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }], take: 100 }),
+    db.contactIdentity.findMany({ where: { customerId,...evidence.contacts }, orderBy: { createdAt: 'asc' }, take: 100 }),
+    db.customerLeadAttribution.findMany({ where: { customerId,...evidence.leads }, orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }], take: 100 }),
     db.whatsAppConversation.findMany({ where: { contact: { customerId }, ...(user.role==='ADMIN'?{}:{id:{in:[]}}) }, include: { contact: true }, orderBy: { lastMessageAt: 'desc' }, take: 50 }),
     db.whatsAppMessage.findMany({ where: { customerId, ...(user.role==='ADMIN'?{}:{id:{in:[]}}), ...(cursor?{OR:[{sentAt:{lt:cursor.sentAt}},{sentAt:cursor.sentAt,id:{lt:cursor.id}}]}:before ? { sentAt: before } : {}) }, select: { id: true, conversationId: true, source: true, direction: true, messageType: true, content: true, sentAt: true, status: true }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51 }),
     db.quotation.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, take: 50 }),
@@ -121,6 +137,33 @@ export async function claimIdentityLead(input: unknown, user: Actor) {
     const lead = await tx.customerLeadAttribution.findUnique({ where: { leadKey: v.leadKey } });
     if (!c || !lead) throw new HttpError(404, '客户或留资不存在');
     if (lead.customerId && lead.customerId !== c.id) throw new HttpError(409, '留资已有归属，不能覆盖历史订单来源');
+    if(lead.source==='MANUAL')throw new HttpError(409,'手工来源仅可在客户档案更正');
+    if(lead.leadId){
+      const event=await tx.metaLeadEvent.findUnique({where:{leadgenId:lead.leadId},select:{error:true}});
+      if(event?.error.includes('META_SOURCE_REVIEW'))throw new HttpError(409,'存在来源冲突，不能直接认领');
+    }
+    const submission=await tx.leadSubmission.findUnique({where:{eventKey:lead.leadKey},select:{customerId:true}});
+    if(submission&&submission.customerId!==c.id)throw new HttpError(409,'原始询盘已有归属，请先核对');
+    if(lead.customerId===c.id&&lead.status==='MATCHED'&&submission)return {claimed:true,customerId:c.id};
+    if(!submission&&lead.source==='WEBHOOK'&&lead.leadId&&lead.answers){
+      const raw=lead.answers as {id?:string;field_data?:unknown[]};
+      if(raw.id&&raw.id!==lead.leadId)throw new HttpError(409,'平台事件编号与原始询盘不一致');
+      if(Array.isArray(raw.field_data)){
+        const parts=raw.field_data.flatMap(item=>{
+          const row=item as {name?:string;values?:unknown[]}|null;
+          if(!row||typeof row.name!=='string'||!Array.isArray(row.values))return [];
+          const name=row.name;
+          return row.values.filter((a):a is string=>typeof a==='string').map(value=>({name,label:name,value}));
+        });
+        const mapped=mapLeadFields(parts,{leadgenId:lead.leadId,formId:lead.formId||''});
+        const occurredAt=lead.occurredAt||lead.createdAt;
+        await enrichLead(tx,c.id,{...mapped},lead.leadKey,occurredAt);
+        const previous=await tx.leadSubmission.aggregate({where:{customerId:c.id},_max:{ordinal:true}});
+        await tx.leadSubmission.create({data:{customerId:c.id,eventKey:lead.leadKey,leadId:lead.leadId,
+          occurredAt,ordinal:(previous._max.ordinal||0)+1,values:JSON.stringify(mapped),raw:JSON.stringify(lead.answers),
+          filename:'Meta 人工认领',fileHash:'',translationPending:'[]'}});
+      }
+    }
     await tx.identityAudit.create({ data: { entityType: 'META_LEAD', entityId: lead.id, fromCustomerId: lead.customerId, toCustomerId: c.id, actorId: user.id, reason: v.reason } });
     await recordLeadAttribution(tx, { leadKey:lead.leadKey,source:lead.source,phoneRaw:lead.phoneRaw,phoneE164:lead.phoneE164,emailNormalized:lead.emailNormalized,customerId:c.id,status:'MATCHED',matchMethod:'MANUAL',confidence:100 });
     await tx.customerLeadAttribution.update({ where: { id: lead.id }, data: { customerId: c.id, status: 'MATCHED', matchMethod: 'MANUAL', confidence: 100 } });

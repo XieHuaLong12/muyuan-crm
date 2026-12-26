@@ -378,9 +378,16 @@ export async function handleWebhookPayload(body: unknown, requestId?: string) {
   const results = [];
   for (const event of events) {
     results.push(await handleLeadgenEvent(event, receipts.get(event.leadgenId), requestId));
+    const result=results.at(-1)!;
+    // Preserve the delivery outcome independently of the one logical inquiry. Neither
+    // downstream assignment nor advertising feedback is replayed for this receipt.
+    if(result.status==='SKIPPED')await db.identityAudit.create({data:{
+      entityType:'META_REPLAY',entityId:event.leadgenId,toCustomerId:result.customerId,
+      actorId:'SYSTEM',reason:'同一表单事件已处理，未重复建档或创建任务',
+    }});
   }
 
-  if(results.some(r=>r.customerId))try{await (await import('./identity-chain-service')).reconcilePendingIdentityMessages({limit:50},await defaultActor());}catch{console.error('[meta-lead] conversation reconciliation remains pending');}
+  if(results.some(r=>r.customerId&&r.status!=='SKIPPED'))try{await (await import('./identity-chain-service')).reconcilePendingIdentityMessages({limit:50},await defaultActor());}catch{console.error('[meta-lead] conversation reconciliation remains pending');}
   const failures = results.filter(result => result.status === 'FAILED');
   return {
     accepted: events.length,
@@ -401,9 +408,9 @@ export async function recentMetaLeadEvents(limit = 20) {
 /** Recover persisted failures even after a provider's retry window has ended. */
 export async function retryPendingMetaLeads(input:unknown,user:Actor){
   requireAdmin(user, '留资重试需要管理员权限');
-  const {limit}=z.object({limit:z.coerce.number().int().min(1).max(50).default(3)}).parse(input);
+  const {limit,eventId}=z.object({limit:z.coerce.number().int().min(1).max(50).default(3),eventId:z.string().trim().min(1).max(191).optional()}).parse(input);
   if(!process.env.META_PAGE_ACCESS_TOKEN)return {status:'NOT_CONNECTED',succeeded:0,failed:0};
-  const rows=await db.metaLeadEvent.findMany({where:{OR:[{status:'RECEIVED'},{status:'FAILED',NOT:[{error:{contains:SOURCE_REVIEW}},{error:{contains:'AMBIGUOUS'}},{error:{contains:'缺少可确认'}},{error:{contains:'回收站'}}]},{status:'PROCESSING',processingStartedAt:{lt:new Date(Date.now()-CLAIM_TIMEOUT_MS)}}]},orderBy:{createdAt:'asc'},take:limit});
+  const rows=await db.metaLeadEvent.findMany({where:{...(eventId?{id:eventId}:{}),OR:[{status:'RECEIVED'},{status:'FAILED',NOT:[{error:{contains:SOURCE_REVIEW}},{error:{contains:'AMBIGUOUS'}},{error:{contains:'缺少可确认'}},{error:{contains:'回收站'}}]},{status:'PROCESSING',processingStartedAt:{lt:new Date(Date.now()-CLAIM_TIMEOUT_MS)}}]},orderBy:{createdAt:'asc'},take:limit});
   const job=await db.syncJob.create({data:{provider:'META',jobType:'LEAD_RETRY',status:'RUNNING',actorId:user.id}});
   let succeeded=0,failed=0;
   for(const row of rows)try{const result=await handleLeadgenEvent({leadgenId:row.leadgenId,pageId:row.pageId,formId:row.formId},row.rawPayload);if(result.status==='FAILED')failed++;else succeeded++;}catch{failed++;}

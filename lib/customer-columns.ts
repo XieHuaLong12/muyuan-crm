@@ -17,8 +17,11 @@ export type CustomerColumnGroup = (typeof CUSTOMER_COLUMN_GROUPS)[number]['key']
 type ColumnDef = { label: string; group: CustomerColumnGroup; sortable: boolean; locked?: boolean };
 
 export const CUSTOMER_COLUMNS = {
-  // 客户列固定在第一列：点名字进档案，点这一列其他位置打开右侧预览。
+  // 姓名打开共用面板，联系方式和完整档案各有明确入口。
   name: { label: '客户 / 公司', group: 'profile', sortable: true, locked: true },
+  demand:{label:'采购摘要',group:'profile',sortable:false},
+  lastCommunicationAt:{label:'最近沟通',group:'timeline',sortable:false},
+  earliestPlan:{label:'下次跟进',group:'timeline',sortable:false},
   latest:{label:'最近来源', group:'source',sortable:false},
   work:{label:'当前任务',group:'sales',sortable:false},
   wait:{label:'等待时间',group:'timeline',sortable:false},
@@ -50,7 +53,7 @@ export const CUSTOMER_COLUMNS = {
   firstReplyAt: { label: '首次回复', group: 'timeline', sortable: true },
   quotedAt: { label: '首次报价', group: 'timeline', sortable: true },
   lastFollowUpAt: { label: '最后跟进', group: 'timeline', sortable: true },
-  nextFollowUpAt: { label: '下次跟进', group: 'timeline', sortable: true },
+  nextFollowUpAt: { label: '档案跟进时间', group: 'timeline', sortable: true },
   lastWhatsAppAt: { label: '最近 WhatsApp', group: 'timeline', sortable: true },
   source: { label: '来源', group: 'source', sortable: true },
   sourceDetail: { label: '来源详情（广告 / 活动）', group: 'source', sortable: true },
@@ -68,7 +71,7 @@ export const defaultCustomerSortDirection = (sort: string) => sort === 'inquiryA
 
 /** 没有自定义过的用户看到的列，也是「恢复默认列」的结果（与定制列上线前的列表一致）。 */
 export const DEFAULT_CUSTOMER_COLUMNS: readonly CustomerColumnKey[] = [
-  'name','country','stage','latest','work','wait','inquiryAt','whatsapp','owner',
+  'name','work','wait','stage','demand','latest','lastCommunicationAt','earliestPlan',
 ];
 
 export const isCustomerColumn = (key: string): key is CustomerColumnKey => Object.prototype.hasOwnProperty.call(CUSTOMER_COLUMNS, key);

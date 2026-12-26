@@ -118,6 +118,7 @@ export async function addChannel(
     source: string;
     note?: string;
   },
+  channelId?:string,
 ) {
   const { kind, value } = data;
   const phone = ['WhatsApp', '手机', '固定电话'].includes(kind),
@@ -128,6 +129,11 @@ export async function addChannel(
       ? canonicalEmail(value)
       : value.trim();
   if (!normalized) throw new HttpError(400, '联系方式格式无效，请使用含区号的完整号码或合法邮箱');
+  // Re-adding an alias or accepting a lead conflict must never clear a refusal.
+  const existing=await tx.crmChannel.findUnique({where:{customerId_kind_normalized:{customerId:c.id,kind,normalized}}});
+  if(existing&&existing.id!==channelId&&(existing.blocked||!existing.valid||existing.available===false))
+    throw new HttpError(409,'原渠道禁联或不可用。如需纠错请打开原记录并填写原因');
+  if(channelId&&existing&&existing.id!==channelId)throw new HttpError(409,'更正后的联系方式已有记录，请核对原条目');
   if (phone || email) {
     const r = await resolveContact(phone ? { phones: [normalized] } : { email: normalized }, tx);
     if ((r.status === 'MATCHED' ? [r.customerId] : r.customerIds).some((id) => id !== c.id))

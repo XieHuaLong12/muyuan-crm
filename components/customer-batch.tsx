@@ -20,6 +20,20 @@ export function SelectionBox({ checked, mixed = false, onChange, label, disabled
   return <input ref={ref} type="checkbox" aria-label={label} checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} />;
 }
 
+async function applySelection(customers:Customer[],restore:boolean) {
+  if(!customers.length||customers.length>200)throw new Error('请一次选择 1 至 200 位客户');
+  if(customers.some(c=>!c.updatedAt))throw new Error('缺少客户版本，请刷新后重新选择');
+  const body={ids:customers.map(c=>c.id),versions:customers.map(c=>({id:c.id,at:c.updatedAt}))};
+  const path=restore?'customers/batch-restore':'customers/batch-delete';
+  const {results}=await api<{results:{id:string;name:string;ok:boolean;error:string}[]}>(path,'POST',{...body,preview:true});
+  const names=new Map(customers.map(c=>[c.id,c.name]));
+  const failures=results.filter(r=>!r.ok);
+  if(failures.length)throw new Error(failures.map(r=>names.get(r.id)+' · '+r.error).join('，')+'。未修改任何记录');
+  if(restore&&!confirm('确认恢复 '+customers.length+' 位客户及其原有关系？\n'+customers.map(c=>c.name).join('、')))return false;
+  await api(path,'POST',body);
+  return true;
+}
+
 const won = (c: Customer) => c.deals.length > 0 || c.stage === 'WON';
 
 /**
@@ -55,8 +69,8 @@ export function BatchCustomerTable({ q, rows, tz, boot, columns, previewId, tool
     <>
       {admin && (
         <div className={`batch-toolbar${selected.length ? ' has-selection' : ''}`}>
-          <HistoryBatch rows={selected} onChanged={onChanged}/><ExportList q={q} selected={selected} rows={rows}/><BatchPlan rows={selected} onChanged={onChanged}/>
-          <span>已选择 <strong>{selected.length}</strong> 位客户（支持跨页）</span>
+          <HistoryBatch rows={selected} onChanged={onChanged}/><ExportList q={q} selected={selected} rows={rows}/><BatchPlan rows={selected} tz={tz} onChanged={onChanged}/>
+          <span>跨页已选 <strong>{selected.length}</strong> 位 · 本页 {rows.filter(c=>selectedIds.has(c.id)).length} 位</span>
           <button className="primary" disabled={!selected.length || busy} onClick={() => setDialog('assign')}>分配 / 转交</button>
           <button className="danger" disabled={!selected.length || busy || protectedCount > 0} title={protectedCount ? '已成交客户需先作废成交才能删除' : undefined}
             onClick={() => { setError(''); setDialog('delete'); }}>移入回收站</button>
@@ -68,7 +82,7 @@ export function BatchCustomerTable({ q, rows, tz, boot, columns, previewId, tool
           </div>
         </div>
       )}
-      {!admin && tools && <div className="batch-toolbar table-tools"><BatchPlan rows={selected} onChanged={onChanged}/>{tools}</div>}
+      {!admin && tools && <div className={'batch-toolbar table-tools'+(selected.length?' has-selection':'')}>{selected.length>0&&<><span>跨页已选 {selected.length} 位</span><button type="button" onClick={()=>setSelected([])}>取消选择</button></>}<BatchPlan rows={selected} tz={tz} onChanged={onChanged}/>{tools}</div>}
       {phone
         ? <CustomerCards rows={rows} tz={tz} hours={workHoursOf(boot.settings)} previewId={previewId} onPreview={onPreview} onFollow={onFollow} onChanged={onChanged}
           selection={selection} onAssign={admin ? c => { setSelected([c]); setDialog('assign'); } : undefined} />
@@ -84,7 +98,7 @@ export function BatchCustomerTable({ q, rows, tz, boot, columns, previewId, tool
             <button disabled={busy} onClick={() => setDialog(null)}>取消</button>
             <button className="danger" disabled={busy} onClick={async () => {
               setBusy(true);
-              try { await api('customers/batch-delete', 'POST', { ids: selected.map(c => c.id) }); done(`已移入回收站：${selected.length} 位客户`); }
+              try { await applySelection(selected,false); done(`已移入回收站：${selected.length} 位客户`); }
               catch (e) { setError((e as Error).message); } finally { setBusy(false); }
             }}>{busy ? '删除中…' : '确认移入回收站'}</button>
           </div>
@@ -111,7 +125,7 @@ function TrashDialog({ onClose, onChanged }: { onClose: () => void; onChanged: (
   };
   return (
     <Dialog open onClose={() => { if (!busy) onClose(); }} title="客户回收站">
-      <p>选择客户后可恢复或彻底删除。彻底删除后无法恢复，并可重新通过智能导入创建客户。有成交、订单、WhatsApp 沟通或已发报价的客户会保留在回收站。</p>
+      <p>选择客户后可恢复或彻底删除。彻底删除后无法恢复，并可重新通过智能导入创建客户。有成交、订单、WhatsApp 沟通、社交关联、附件或已发报价的客户会保留在回收站。</p>
       {error && <p role="alert" className="error">{error}</p>}
       {loading ? <p>加载中…</p> : (
         <div className="table-scroll trash-list">
@@ -147,7 +161,7 @@ function TrashDialog({ onClose, onChanged }: { onClose: () => void; onChanged: (
           <button className="danger" disabled={busy || !ids.length} onClick={() => setPurgeConfirm(true)}>{`彻底删除所选 ${ids.length} 位客户`}</button>
         )}
         <button className="primary" disabled={busy || !ids.length || purgeConfirm} onClick={() => run(async () => {
-          await api('customers/batch-restore', 'POST', { ids }); onClose(); onChanged();
+          if(await applySelection(rows.filter(c=>ids.includes(c.id)),true)){onClose();onChanged();}
         })}>{busy ? '恢复中…' : `恢复所选 ${ids.length} 位客户`}</button>
       </div>
     </Dialog>

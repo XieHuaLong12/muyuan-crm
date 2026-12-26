@@ -7,8 +7,17 @@ import { ArrowUpRight, CalendarClock, Check, ChevronUp, ChevronDown, Star, X } f
 import type { CrmChange, readProfile, workCommand } from '@/services/crm-work-service';
 import { api, dateTimeText } from '@/lib/client';
 import { crmChannels } from '@/lib/crm-policy';
-import { stages, sources } from '@/lib/constants';
-import { initials, WorkTags, waiting } from './customer-table';
+import { sources } from '@/lib/constants';
+import './crm-sales.css';
+import { salesWindow } from '@/lib/sales-window';
+import { formatInTimeZone,fromZonedTime } from 'date-fns-tz';
+import { CrmActivity } from './crm-activity';
+import { ManualSource } from './crm-source';
+import { CrmDemand } from './crm-demand';
+import { QuotationPanel } from './workspace/QuotationPanel';
+import { StageControl } from './messages/StageControl';
+import { TagEditor } from './messages/Tags';
+import { initials, WorkTags, waiting, GradeChip } from './customer-table';
 import { Dialog } from './ui/dialog';
 import type { Customer } from '@/lib/types';
 
@@ -28,7 +37,15 @@ type PanelProps = {
   star?: boolean;
   onStar?: () => void;
   conversation?: string;
-  initialTab?: '聊天' | '跟进' | '资料';
+  initialTab?: '聊天' | '跟进' | '资料' | '概览' | '需求' | '记录';
+  social?:boolean;
+  onAsk?:(text:string)=>void;
+  headerActions?:ReactNode;
+  evaluation?:ReactNode;
+  followHistory?:ReactNode;
+  records?:ReactNode;
+  dangerous?:ReactNode;
+  onFollow?:()=>void;
 };
 const labels = {
   remarkName: '备注名',
@@ -40,7 +57,10 @@ const labels = {
   jobTitle: '职位',
   address: '详细地址',
 };
-const tabs = ['聊天', '资料', '询盘', '跟进', '渠道', '企业', '日志'];
+const workEvents:Record<string,string>={note:'写跟进记录',promise:'登记承诺',adjust:'调整计划',plan:'安排跟进',history:'整理历史档案',
+  recycle:'移入回收站',restore:'恢复档案',fields:'编辑辅助资料',contact:'核对联系事实',company:'核对企业关联',
+  conflict:'处理资料冲突',channel:'更新联系方式'};
+const tabs = ['概览','需求','跟进','记录'];
 export function CrmPanel({
   id,
   admin,
@@ -55,18 +75,24 @@ export function CrmPanel({
   star,
   onStar,
   conversation,
-  initialTab,
+  initialTab,social,onAsk,headerActions,evaluation,followHistory,records,dangerous,onFollow,
 }: PanelProps) {
   const [ai, suggest] = useState<{ id: string; reason: string; confidence: number }[]>([]);
-  const [tab, setTab] = useState<string>(initialTab ?? (chat ? '概览' : full ? '资料' : '聊天'));
+  const [tab, setTab] = useState<string>(initialTab&&tabs.includes(initialTab)?initialTab:'概览');
   const [data, setData] = useState<Profile>(),
     [update, refresh] = useState(0);
+  const [sampleKey,rememberSample]=useState('');
   const [busy, pending] = useState(false),
     [error, fail] = useState(''),
     [info, tell] = useState('');
   const [form, setForm] = useState(''),
     [query, search] = useState(''),
     [now, tick] = useState(() => new Date());
+  useEffect(()=>{
+    const reload=(e:Event)=>{if((e as CustomEvent).detail?.customerId===id)refresh(v=>v+1);};
+    window.addEventListener('crm:work-changed',reload);
+    return ()=>window.removeEventListener('crm:work-changed',reload);
+  },[id]);
   useEffect(() => {
     const timer = setInterval(() => tick(new Date()), 30000);
     return () => clearInterval(timer);
@@ -74,7 +100,7 @@ export function CrmPanel({
   useEffect(() => {
     let current = true;
     fail('');
-    api<Profile>('crm/work?customerId=' + encodeURIComponent(id) + '&q=' + encodeURIComponent(query))
+    api<Profile>('crm/profile','POST',{customerId:id,q:query})
       .then((v) => {
         if (current) setData(v);
       })
@@ -115,9 +141,7 @@ export function CrmPanel({
       });
       if (!results[0]?.ok) throw Error(results[0]?.error || '保存失败');
       setForm('');
-      refresh((i) => i + 1);
-      tell('已保存');
-      onChanged?.('档案已更新');
+      changed();
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -140,10 +164,7 @@ export function CrmPanel({
   const first = leads[0],
     last = leads.at(-1);
   const fmt = (date: string | null) => dateTimeText(date, tz);
-  const local = c.contactTimezone;
-  const hour = local
-    ? Number(new Intl.DateTimeFormat('en-GB', { timeZone: local, hour: '2-digit', hourCycle: 'h23' }).format(now))
-    : null;
+  const windowInfo=salesWindow(c,now);
   const row = (label: string, value: ReactNode) => (
     <div className="v-kv">
       <span>{label}</span>
@@ -151,9 +172,10 @@ export function CrmPanel({
     </div>
   );
   const dest = '/messages?customer=' + encodeURIComponent(c.id);
-  const room = conversation || work?.conversationId;
-  const unpinned = !!work?.reply && !work.conversationId;
-  const chooseRoom = unpinned && c.whatsappContacts.reduce((n, item) => n + item.conversations.length, 0) > 1;
+  const channels=c.whatsappContacts.flatMap(a=>a.conversations.map(r=>({id:r.id,phone:a.phoneE164,account:a.accountId||'待核实'})));
+  const room=conversation || work?.conversationId || (channels.length===1?channels[0].id:undefined);
+  const unpinned=work?.rooms.some(r=>r.needsReview);
+  const chooseRoom=!work?.replyHref&&!room&&channels.length>1;
   const channelLinks = (kind: string, value: string, normalized = value, disabled = false) => {
     if (!value) return null;
     const digits = normalized.replace(/[\s()-]/g, '');
@@ -212,18 +234,18 @@ export function CrmPanel({
     '安排跟进',
     ...(c.manualContactAt ? ['纠正联系'] : work?.fresh ? ['标记已联系'] : []),
   ].map((v) => (
-    <button type="button" key={v} onClick={() => setForm(v)}>
+    <button type="button" key={v} onClick={() => v==='写记录'&&onFollow?onFollow():setForm(v)}>
       {v}
     </button>
   ));
   const plan = c.tasks.map((t) => (
     <article className="v-plan" key={t.id}>
       <strong>
-        <CalendarClock size={14} /> {fmt(t.dueDate)} {+new Date(t.dueDate) < +now && ' · 逾期'}
+        <CalendarClock size={14} /> {t.automationKey?.startsWith('promise:')?'承诺 · ':''}{fmt(t.dueDate)} {+new Date(t.dueDate) < +now && ' · 逾期'}
       </strong>
       <p>{t.title}</p>
       <div className="v-line">
-        <button onClick={() => setForm('改期' + t.id)}>调整</button>
+        <button onClick={() => setForm('改期' + t.id)}>延期或改期</button>
         <button onClick={() => change({ action: 'adjust', taskId: t.id, updatedAt: t.updatedAt, done: true })}>
           <Check size={13} />
           完成
@@ -239,32 +261,48 @@ export function CrmPanel({
       </div>
     </article>
   ));
-  const overview = (
-    <>
-      {row('销售阶段', stages[c.stage as keyof typeof stages] || c.stage)}
-      {row('当前任务', <WorkTags work={work} />)}
-      {row('等待时间', waiting(work))}
-      {row('采购类型', purchaseLabel(c))}
-      {row('采购需求', [choiceText(c.productInterest), c.quantity].filter(Boolean).join(' · '))}
-      {row('首次广告', first?.adName || first?.adId)}
-      {row('最近来源', ({ig:'Instagram',fb:'Facebook',instagram:'Instagram',facebook:'Facebook'} as Record<string,string>)[last?.platform?.toLowerCase()||''] || sources[c.source as keyof typeof sources] || '待确认')}
-      {row('负责人', c.owner.name)}
-    </>
-  );
   const current = c.tasks.find((t) => '改期' + t.id === form);
-  const visibleMessages = c.whatsappMessages.filter((m) => !room || m.conversationId === room);
+  const changed=(message='档案已更新')=>{
+    tell(message);
+    onChanged?.(message);
+    window.dispatchEvent(new CustomEvent('crm:work-changed',{detail:{customerId:id}}));
+  };
+  async function registerSample(description:string,due:string){
+    if(!sampleKey||busy)return;
+    pending(true);fail('');
+    try{
+      await api('workflow-events','POST',{customerId:id,kind:'SAMPLE_SENT',requestId:sampleKey,description,
+        expectedAt:fromZonedTime(due,tz).toISOString()});
+      setForm('');rememberSample('');changed('已登记寄样并建立签收跟进');
+    }catch(e){fail((e as Error).message);}
+    finally{pending(false);}
+  }
+  const recent=c.followUps.slice(0,3);
+  const stage=c.stageHistory[0];
+  const nextAction=c.tasks[0];
+  const callTarget=work?.replyHref||dest+(room?'&conversation='+encodeURIComponent(room):'');
+  const ad=(lead:(typeof leads)[number]|undefined)=>{
+    if(!lead)return '暂无来源证据';
+    const label=lead.adName||lead.adId||lead.formName||lead.platform||lead.source;
+    return admin&&lead.adId&&lead.status==='MATCHED'?<Link href={'/analytics/ads/'+encodeURIComponent(lead.adId)}>{label} ↗</Link>:label;
+  };
+  const latestNotes=recent.length?recent.map(f=><article key={f.id} className="v-event" dir="ltr">
+    <small>{fmt(f.followUpAt)}</small><p dir="auto">{f.content}</p>
+  </article>):<small>暂无跟进记录</small>;
+  const actualRoom=channels.find(r=>r.id===room);
   return (
-    <section className="v-panel" aria-label="客户工作档案">
+    <section className={'v-panel sales-profile'+(full?' sales-profile-full':'')} aria-label="客户工作档案">
       {!chat && !full && (
         <header className="v-line">
           <small>客户详情　/　{c.id.slice(-9)}</small>
-          <button title="上一位" onClick={() => next?.(-1)}>
+          {next&&<><button type="button" title="上一位" onClick={() => next?.(-1)}>
             <ChevronUp size={16} />
           </button>
           <button title="下一位" onClick={() => next?.(1)}>
             <ChevronDown size={16} />
           </button>
-          <button title="关闭预览" onClick={onClose}>
+          </>}
+          <button type="button" title="关闭预览" onClick={onClose}>
             <X size={16} />
           </button>
         </header>
@@ -281,7 +319,7 @@ export function CrmPanel({
             {!c.avatarUrl && initials(c.name)}
           </span>
           <div>
-            <strong>{[c.remarkName, c.name].filter(Boolean).join(' · ')}</strong>
+            <strong>{[c.remarkName, c.name].filter(Boolean).join(' · ')} <GradeChip grade={c.leadGrade} reason={c.leadGradeReason} source={c.leadGradeSource}/></strong>
             <small>{c.companyName || '独立联系人'}</small>
           </div>
           {onStar && (
@@ -289,91 +327,44 @@ export function CrmPanel({
               <Star size={16} fill={star ? '#edac3c' : 'none'} />
             </button>
           )}
-          <Link href={'/customers/' + id}>完整档案 ↗</Link>
+          {!full&&<Link href={'/customers/' + id}>完整档案 ↗</Link>}
         </div>
       )}
-      <small>
-        {c.country}　
-        {hour === null
-          ? '时区待确认'
-          : dateTimeText(now.toISOString(), local!) + (hour >= 9 && hour < 18 ? ' · 建议联系' : ' · 注意当地时间')}
-      </small>
-      <div className="v-tabs">
-        {(chat ? ['概览', ...tabs.slice(1)] : tabs).map((t) => (
-          <button type="button" key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
-        {more && <button onClick={() => setTab('摘要')}>摘要</button>}
+      <div className="v-line">
+        <small>{[c.country,c.city].filter(Boolean).join(' · ')}　{windowInfo?
+          windowInfo.now+' · '+(windowInfo.basis==='CITY'?'按城市推算':'已核实时区')+' · '+
+          (windowInfo.open?'当地工作时段':'下个工作时段 '+windowInfo.nextLocal):'时区待确认'}</small>
+        {chat&&<Link href={'/customers/'+id}>完整档案 ↗</Link>}
       </div>
-      {!form && warning}
-      {info && <small role="status">{info}</small>}
-      {unpinned && (chat || tab === '聊天' || tab === '渠道') && (
-        <p className="v-plan" role="note">历史来信缺少会话编号。请先核对客户号码和业务号，再回复。</p>
-      )}
-      {tab === '聊天' && (
-        <>
-          {chooseRoom ? (
-            <button type="button" className="v-open" onClick={() => setTab('渠道')}>核对号码并选择会话</button>
-          ) : (
-            <Link className="v-open" href={dest + (room ? '&conversation=' + encodeURIComponent(room) : '')}>
-              <ArrowUpRight size={15} />
-              打开独立会话
-            </Link>
-          )}
-          {row('最近询盘', last?.need || last?.adName || choiceText(c.productInterest))}
-          <h4>WhatsApp · 最近消息</h4>
-          {!visibleMessages.length && <p>该会话暂无近期消息</p>}
-          {visibleMessages
-            .slice()
-            .reverse()
-            .map((m, i) => (
-              <div key={i} dir="auto" className={'v-bubble ' + m.direction.toLowerCase()}>
-                {m.content || '附件'}
-                <small>
-                  {fmt(m.sentAt)} · {m.status}
-                </small>
-              </div>
-            ))}
-        </>
-      )}
-      {(chat || tab === '渠道') &&
-        c.whatsappContacts.flatMap((a) =>
-          a.conversations.map((r) => (
-            <Link
-              className="v-open"
-              key={r.id}
-              aria-current={room === r.id}
-              href={dest + '&conversation=' + encodeURIComponent(r.id)}
-            >
-              {a.phoneE164} · {a.provider} / {a.accountId || '业务号待确认'}
-            </Link>
-          )),
-        )}
-      {tab === '摘要' && more}
-      {['概览', '资料'].includes(tab) && overview}
-      {tab === '资料' && (
-        <>
-          {row('档案编号', c.id)}
-          {row('原始姓名', c.name)}
-          {row('常用语言', choiceText(c.language))}
-          {row('国家与城市', [c.country, c.city].filter(Boolean).join(' · '))}
-          {row('首次获客', fmt(c.inquiryAt))}
-          {row('建立 / 更新', fmt(c.createdAt) + ' / ' + fmt(c.updatedAt))}
-          <section className="v-profile-notes"><h4>备注</h4><LeadNotes notes={c.notes} source={c.source} /></section>
-          {Object.entries(labels).map(([k, v]) => (
-            <div key={k}>{row(v, c[k as keyof typeof labels])}</div>
-          ))}
-          <button onClick={() => setForm('编辑资料')}>编辑资料</button>
-          {row('商业属性', purchaseLabel(c))}
-          {row('价值评估', c.leadGrade)}
-          {row('报价 / 成交 / 订单', [c._count.quotations, c._count.deals, c._count.orders].join(' / '))}
-          {row('附件', String(c._count.mediaAssets))}
-          {c.mediaAssets.map((a) => (
-            <p key={a.id}>
-              <a href={'/api/whatsapp/media/' + a.id}>{a.fileName || a.mimeType}</a>
-            </p>
-          ))}
+      {chat&&!social&&<small>{actualRoom?actualRoom.phone+' · 我方 '+actualRoom.account:'尚未确定接收业务号'}</small>}
+      {headerActions}
+      <div className="v-tabs sales-profile-tabs" aria-label="档案页签">
+        {tabs.map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>setTab(t)}>{t}</button>)}
+      </div>
+      {!form&&warning}
+      {info&&<small role="status">{info}</small>}
+      {tab==='概览'&&<div className="sales-profile-grid">
+        <section className="sales-profile-group">
+          <StageControl customerId={id} stage={c.stage} hasDeal={!!c._count.deals}
+            invalidReason={c.invalidReason} currency={c.currency} timezone={tz}
+            last={stage?{by:data.changedBy,changedAt:stage.changedAt,toStage:stage.toStage}:null}
+            onChanged={()=>changed('销售阶段已更新')}/>
+          <TagEditor customerId={id} tags={c.tagLinks.map(l=>l.tag)} admin={admin} onChanged={()=>changed('客户标签已更新')}/>
+          {row('当前任务', <WorkTags work={work} />)}
+          {work?.timing&&row('等待时间', waiting(work))}
+          {row('采购类型',purchaseLabel(c))}
+          {row('采购需求',[choiceText(c.productInterest),c.productModel,c.quantity].filter(Boolean).join(' · '))}
+          {row('最近来源',ad(last))}
+          {first&&first!==last&&row('首次来源',ad(first))}
+          {row('负责人',c.pendingAssignment?'待分配':c.owner.name)}
+          {row('下次跟进',nextAction?<button onClick={()=>setTab('跟进')}>{fmt(nextAction.dueDate)} · {nextAction.title}</button>:<button onClick={()=>setTab('跟进')}>安排跟进</button>)}
+          {!chat&&!chooseRoom&&<Link className="v-open" href={callTarget}><ArrowUpRight size={15}/>{work?.reply?'处理最早来信':'打开会话'}</Link>}
+          {chooseRoom&&<small>存在多个业务号，请先在联系方式中核对会话。</small>}
+          {!!work?.rooms.length&&<details>
+            <summary>待处理会话和评论 · {work.rooms.length}</summary>
+            {work.rooms.map(r=><Link key={r.href} className="v-open" href={r.href}>{r.asset} · {r.kind==='COMMENT'?'评论':'私信'} · {fmt(r.since)}</Link>)}
+          </details>}
+          {c.crmConflicts.length>0&&<details open><summary>资料冲突 · {c.crmConflicts.length}</summary>
           {c.crmConflicts.map((f) => (
             <article key={f.id} className="v-plan">
               <b>
@@ -394,26 +385,40 @@ export function CrmPanel({
               </div>
             </article>
           ))}
-        </>
-      )}
-      {tab === '询盘' &&
-        (leads.length ? (
-          leads.map((l, i) => (
-            <article className="v-plan" key={l.leadKey}>
-              <b>
-                {i + 1} · {l.platform || l.source}　{fmt(l.occurredAt)}
-              </b>
-              <p>
-                {l.campaignName} / {l.adName || l.adId || '广告未确认'}
-              </p>
-              {l.need || '未填采购需求'}
-            </article>
-          ))
-        ) : (
-          <p>无可核实的触点记录</p>
-        ))}
-      {tab === '渠道' && (
-        <>
+          </details>}
+          <h4>最近动态</h4>{latestNotes}
+          {more}
+        </section>
+        <section className="sales-profile-group">
+          <details open={full||undefined}><summary>基本信息与备注</summary>
+          {row('档案编号', c.id)}
+          {row('原始姓名', c.name)}
+          {row('常用语言', choiceText(c.language))}
+          {row('国家与城市', [c.country, c.city].filter(Boolean).join(' · '))}
+          {row('首次获客', fmt(c.inquiryAt))}
+          {row('建立 / 更新', fmt(c.createdAt) + ' / ' + fmt(c.updatedAt))}
+          <section className="v-profile-notes"><h4>备注</h4><LeadNotes notes={c.notes} source={c.source} /></section>
+          {Object.entries(labels).map(([k, v]) => (
+            <div key={k}>{row(v, c[k as keyof typeof labels])}</div>
+          ))}
+          <button onClick={() => setForm('编辑资料')}>编辑辅助资料</button>
+          </details>
+          <details open={chooseRoom||undefined}>
+            <summary>联系方式与业务号 · {channels.length} 个会话</summary>
+            {unpinned&&<p role="note">有历史来信缺少会话编号，请先核对客户号码和业务号。</p>}
+            {!c.whatsapp&&!c.phone&&!c.email&&!c.crmChannels.length&&<p>尚无有效联系方式</p>}
+            {        c.whatsappContacts.flatMap((a) =>
+          a.conversations.map((r) => (
+            <Link
+              className="v-open"
+              key={r.id}
+              aria-current={room === r.id}
+              href={dest + '&conversation=' + encodeURIComponent(r.id)}
+            >
+              {a.phoneE164} · {a.provider} / {a.accountId || '业务号待确认'}
+            </Link>
+          )),
+        )}
           {row('WhatsApp', c.whatsapp)}
           {channelLinks('WhatsApp', c.whatsapp, c.whatsappNormalized ? '+' + c.whatsappNormalized : c.whatsapp)}
           {row('电话', c.phone)}
@@ -436,17 +441,15 @@ export function CrmPanel({
                         : '不可用'}
               </p>
               <small>
-                {a.source === 'MANUAL' ? '人工登记' : a.source} · {fmt(a.updatedAt)}
+                {a.source === 'MANUAL' ? '人工登记' : a.source==='SOCIAL_REVIEW'?'收件箱已确认':a.source} · {fmt(a.updatedAt)}
               </small>
               {channelLinks(a.kind, a.value, a.normalized, !a.valid || a.blocked || a.available === false)}
               <button onClick={() => setForm('渠道' + a.id)}>修改</button>
             </article>
           ))}
           <button onClick={() => setForm('渠道')}>增加渠道</button>
-        </>
-      )}
-      {tab === '企业' && (
-        <>
+          </details>
+          <details><summary>企业与采购关系</summary>
           {row('企业', c.company?.name || c.companyName)}
           {row('官网', c.company?.website)}
           {row('地址', c.company?.address)}
@@ -516,37 +519,92 @@ export function CrmPanel({
               ))}
             </>
           )}
-        </>
-      )}
-      {tab === '日志' &&
-        (logs.length ? (
+          </details>
+          <details><summary>商业属性与价值评估</summary>
+            {row('采购类型',purchaseLabel(c))}
+            {row('表单评级',[c.leadGrade,c.leadGradeReason].filter(Boolean).join(' · '))}
+            {row('有效性',c.isQualified===null?'待判断':c.isQualified?'有效':'无效 · '+c.invalidReason)}
+            {row('报价 / 成交 / 订单',[c._count.quotations,c._count.deals,c._count.orders].join(' / '))}
+            {row('首次联系',fmt(c.firstContactAt||c.contactedAt||c.manualContactAt))}
+            {row('首次回复',fmt(c.firstReplyAt))}
+            {row('首次报价',fmt(c.quotedAt))}
+            {evaluation||<><p>{c.aiSummary||'暂无已保存的客户摘要'}</p><small>{c.aiNextAction}</small></>}
+          </details>
+          <details><summary>广告来源与询盘 · {leads.length}</summary>
+            {row('建档来源',sources[c.source as keyof typeof sources]||'待核实')}
+            {row('来源详情',c.sourceDetail)}
+            <ManualSource id={id} tz={tz} onChange={()=>changed('来源已登记')}/>
+            {leads.map((l,i)=><article className="v-plan" key={l.leadKey}>
+              <strong>{i+1} · {l.platform||l.source}　{fmt(l.occurredAt)}</strong>
+              <p>{[l.formName,l.campaignName,l.adsetName].filter(Boolean).join(' / ')}</p>
+              {l.manual?<><p>人工标记 · {l.manual.description}</p>
+                <small>{[l.manual.utmSource,l.manual.utmMedium,l.manual.utmCampaign,l.manual.utmContent,l.manual.utmTerm].filter(Boolean).join(' / ')}</small>
+                <ManualSource id={id} tz={tz} original={l.manual} onChange={()=>changed('来源已更正')}/></>:
+                <>{ad(l)}<p>{l.need||'未填采购需求'}</p></>}
+            </article>)}
+            {admin&&<Link href="/growth/intake">进线核对 ↗</Link>}
+          </details>
+          <details><summary>文件附件 · {c._count.mediaAssets}</summary>
+          {row('附件', String(c._count.mediaAssets))}
+          {c.mediaAssets.map((a) => (
+            <p key={a.id}>
+              <a href={'/api/whatsapp/media/' + a.id}>{a.fileName || a.mimeType}</a>
+            </p>
+          ))}
+          </details>
+          {dangerous}
+        </section>
+      </div>}
+      {tab==='需求'&&<div className="sales-profile-grid">
+        <CrmDemand key={id+(conversation||'')+String(social)} id={id} conversation={conversation} social={social}
+           requiresRoom={channels.length>1} onAsk={onAsk} onChange={()=>changed('采购需求已更新')}/>
+        <section className="sales-profile-group">
+          <h4>原始采购资料</h4>
+          {row('意向产品',[choiceText(c.productInterest),c.productModel].filter(Boolean).join(' · '))}
+          {row('采购身份',purchaseLabel(c))}
+          {row('数量',c.quantity)}
+          {row('预算',c.currency+' '+String(c.budget))}
+          {row('采购计划',choiceText(c.purchaseTimeline))}
+          {row('收货地址',[c.shippingCountry,c.shippingCity,c.shippingPostalCode].filter(Boolean).join(' '))}
+          {leads.filter(l=>l.need).map(l=><article key={l.leadKey} className="v-plan">{fmt(l.occurredAt)} · {l.need}</article>)}
+          <QuotationPanel customer={{id}} onChanged={()=>changed('报价已更新')}/>
+        </section>
+      </div>}
+      {tab==='跟进'&&<div className="sales-profile-grid">
+        <section className="sales-profile-group">
+          <h4>跟进与承诺 · {plan.length} 项</h4>
+          <div className="v-line">{actions}<button type="button" onClick={()=>{rememberSample(crypto.randomUUID());setForm('登记寄样');}}>登记寄样</button></div>
+          {plan.length?plan:<small>尚未安排跟进</small>}
+        </section>
+        <section className="sales-profile-group"><h4>跟进记录</h4>
+          {followHistory||c.followUps.map(f=><article key={f.id} className="v-event" dir="ltr">
+            <small>{fmt(f.followUpAt)}</small><p dir="auto">{f.content}</p>
+          </article>)}
+          {!followHistory&&!c.followUps.length&&<small>暂无跟进记录</small>}
+        </section>
+      </div>}
+      {tab==='记录'&&<div className="sales-profile-grid">
+        <CrmActivity key={id} id={id} tz={tz} refresh={update+(revision||0)}/>
+        <section className="sales-profile-group">
+          {records}
+          <details><summary>操作日志 · 最近 {logs.length} 项</summary>
+            {(logs.length ? (
           logs.map((l, i) => (
             <p key={i}>
-              {fmt(l.createdAt)} · {l.reason} · {l.actorId}
+              {fmt(l.createdAt)} · {workEvents[l.reason]||'更新档案'} · {l.actorName}
             </p>
           ))
         ) : (
           <p>暂无工作记录</p>
         ))}
-      {['概览', '跟进', '聊天'].includes(tab) && (
-        <>
-          <h4>跟进计划</h4>
-          {plan.length ? plan : <small>尚未安排</small>}
-          <div className="v-line">{actions}</div>
-          <h4>最近动态</h4>
-          {c.followUps.slice(0, tab === '跟进' ? 12 : 3).map((f) => (
-            <div key={f.id} className="v-event" dir="ltr">
-              {fmt(f.followUpAt)} · {f.content}
-            </div>
-          ))}
-          {!c.followUps.length && <small>暂无跟进记录</small>}
-        </>
-      )}
+          </details>
+        </section>
+      </div>}
       {form && (
         <Dialog
           open
           title={current ? '改期' : form.startsWith('渠道') ? '联系渠道' : form}
-          onClose={() => setForm('')}
+          onClose={() => {if(!busy)setForm('');}}
         >
           <form
             className="v-form"
@@ -554,6 +612,7 @@ export function CrmPanel({
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
               const val = (k: string) => String(fd.get(k) || '');
+              if(form==='登记寄样')return void registerSample(val('content'),val('due'));
               if (form === '编辑资料') return void change({ action: 'fields', values: Object.fromEntries(fd) });
               if (form === '新建企业')
                 return void change({
@@ -570,6 +629,7 @@ export function CrmPanel({
               if (form.startsWith('渠道'))
                 return void change({
                   action: 'channel',
+                  channelId:val('channelId')||undefined,channelVersion:val('channelVersion')||undefined,reason:val('reason')||undefined,
                   values: {
                     kind: val('kind') as (typeof crmChannels)[number],
                     value: val('value'),
@@ -585,13 +645,13 @@ export function CrmPanel({
                   action: 'adjust',
                   taskId: current.id,
                   updatedAt: current.updatedAt,
-                  due: new Date(val('due')).toISOString(),
+                  due: fromZonedTime(val('due'),tz).toISOString(),
                 });
               if (form === '安排跟进')
                 return void change({
                   action: 'plan',
                   title: val('content'),
-                  due: new Date(val('due')).toISOString(),
+                  due: fromZonedTime(val('due'),tz).toISOString(),
                 });
               if (form === '写记录') return void change({ action: 'note', content: val('content') });
               void change({ action: 'contact', contacted: form === '标记已联系', reason: val('content') });
@@ -630,6 +690,7 @@ export function CrmPanel({
               <ChannelForm item={c.crmChannels.find((a) => '渠道' + a.id === form)} />
             ) : (
               <>
+                {form==='登记寄样'&&<p>仅登记已寄出的样品。请填写型号、数量和凭据，系统会建立一项签收跟进。</p>}
                 {!current && (
                   <textarea
                     required
@@ -638,10 +699,10 @@ export function CrmPanel({
                     placeholder={form.includes('联系') ? '请填写依据与原因' : '请填写内容'}
                   />
                 )}
-                {(form === '安排跟进' || current) && (
+                {(form === '安排跟进' || form==='登记寄样'||current) && (
                   <label>
-                    到期时间 · 本机时区
-                    <input required name="due" type="datetime-local" />
+                    {form==='登记寄样'?'预计签收':'到期时间'} · {tz}
+                    <input required name="due" type="datetime-local" defaultValue={current?formatInTimeZone(current.dueDate,tz,"yyyy-MM-dd'T'HH:mm"):undefined}/>
                   </label>
                 )}
               </>
@@ -659,12 +720,14 @@ export function CrmPanel({
 function ChannelForm({ item: a }: { item?: Profile['customer']['crmChannels'][number] }) {
   return (
     <>
+      {a&&<><input type="hidden" name="channelId" value={a.id}/><input type="hidden" name="channelVersion" value={a.updatedAt}/></>}
       <select name="kind" defaultValue={a?.kind}>
         {(a ? [a.kind] : crmChannels).map((v) => (
           <option key={v}>{v}</option>
         ))}
       </select>
-      <input name="value" placeholder="渠道账号或号码" defaultValue={a?.value} readOnly={!!a} required />
+      <input name="value" placeholder="渠道账号或号码" defaultValue={a?.value} readOnly={!!a&&(a.source==='SOCIAL_REVIEW'||a.blocked)} required />
+      {a&&<label>更正账号、恢复可用或解除禁联时填写依据<input name="reason" maxLength={400} placeholder="原号码和历史消息将保留"/></label>}
       <select name="available" defaultValue={a?.available == null ? '' : a.available ? 'yes' : 'no'}>
         <option value="">可用性未知</option>
         <option value="yes">可用</option>
@@ -686,7 +749,7 @@ function ChannelForm({ item: a }: { item?: Profile['customer']['crmChannels'][nu
     </>
   );
 }
-export function BatchPlan({ rows, onChanged }: { rows: Customer[]; onChanged: (s: string) => void }) {
+export function BatchPlan({ rows,tz,onChanged }: { rows: Customer[];tz:string; onChanged: (s: string) => void }) {
   const [open, set] = useState(false),
     [info, show] = useState(''),
     [busy, wait] = useState(false);
@@ -708,6 +771,7 @@ export function BatchPlan({ rows, onChanged }: { rows: Customer[]; onChanged: (s
             onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
+              if(rows.length>100){show('单次最多 100 位客户，请缩小选择范围');return;}
               wait(true);
               try {
                 for (const preview of [true, false]) {
@@ -716,19 +780,19 @@ export function BatchPlan({ rows, onChanged }: { rows: Customer[]; onChanged: (s
                     change: {
                       action: 'plan',
                       title: f.get('title'),
-                      due: new Date(String(f.get('due'))).toISOString(),
+                      due: fromZonedTime(String(f.get('due')),tz).toISOString(),
                     },
                     preview,
                   });
                   const good = results.filter((r) => r.ok).length,
                     bad = results
                       .filter((r) => !r.ok)
-                      .map((r) => r.id + ' · ' + r.error)
+                      .map((r) => (rows.find(c=>c.id===r.id)?.name||r.id)+' · '+r.error)
                       .join('\n');
                   if (preview) {
                     if (
                       !good ||
-                      !confirm('可执行 ' + good + ' 项，跳过 ' + (rows.length - good) + ' 项。确认安排？')
+                      !confirm('可执行 ' + good + ' 项，跳过 ' + (rows.length - good) + ' 项。确认安排？\n'+bad)
                     ) {
                       show(bad || '已取消');
                       break;
@@ -746,8 +810,9 @@ export function BatchPlan({ rows, onChanged }: { rows: Customer[]; onChanged: (s
               }
             }}
           >
-            <input name="title" placeholder="计划内容" required />
-            <input type="datetime-local" name="due" required />
+            <ul className="batch-names">{rows.map(c=><li key={c.id}>{c.name} · {c.companyName||c.country||'独立联系人'}</li>)}</ul>
+            <input name="title" placeholder="计划内容" maxLength={180} required />
+            <label>到期时间 · {tz}<input type="datetime-local" name="due" required /></label>
             <pre role="status">{info}</pre>
             <button disabled={busy || info.includes('已安排')}>预检并确认</button>
           </form>
@@ -778,6 +843,7 @@ export function HistoryBatch({ rows, onChanged }: { rows: Customer[]; onChanged:
             className="v-form"
             onSubmit={async (e) => {
               e.preventDefault();
+              if(rows.length>100){tell('单次最多 100 位客户，请缩小选择范围');return;}
               wait(true);
               const f = new FormData(e.currentTarget);
               try {
@@ -789,12 +855,12 @@ export function HistoryBatch({ rows, onChanged }: { rows: Customer[]; onChanged:
                   });
                   const errors = results
                     .filter((r) => !r.ok)
-                    .map((r) => r.id + ' ' + r.error)
+                    .map((r) => (rows.find(c=>c.id===r.id)?.name||r.id)+' · '+r.error)
                     .join('\n');
                   const n = results.filter((r) => r.ok).length;
                   if (preview) {
                     tell(errors);
-                    if (!n || !confirm('可修改 ' + n + ' 人，冲突 ' + (rows.length - n) + ' 人，是否继续？'))
+                    if (!n || !confirm('可修改 ' + n + ' 人，冲突 ' + (rows.length - n) + ' 人，是否继续？\n'+errors))
                       break;
                   } else {
                     tell('已整理 ' + n + ' 人\n' + errors);
@@ -808,6 +874,7 @@ export function HistoryBatch({ rows, onChanged }: { rows: Customer[]; onChanged:
               }
             }}
           >
+            <ul className="batch-names">{rows.map(c=><li key={c.id}>{c.name} · {c.companyName||c.country||'独立联系人'}</li>)}</ul>
             <p>仅更新历史分类和可选标签。保持原归属、阶段、成交与首次获客时间。</p>
             <select name="state">
               <option value="REVIEW">待整理</option>

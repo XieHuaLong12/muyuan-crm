@@ -139,6 +139,8 @@ export async function recordWorkflowEvent(input: unknown, user: Actor) {
   if(expectedAt&&expectedAt<now) throw new HttpError(400, '预计时间不能早于现在');
   return retryTransaction(() => db.$transaction(async tx => {
     await lockCustomer(tx, c.id);
+    if (!await tx.customer.findFirst({where:{id:c.id,ownerId:c.ownerId,...scope(user)},select:{id:true}}))
+      throw new HttpError(409,'客户归属已变化，请重新核对');
     const old = await tx.workflowEvent.findUnique({ where: { requestId: v.requestId } });
     if (old) { if (old.customerId !== c.id || old.kind !== v.kind || (old.expectedAt?.getTime()??null)!==(expectedAt?.getTime()??null) || old.description !== v.description) throw new HttpError(409, '请求编号已使用'); return old; }
     const event = await tx.workflowEvent.create({ data: { ...v, expectedAt, happenedAt: now, createdBy: user.id } });

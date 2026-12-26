@@ -1,4 +1,5 @@
-import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
+import type { ReplySnapshot } from './crm-pending-reply-service';
+import { authorizedReplies } from './crm-queue-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -50,7 +51,7 @@ function overdueFilter(now:Date, replies:ReplySnapshot):Prisma.CustomerWhereInpu
 /** The single "today" number for the top bar and sidebar: customers needing action today, and how many are late. */
 export async function todayWorkCounts(user:Actor,now=new Date()){
  const {timezone}=await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
- const replies = await pendingReplies(scope(user));
+ const replies = await authorizedReplies(user,scope(user));
  const today={AND:[scope(user),queueFilters(bosDateRange(now,timezone).end,replies).today]};
  const [count,overdue]=await Promise.all([db.customer.count({where:today}),db.customer.count({where:{AND:[today,overdueFilter(now,replies)]}})]);
  return {today:count,todayOverdue:overdue};
@@ -88,7 +89,7 @@ const select={id:true,name:true,companyName:true,country:true,source:true,produc
 
 export async function salesQueue(user:Actor,input:unknown={},now=new Date()){
  const query=salesQuery.parse(input),settings=await db.setting.findUniqueOrThrow({where:{id:'system'}}),{end}=bosDateRange(now,settings.timezone);
- const replies = await pendingReplies(scope(user));
+ const replies = await authorizedReplies(user,scope(user));
  const filters=queueFilters(end,replies);
  const search:Prisma.CustomerWhereInput=query.q?{OR:[{name:{contains:query.q}},{companyName:{contains:query.q}},{country:{contains:query.q}},{whatsapp:{contains:query.q}}]}:{};
  const where={AND:[scope(user),filters[query.queue],search]};
