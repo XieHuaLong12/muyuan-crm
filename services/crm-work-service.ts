@@ -1,3 +1,4 @@
+import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { choiceText } from '@/lib/lead-presentation';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -106,15 +107,23 @@ export const workKeys = [
   'star',
   'history',
 ] as const;
-export function workFilters(zone: string, stars: string[], now = new Date()) {
+function dayBounds(zone: string, now: Date) {
   const key = dayKey(now, zone),
     start = localDate(key + 'T00:00', zone);
   const end = localDate(new Date(Date.parse(key) + 86400000).toISOString().slice(0, 10) + 'T00:00', zone);
-  const reply: Prisma.CustomerWhereInput = { replyItems: { some: { answeredBy: null } } };
+  return { start, end };
+}
+
+export async function workFilters(
+  zone: string, stars: string[], now: Date, base: Prisma.CustomerWhereInput, snapshot?: ReplySnapshot,
+) {
+  const { start, end } = dayBounds(zone, now);
+  const ids = [...(snapshot ?? await pendingReplies(base)).keys()];
+  const reply: Prisma.CustomerWhereInput = { id: { in: ids } };
   const contact: Prisma.CustomerWhereInput = {
     ...uncontacted,
     stage: { notIn: [...TERMINAL_STAGES] },
-    replyItems: { none: { answeredBy: null } },
+    id: { notIn: ids },
     AND: [currentCustomers],
   };
   const follow: Prisma.CustomerWhereInput = { tasks: { some: { ...followWhere, dueDate: { lt: end } } } };
@@ -141,12 +150,15 @@ export async function preferences(user: Actor) {
     : [];
   return { ...prefs, stars: ids.map((v) => v.id) };
 }
-export async function workSummary(base: Prisma.CustomerWhereInput, zone: string, prefs: Preferences) {
-  const filters = workFilters(zone, prefs.stars);
+export async function workSummary(
+  base: Prisma.CustomerWhereInput, zone: string, prefs: Preferences, now = new Date(), snapshot?: ReplySnapshot,
+) {
+  const replies = snapshot ?? await pendingReplies(base);
+  const filters = await workFilters(zone, prefs.stars, now, base, replies);
   // Count the same authorized population used by the list. Reuse grouped customers for
   // follow-up and reply badges, and count each outstanding conversation just once.
   const keys = ['all', 'today', 'uncontacted', 'contact', 'todo', 'history', 'star'] as const;
-  const [result, plans, replies] = await Promise.all([
+  const [result, plans] = await Promise.all([
     Promise.all(
       keys.map((k) =>
         k === 'star' && !prefs.stars.length ? 0 : db.customer.count({ where: { AND: [base, filters[k]] } }),
@@ -157,14 +169,13 @@ export async function workSummary(base: Prisma.CustomerWhereInput, zone: string,
       where: { ...filters.follow.tasks!.some, customer: base },
       _count: { _all: true },
     }),
-    db.crmInbound.groupBy({ by: ['conversationId', 'customerId'], where: { answeredBy: null, customer: base } }),
   ]);
   const counts = Object.fromEntries(keys.map((k, i) => [k, result[i]])) as Record<(typeof keys)[number], number>;
   return {
     ...counts,
-    reply: new Set(replies.map((r) => r.customerId)).size,
+    reply: replies.size,
     follow: plans.length,
-    tasks: plans.reduce((n, p) => n + p._count._all, 0) + replies.length + counts.contact,
+    tasks: plans.reduce((n, p) => n + p._count._all, 0) + [...replies.values()].reduce((n, group) => n + group.length, 0) + counts.contact,
   };
 }
 export async function workRows(
@@ -172,13 +183,15 @@ export async function workRows(
   ids: string[],
   now = new Date(),
   settings?: Parameters<typeof policyFor>[0],
+  snapshot?: ReplySnapshot,
 ) {
   const setting = settings ?? (await db.setting.findUniqueOrThrow({ where: { id: 'system' } }));
   const rules = policyFor(setting);
-  const filters = workFilters(setting.timezone, [], now);
-  const [data, inbox] = await Promise.all([
+  const { end } = dayBounds(setting.timezone, now);
+  const where = { AND: [base, { id: { in: ids } }] };
+  const [data, byCustomer] = await Promise.all([
     db.customer.findMany({
-      where: { AND: [base, { id: { in: ids } }] },
+      where,
       select: {
         id: true,
         createdAt: true,
@@ -188,7 +201,7 @@ export async function workRows(
         contactedAt: true,
         historyState: true,
         stage: true,
-        tasks: { where: filters.follow.tasks!.some, orderBy: { dueDate: 'asc' }, select: selection },
+        tasks: { where: { ...followWhere, dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, select: selection },
         leadAttributions: {
           orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }],
           take: 1,
@@ -196,23 +209,12 @@ export async function workRows(
         },
       },
     }),
-    db.crmInbound.groupBy({
-      by: ['customerId', 'conversationId'],
-      where: { customerId: { in: ids }, customer: base, answeredBy: null },
-      _min: { receivedAt: true },
-      _count: true,
-    }),
+    snapshot ?? pendingReplies(where),
   ]);
-  const byCustomer = new Map<string, typeof inbox>();
-  for (const row of inbox) {
-    const list = byCustomer.get(row.customerId) ?? [];
-    list.push(row);
-    byCustomer.set(row.customerId, list);
-  }
   return new Map(
     data.map((c) => {
-      const replies = (byCustomer.get(c.id) ?? []).sort((a, b) => +a._min.receivedAt! - +b._min.receivedAt!);
-      const start = replies[0]?._min.receivedAt;
+      const replies = byCustomer.get(c.id) ?? [];
+      const start = replies[0]?.since;
       const fresh = !(c.manualContactAt || c.firstContactAt || c.contactedAt || c.historyState);
       const contact =
         fresh &&
@@ -228,7 +230,8 @@ export async function workRows(
           reply: replies.length,
           follow: c.tasks.length,
           conversationId: replies[0]?.conversationId,
-          incoming: replies.reduce((n, r) => n + r._count, 0),
+          incoming: replies.reduce((n, r) => n + r.incoming, 0),
+          historicalIncoming: replies.reduce((n, r) => n + r.historical, 0),
           latest: latest?.source === 'CTWA' ? 'WhatsApp' : latest?.platform || '',
           ad: latest?.adName || latest?.adId || '',
           since: start ?? (fresh ? c.createdAt : null),

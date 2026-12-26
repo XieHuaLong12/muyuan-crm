@@ -1,3 +1,4 @@
+import { pendingReplies } from './crm-pending-reply-service';
 import { db } from '@/lib/db';
 import { scope, type Actor } from '@/lib/auth';
 import { identityKey } from '@/lib/contact-identity';
@@ -14,13 +15,15 @@ function warning(id: string, owner: string, w?: Work) {
 }
 // Runs on the existing workflow safety pass. sentAt excludes these in-app entries from push delivery.
 export async function syncWarnings(user: Actor, now = new Date()) {
-  const { timezone } = await db.setting.findUniqueOrThrow({ where: { id: 'system' } });
-  const { contact, reply } = workFilters(timezone, [], now);
+  const setting = await db.setting.findUniqueOrThrow({ where: { id: 'system' } });
+  const base = { ...scope(user), pendingAssignment: false };
+  const replies = await pendingReplies(base);
+  const { contact, reply } = await workFilters(setting.timezone, [], now, base, replies);
   let cursor = '',
     added = 0;
   for (;;) {
     const rows = await db.customer.findMany({
-      where: { ...scope(user), pendingAssignment: false, id: { gt: cursor }, OR: [contact, reply] },
+      where: { ...base, id: { gt: cursor }, OR: [contact, reply] },
       orderBy: { id: 'asc' },
       select: { id: true, ownerId: true },
       take: 200,
@@ -28,9 +31,9 @@ export async function syncWarnings(user: Actor, now = new Date()) {
     if (!rows.length) break;
     cursor = rows.at(-1)!.id;
     const items = await workRows(
-      scope(user),
+      base,
       rows.map((r) => r.id),
-      now,
+      now, setting, replies,
     );
     const data = rows.flatMap((r) => {
       const key = warning(r.id, r.ownerId, items.get(r.id));
@@ -68,7 +71,7 @@ export async function activeWarnings(user: Actor, now: Date, since: Date) {
             title: (w.reply ? '待回复' : '未联系') + ' · ' + w.timing!.level + ' 级预警',
             body: a.customer.name + ' · 工作时间 ' + w.timing!.working + ' 分钟',
             href: w.reply
-              ? '/messages?customer=' + a.customerId + '&conversation=' + w.conversationId
+              ? '/messages?customer=' + encodeURIComponent(a.customerId) + (w.conversationId ? '&conversation=' + encodeURIComponent(w.conversationId) : '')
               : '/customers/' + a.customerId,
           },
         ]

@@ -1,3 +1,4 @@
+import { pendingReplies } from './crm-pending-reply-service';
 import {workFilters,workKeys,workRows,workSummary,preferences} from './crm-work-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -55,7 +56,7 @@ function inquiryWindow(range: Prisma.DateTimeFilter): Prisma.CustomerWhereInput 
 
 const groupWhere = (group: CustomerListQuery['group']): Prisma.CustomerWhereInput => group === 'all' ? {} : customerGroupWhere(group);
 /** Filters that narrow the list (not the page, sort or group): links from dashboards set them. */
-const NARROWING = ['q', 'stage', 'country', 'source', 'owner', 'product', 'from', 'to', 'wonFrom', 'wonTo', 'qualified', 'behavior', 'period', 'assign', 'grade', 'entry'] as const;
+const NARROWING = ['ad', 'q', 'stage', 'country', 'source', 'owner', 'product', 'from', 'to', 'wonFrom', 'wonTo', 'qualified', 'behavior', 'period', 'assign', 'grade', 'entry'] as const;
 
 function listWhere(user: Actor, q: CustomerListQuery, timezone: string): Prisma.CustomerWhereInput {
   const and: Prisma.CustomerWhereInput[] = [scope(user), groupWhere(q.group)];
@@ -117,7 +118,7 @@ export async function customerFilterForSnapshot(user:Actor, input:unknown) {
   const q = customerListQuery.strict().parse(input);
   const settings = await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true,workStartHour:true,workEndHour:true}});
   const base=await entryFilter(q,settings)(listWhere(user,q,settings.timezone));
-  return q.work==='all'?base:{AND:[base,workFilters(settings.timezone,(await preferences(user)).stars)[q.work]]};
+  return q.work==='all'?base:{AND:[base,(await workFilters(settings.timezone,(await preferences(user)).stars,new Date(),base))[q.work]]};
 }
 
 export async function customerList(user: Actor, input: unknown) {
@@ -128,20 +129,31 @@ export async function customerList(user: Actor, input: unknown) {
   // The hour of day is read in the company's time zone, which the database cannot do portably: narrow by id.
   const byEntry = entryFilter(q,settings);
   const base = await byEntry(listWhere(user, q, timezone));
-  const prefs=await preferences(user);
-  const work=workFilters(timezone,prefs.stars)[q.work];
+  const now = new Date();
+  const [prefs, replies] = await Promise.all([preferences(user), pendingReplies(base)]);
+  const work=(await workFilters(timezone,prefs.stars,now,base,replies))[q.work];
   const where:Prisma.CustomerWhereInput={AND:[base,work]};
   const skip = (q.page - 1) * q.pageSize;
   const group = groupWhere(q.group);
   // A dashboard link (a stage, an owner, a period) counts both groups; say how many of them sit on the other page.
-  const other = q.group === 'all' || !NARROWING.some(key => q[key]) ? null : q.group === 'legacy' ? 'current' : 'legacy';
+  const countOtherGroup = async () => {
+    if (q.group === 'all' || (q.work === 'all' && !NARROWING.some(key => q[key]))) return 0;
+    const other = q.group === 'legacy' ? 'current' : 'legacy';
+    const otherBase = await byEntry(listWhere(user, { ...q, group: other }, timezone));
+    // A link to the other group preserves the selected work tab as well as search filters.
+    // Never use this group's scoped IDs to filter the opposite group.
+    const otherWork = ['reply', 'todo', 'contact'].includes(q.work)
+      ? (await workFilters(timezone, prefs.stars, now, otherBase))[q.work]
+      : work;
+    return db.customer.count({ where: { AND: [otherBase, otherWork] } });
+  };
   const [otherTotal, countries, pool, grades,summary] = await Promise.all([
-    other ? byEntry(listWhere(user, { ...q, group: other }, timezone)).then(w => db.customer.count({ where: w })) : Promise.resolve(0),
+    countOtherGroup(),
     db.customer.groupBy({ by: ['country'], where: { AND: [scope(user), group, { country: { not: '' } }] }, orderBy: { country: 'asc' } }),
     user.role === 'ADMIN' ? db.customer.count({ where: { AND: [{ deletedAt: null, pendingAssignment: true }, group] } }) : Promise.resolve(0),
     // A / B / C tabs: how many of the page's customers each automatic form grade holds, whatever the other filters.
     db.customer.groupBy({ by: ['leadGrade'], where: { AND: [scope(user), group, { leadGrade: { in: [...GRADE_TABS] } }] }, _count: { _all: true } }),
-    workSummary(base,timezone,prefs),
+    workSummary(base,timezone,prefs,now,replies),
   ]);
   let rows;
   if (q.sort === 'priority' || q.sort === 'inquiryAt') {
@@ -168,7 +180,7 @@ export async function customerList(user: Actor, input: unknown) {
     rows = await db.customer.findMany({ where, include, orderBy: [orderBy, { id: 'asc' }], skip, take: q.pageSize });
   }
   const total=summary[q.work];
-  const facts=await workRows(scope(user),rows.map(c=>c.id),new Date(),settings);
+  const facts=await workRows(scope(user),rows.map(c=>c.id),now,settings,replies);
   return {summary,prefs,
     rows: rows.map(c => ({ ...c,work:facts.get(c.id), contact: contactNumber(c), entryZone: customerZone(countryCodeOf(c)) })), total, otherTotal, page: q.page, pageSize: q.pageSize, countries: countries.map(c => c.country), pool,
     grades: Object.fromEntries(GRADE_TABS.map(grade => [grade, grades.find(g => g.leadGrade === grade)?._count._all ?? 0])) as Record<(typeof GRADE_TABS)[number], number>,

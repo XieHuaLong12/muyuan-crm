@@ -65,7 +65,7 @@
 ### 1.1 生产库现状（必须视为不可逆的事实）
 
 - 数据库为 **MySQL**（`provider = "mysql"`），基线迁移 `20260918000000_mysql_baseline` 之前的历史在 `prisma/legacy-sqlite-migrations/`，**仅供存档，永不执行**。
-- 生产启动链路 `scripts/production-init.mjs` 会自动探测无迁移历史的老库并登记 baseline，然后 `prisma migrate deploy`。**任何会让这一步失败的改动都是阻断级事故。**
+- 显式部署指令 `npm run db:deploy` 中的 `scripts/production-init.mjs` 会自动探测无迁移历史的老库并登记 baseline，然后 `prisma migrate deploy`。**任何会让这一步失败的改动都是阻断级事故。**
 - 已存在 22 张表，其中若干**单向语义**的约束被业务逻辑依赖，改动前必须逐一确认：
 
 | 约束 / 字段 | 载荷语义，禁止破坏 |
@@ -170,7 +170,7 @@ pnpm test
 
 ### 2.3 部署链路不变式
 
-`pnpm build` / `pnpm start` 都会先跑 `scripts/production-init.mjs`（自动 baseline → `migrate deploy` → upsert admin/Setting）。新迁移必须能通过这条链路，**不要新增必须人工执行的手工步骤**；确实需要人工介入的，写进 `docs/` 并在提交说明中显著标注。
+从 V3.1 起，普通 build、start 不得连接业务库做初始化。已有 MySQL 库如有新迁移，先验证备份和隔离升级，再独立执行 `pnpm exec prisma migrate deploy` 并复核 status。只有新库或经批准的完整初始化才执行 `npm run db:deploy`。见 docs/crm-v3/RELEASE-3.1.md。
 
 ---
 
@@ -403,7 +403,7 @@ pnpm exec prisma generate        # 客户端同步（改了 schema 必跑）
 pnpm test                        # 37+ 用例，0 失败
 pnpm lint                        # ESLint
 pnpm exec tsc --noEmit           # 严格 TypeScript
-pnpm build                       # 生产构建（含 production-init + migrate deploy）
+pnpm build                       # 生产构建（不执行数据库初始化）
 ```
 
 - 涉及数据库集成行为的改动，**必须在 MySQL 环境跑**（CI 使用 MySQL 8.4 service，见 `.github/workflows/ci.yml`）。

@@ -1,3 +1,4 @@
+import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -22,27 +23,36 @@ const RESTATED_TASKS=['first-contact:','follow:'];
  * One definition of each work queue. The list, its tab counts, the sidebar badge and the top-bar number all use
  * it, so a salesperson sees the same "today" number everywhere.
  */
-export function queueFilters(end:Date):Record<Queue,Prisma.CustomerWhereInput>{
+export function queueFilters(end:Date, replies?:ReplySnapshot):Record<Queue,Prisma.CustomerWhereInput>{
+ const ids = replies ? [...replies.keys()] : [];
+ const first = {...PENDING_FIRST_CONTACT, id:{notIn:ids}};
+ // Old non-chat customer records may only have customer-level dates. Once messages
+ // exist use the scoped per-room evidence, never the latest outbound of another phone.
+ const awaiting:Prisma.CustomerWhereInput = {OR:[
+   replies ? {id:{in:ids}} : {replyItems:{some:{answeredBy:null}}},
+   {...(replies ? {whatsappMessages:{none:{direction:'INBOUND'}}} : {}),replyItems:{none:{}},lastInboundAt:{not:null},OR:[{lastOutboundAt:null},{lastInboundAt:{gt:db.customer.fields.lastOutboundAt}}]},
+ ]};
  // 旧客户 (lib/customer-group) have their own page and stay out of every work queue and count.
  const current=(where:Prisma.CustomerWhereInput):Prisma.CustomerWhereInput=>({AND:[currentCustomers,where]});
  return {
-  new:current({...ACTIVE,...PENDING_FIRST_CONTACT}),
-  today:current({...ACTIVE,OR:[PENDING_FIRST_CONTACT,{replyItems:{some:{answeredBy:null}}},{nextFollowUpAt:{lt:end}},openTaskDueBefore(end)]}),
-  waiting:current({...ACTIVE,OR:[{replyItems:{some:{answeredBy:null}}},{replyItems:{none:{}},lastInboundAt:{not:null},OR:[{lastOutboundAt:null},{lastInboundAt:{gt:db.customer.fields.lastOutboundAt}}]}]}),
+  new:current({...ACTIVE,...first}),
+  today:current({...ACTIVE,OR:[first,awaiting,{nextFollowUpAt:{lt:end}},openTaskDueBefore(end)]}),
+  waiting:current({...ACTIVE,...awaiting}),
   high:current({...ACTIVE,OR:[{aiScore:{gte:80}},{aiIntent:'HIGH'}]}),
   recent:current({}),
  };
 }
 /** Today's work whose deadline has already passed. */
-function overdueFilter(now:Date):Prisma.CustomerWhereInput{
- return {OR:[{...PENDING_FIRST_CONTACT,firstContactDueAt:{lt:now}},{nextFollowUpAt:{lt:now}},openTaskDueBefore(now)]};
+function overdueFilter(now:Date, replies:ReplySnapshot):Prisma.CustomerWhereInput{
+ return {OR:[{...PENDING_FIRST_CONTACT,id:{notIn:[...replies.keys()]},firstContactDueAt:{lt:now}},{nextFollowUpAt:{lt:now}},openTaskDueBefore(now)]};
 }
 
 /** The single "today" number for the top bar and sidebar: customers needing action today, and how many are late. */
 export async function todayWorkCounts(user:Actor,now=new Date()){
  const {timezone}=await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
- const today={AND:[scope(user),queueFilters(bosDateRange(now,timezone).end).today]};
- const [count,overdue]=await Promise.all([db.customer.count({where:today}),db.customer.count({where:{AND:[today,overdueFilter(now)]}})]);
+ const replies = await pendingReplies(scope(user));
+ const today={AND:[scope(user),queueFilters(bosDateRange(now,timezone).end,replies).today]};
+ const [count,overdue]=await Promise.all([db.customer.count({where:today}),db.customer.count({where:{AND:[today,overdueFilter(now,replies)]}})]);
  return {today:count,todayOverdue:overdue};
 }
 
@@ -78,7 +88,8 @@ const select={id:true,name:true,companyName:true,country:true,source:true,produc
 
 export async function salesQueue(user:Actor,input:unknown={},now=new Date()){
  const query=salesQuery.parse(input),settings=await db.setting.findUniqueOrThrow({where:{id:'system'}}),{end}=bosDateRange(now,settings.timezone);
- const filters=queueFilters(end);
+ const replies = await pendingReplies(scope(user));
+ const filters=queueFilters(end,replies);
  const search:Prisma.CustomerWhereInput=query.q?{OR:[{name:{contains:query.q}},{companyName:{contains:query.q}},{country:{contains:query.q}},{whatsapp:{contains:query.q}}]}:{};
  const where={AND:[scope(user),filters[query.queue],search]};
  const pageSize=50,skip=(query.page-1)*pageSize;
@@ -92,11 +103,11 @@ export async function salesQueue(user:Actor,input:unknown={},now=new Date()){
   Promise.all((['today','new','waiting','high'] as const).map(async key=>({key,count:await db.customer.count({where:{AND:[scope(user),filters[key],search]}})}))),
  ]);
  const deadlineOf=(c:(typeof rows)[number])=>{
-  const pending=c.firstContactDueAt&&!c.firstContactAt?c.firstContactDueAt:null;
+  const pending=!replies.has(c.id)&&c.firstContactDueAt&&!c.firstContactAt?c.firstContactDueAt:null;
   return [pending,c.nextFollowUpAt,c.tasks[0]?.dueDate??null].filter((d):d is Date=>!!d).sort((a,b)=>a.getTime()-b.getTime())[0]??null;
  };
- const ranked=rows.map(c=>({c,...workPriority({deadline:deadlineOf(c),firstContactPending:!!c.firstContactDueAt&&!c.firstContactAt,leadGrade:c.leadGrade,purchaseType:c.purchaseType,aiIntent:c.aiIntent,aiScore:c.aiScore,bestReplyQuality:c.bestReplyQuality,
-  lastInboundAt:c.lastInboundAt,lastOutboundAt:c.lastOutboundAt,lastFollowUpAt:c.lastFollowUpAt,lastContactAt:c.lastContactAt,staleQuoteSentAt:c.quotations[0]?.sentAt??null},now)}));
+ const ranked=rows.map(c=>({c,...workPriority({deadline:deadlineOf(c),firstContactPending:!replies.has(c.id)&&!!c.firstContactDueAt&&!c.firstContactAt,leadGrade:c.leadGrade,purchaseType:c.purchaseType,aiIntent:c.aiIntent,aiScore:c.aiScore,bestReplyQuality:c.bestReplyQuality,
+  lastInboundAt:replies.get(c.id)?.[0].since??c.lastInboundAt,lastOutboundAt:replies.has(c.id)?null:c.lastOutboundAt,lastFollowUpAt:replies.has(c.id)?null:c.lastFollowUpAt,lastContactAt:c.lastContactAt,staleQuoteSentAt:c.quotations[0]?.sentAt??null},now)}));
  // Work queues are worked top-down: the highest priority first, the earliest deadline breaking ties.
  const ordered=urgent?ranked.sort((a,b)=>b.score-a.score||(deadlineOf(a.c)?.getTime()??Infinity)-(deadlineOf(b.c)?.getTime()??Infinity)||a.c.id.localeCompare(b.c.id)).slice(skip,skip+pageSize):ranked;
  return {query,total,pageSize,counts,customers:ordered.map(({c,score,reasons})=>({...c,priority:score,reasons,quotations:undefined,lastOutboundAt:c.lastOutboundAt?.toISOString()||null,lastFollowUpAt:c.lastFollowUpAt?.toISOString()||null,estimatedOrderValue:String(c.estimatedOrderValue),estimatedValue:String(c.estimatedOrderValue),leadScore:c.aiScore,opportunityStage:opportunityStage(c.stage),

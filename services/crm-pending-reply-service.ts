@@ -1,0 +1,79 @@
+import { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+
+export type WaitingRoom = {
+  customerId: string;
+  conversationId?: string;
+  since: Date;
+  incoming: number;
+  historical: number;
+};
+
+type RoomRecord = {
+  customerId: string;
+  conversationId: string | null;
+  firstAt: Date;
+  incoming: bigint;
+  historical: bigint;
+};
+
+export type ReplySnapshot = Map<string, WaitingRoom[]>;
+
+/**
+ * Read the same queue for the CRM, chat, alerts and workbench without registering old
+ * traffic or creating tasks. The receipt ledger is authoritative per message, not per
+ * customer. A receipt in another conversation must never hide an older waiting room.
+ * For pre-ledger messages only, use confirmed replies in that room. Where there is no
+ * room key, match provider + account + peer, never a guessed destination.
+ */
+export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<ReplySnapshot> {
+  const candidates = await db.customer.findMany({
+    where: { AND: [base, { deletedAt: null, whatsappMessages: { some: { direction: 'INBOUND' } } }] },
+    select: { id: true },
+  });
+  const result: ReplySnapshot = new Map();
+  // Only request message aggregates for the scoped customer IDs. Never retrieve chat text.
+  for (let offset = 0; offset < candidates.length; offset += 500) {
+    const ids = candidates.slice(offset, offset + 500).map((c) => c.id);
+    const rooms = await db.$queryRaw<RoomRecord[]>`
+      SELECT wi.customerId, COALESCE(ci.conversationId, wi.conversationId) AS conversationId,
+             MIN(COALESCE(ci.receivedAt, wi.sentAt)) AS firstAt,
+             COUNT(*) AS incoming, COUNT(*) - COUNT(ci.messageId) AS historical
+      FROM WhatsAppMessage wi
+      LEFT JOIN CrmInbound ci ON ci.messageId = wi.id
+      WHERE wi.customerId IN (${Prisma.join(ids)}) AND wi.direction = 'INBOUND'
+        AND (
+          (ci.messageId IS NOT NULL AND ci.customerId = wi.customerId AND ci.answeredBy IS NULL)
+          OR (ci.messageId IS NULL AND NOT EXISTS (
+            SELECT 1 FROM WhatsAppMessage wo
+            WHERE wo.customerId = wi.customerId AND wo.direction = 'OUTBOUND'
+              AND wo.status IN ('SENT', 'DELIVERED', 'READ') AND COALESCE(wo.countsReply, 1) = 1
+              AND wo.sentAt > wi.sentAt
+              AND (
+                (wi.conversationId IS NOT NULL AND wo.conversationId = wi.conversationId)
+                OR (wi.conversationId IS NULL AND wo.source = wi.source
+                    AND wo.providerAccountId <=> wi.providerAccountId AND wo.waId = wi.waId
+                    AND (wo.conversationId IS NULL OR (wi.waId <> '' AND wi.providerAccountId IS NOT NULL)))
+              )
+          ))
+        )
+      GROUP BY wi.customerId, COALESCE(ci.conversationId, wi.conversationId),
+        IF(COALESCE(ci.conversationId, wi.conversationId) IS NULL, wi.source, NULL),
+        IF(COALESCE(ci.conversationId, wi.conversationId) IS NULL, wi.providerAccountId, NULL),
+        IF(COALESCE(ci.conversationId, wi.conversationId) IS NULL, wi.waId, NULL)
+      ORDER BY firstAt ASC, wi.customerId ASC, COALESCE(ci.conversationId, wi.conversationId) ASC
+    `;
+    for (const row of rooms) {
+      const list = result.get(row.customerId) ?? [];
+      list.push({
+        customerId: row.customerId,
+        conversationId: row.conversationId ?? undefined,
+        since: row.firstAt,
+        incoming: Number(row.incoming),
+        historical: Number(row.historical),
+      });
+      result.set(row.customerId, list);
+    }
+  }
+  return result;
+}

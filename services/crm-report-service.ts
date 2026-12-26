@@ -1,5 +1,7 @@
 import { choiceText } from '@/lib/lead-presentation';
 import { adAccountKey } from '@/lib/ad-account';
+import { adHistoryAccount } from './meta-ad-history-service';
+import { adsEnv } from './meta-ads-service';
 import { db } from '@/lib/db';
 import { requireAdmin, scope, type Actor } from '@/lib/auth';
 import { inquiryIn } from '@/lib/metrics';
@@ -8,15 +10,18 @@ import { workRows } from './crm-work-service';
 import type { customerAnalytics } from './customer-analytics-service';
 export async function adOptions(user: Actor) {
   requireAdmin(user);
-  const [accounts, series] = await Promise.all([
+  const [accounts, series, history] = await Promise.all([
     db.metaAdAccount.findMany({ orderBy:{syncedAt:'asc'}, select: { externalId: true, name: true, timezone: true } }),
     db.adDimension.findMany({
       select: { accountId: true, campaignId: true, campaignName: true },
       distinct: ['accountId', 'campaignId'],
       orderBy: { campaignName: 'asc' },
     }),
+    // Configuration and timezone only. Never serialize the provider credentials or fetch from Meta on a page view.
+    adsEnv().missing.length ? null : adHistoryAccount().catch(() => null),
   ]);
   return {
+    history,
     accounts: [...new Map(accounts.map(a=>[adAccountKey(a.externalId),{...a,externalId:adAccountKey(a.externalId)}])).values()],
     series: [...new Map(series.map(s=>[JSON.stringify([adAccountKey(s.accountId),s.campaignId]),{...s,accountId:adAccountKey(s.accountId)}])).values()],
   };

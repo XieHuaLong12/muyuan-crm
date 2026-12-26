@@ -1,3 +1,4 @@
+import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { choiceText, effectivePurchase } from '@/lib/lead-presentation';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -82,13 +83,14 @@ function ownerCondition(user: Actor, ownerId: string) {
   return ownerId ? Prisma.sql`AND c.ownerId = ${ownerId}` : Prisma.empty;
 }
 
-function conversationRows(user: Actor, query: z.infer<typeof inboxQuery>, page: { take: number; skip: number }) {
+function conversationRows(user: Actor, query: z.infer<typeof inboxQuery>, page: { take: number; skip: number }, replies: ReplySnapshot) {
   const like = `%${query.q.replace(/[\\%_]/g, char => `\\${char}`)}%`;
   const tagged = Prisma.sql`EXISTS (SELECT 1 FROM CustomerTagLink l JOIN CustomerTag g ON g.id = l.tagId WHERE l.customerId = c.id AND g.name LIKE ${like})`;
   const search = query.q ? Prisma.sql`AND (c.name LIKE ${like} OR c.remarkName LIKE ${like} OR c.email LIKE ${like} OR c.companyName LIKE ${like} OR c.country LIKE ${like} OR c.whatsapp LIKE ${like} OR c.phone LIKE ${like} OR ${tagged})` : Prisma.empty;
   const tag = query.tagId ? Prisma.sql`AND EXISTS (SELECT 1 FROM CustomerTagLink tl WHERE tl.customerId = c.id AND tl.tagId = ${query.tagId})` : Prisma.empty;
-  const awaiting = query.filter==='follow'?Prisma.sql`AND EXISTS(SELECT 1 FROM Task ft WHERE ft.customerId=c.id AND ft.type='FOLLOW_UP' AND ft.status<>'DONE' AND ft.deletedAt IS NULL AND (ft.automationKey IS NULL OR ft.automationKey LIKE 'follow:%'))`:query.filter === 'awaiting' ? Prisma.sql`AND (EXISTS(SELECT 1 FROM CrmInbound ci WHERE ci.customerId=c.id AND ci.answeredBy IS NULL)
-    OR (NOT EXISTS(SELECT 1 FROM CrmInbound ci WHERE ci.customerId=c.id) AND EXISTS(SELECT 1 FROM WhatsAppMessage wi WHERE wi.customerId=c.id AND wi.direction='INBOUND' AND wi.sentAt>COALESCE(t.lastOutboundAt,${EPOCH}))))` : Prisma.empty;
+  const awaiting = query.filter==='follow'?Prisma.sql`AND EXISTS(SELECT 1 FROM Task ft WHERE ft.customerId=c.id AND ft.type='FOLLOW_UP' AND ft.status<>'DONE' AND ft.deletedAt IS NULL AND (ft.automationKey IS NULL OR ft.automationKey LIKE 'follow:%'))`:query.filter === 'awaiting'
+    ? replies.size ? Prisma.sql`AND c.id IN (${Prisma.join([...replies.keys()])})` : Prisma.sql`AND 1=0`
+    : Prisma.empty;
   const unread = query.filter === 'unread' ? Prisma.sql`HAVING COUNT(u.id) > 0` : Prisma.empty;
   // Unread messages are joined and counted rather than looked up in a correlated subquery: MariaDB 11 rejects
   // subqueries that refer to a derived table's columns (error 1054), MySQL 8 and MariaDB 10 accept both forms.
@@ -178,12 +180,11 @@ function listWhere(user: Actor, query: z.infer<typeof inboxQuery>): Prisma.Custo
 }
 
 /** 待首联: the work queue's "new assignment, not contacted yet" customers, so the number matches 今日工作 and the top bar. */
-const pendingWhere = (user: Actor, ownerId: string, now: Date): Prisma.CustomerWhereInput => ({ AND: [scope(user), ownerWhere(user, ownerId), queueFilters(now).new] });
 const PENDING_LIMIT = 500;
 
 /** Pending customers ranked like 今日工作 (late first, then good forms and soon deadlines), one page at a time. */
-async function pendingCustomers(user: Actor, query: z.infer<typeof inboxQuery>, now: Date) {
-  const rows = await db.customer.findMany({ where: { AND: [listWhere(user, query), queueFilters(now).new] }, orderBy: [{ firstContactDueAt: 'asc' }, { id: 'asc' }], take: PENDING_LIMIT,
+async function pendingCustomers(user: Actor, query: z.infer<typeof inboxQuery>, now: Date, pendingWhere: Prisma.CustomerWhereInput) {
+  const rows = await db.customer.findMany({ where: { AND: [listWhere(user, query), pendingWhere] }, orderBy: [{ firstContactDueAt: 'asc' }, { id: 'asc' }], take: PENDING_LIMIT,
     select: { id: true, name: true, companyName: true, country: true, countryCode: true, source: true, leadGrade: true, leadGradeReason: true, purchaseType: true, productInterest: true, quantity: true,
       owner: { select: { id: true, name: true } }, assignedAt: true, firstContactDueAt: true, aiIntent: true, aiScore: true, lastInboundAt: true, lastContactAt: true } });
   const ranked = rows.map(c => ({ c, score: workPriority({ deadline: c.firstContactDueAt, firstContactPending: true, leadGrade: c.leadGrade, purchaseType: c.purchaseType,
@@ -206,26 +207,28 @@ export async function inboxConversations(user: Actor, input: unknown): Promise<I
   const query = inboxQuery.parse(input);
   const now = new Date();
   // The chips show their counts on every filter, so salespeople see new assignments and urgent customers while answering chats.
+  const base = { AND: [scope(user), ownerWhere(user, query.ownerId)] };
+  const replies = await pendingReplies(base);
+  const pendingWhere = queueFilters(now, replies).new;
   const [pendingTotal, todoTotal] = await Promise.all([
-    db.customer.count({ where: pendingWhere(user, query.ownerId, now) }),
-    todoCount({ AND: [scope(user), ownerWhere(user, query.ownerId)] }, now),
+    db.customer.count({ where: { AND: [base, pendingWhere] } }),
+    todoCount(base, now, replies),
   ]);
   const totals = { pendingTotal, todoTotal, todo: [] as TodoItem[], pending: [] as PendingCustomer[] };
   if (query.filter === 'unmatched') return { query, conversations: [], ...totals, hasMore: false, ...(await unmatchedNumbers(user)), sales: await salesOptions(user) };
   if (query.filter === 'pending' || query.filter === 'todo') {
     const [page, sales] = await Promise.all([
-      query.filter === 'pending' ? pendingCustomers(user, query, now) : todoCustomers(user, listWhere(user, query), query, PAGE_SIZE, now),
+      query.filter === 'pending' ? pendingCustomers(user, query, now, pendingWhere) : todoCustomers(user, listWhere(user, query), query, PAGE_SIZE, now, replies),
       salesOptions(user),
     ]);
     const unmatchedTotal = user.role === 'ADMIN' ? await db.whatsAppUnmatchedMessage.count({ where: { status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } } }) : 0;
     return { query, conversations: [], ...totals, ...('pending' in page ? { pending: page.pending } : { todo: page.todo }), hasMore: page.hasMore, unmatchedTotal, numbers: [], sales };
   }
-  const rows = await conversationRows(user, query, { take: PAGE_SIZE + 1, skip: (query.page - 1) * PAGE_SIZE });
+  const rows = await conversationRows(user, query, { take: PAGE_SIZE + 1, skip: (query.page - 1) * PAGE_SIZE }, replies);
   const page = rows.slice(0, PAGE_SIZE), ids = page.map(row => row.customerId);
   const [customers, live, tags] = await Promise.all([
     ids.length ? db.customer.findMany({ where: { AND: [scope(user), { id: { in: ids } }] }, select: { id: true, name: true, companyName: true, country: true, countryCode: true, stage: true, leadGrade: true, leadGradeReason: true,
       firstContactDueAt: true, firstContactAt: true, inquiryAt: true, createdAt: true, owner: { select: { id: true, name: true } },
-      replyItems:{where:{answeredBy:null},orderBy:{receivedAt:'asc'},select:{receivedAt:true},take:1},_count:{select:{replyItems:true}},
       whatsappMessages: { orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1, select: { content: true, direction: true, messageType: true, status: true, fileName: true } } } }) : [],
     windows(ids),
     tagsOf(ids),
@@ -238,8 +241,8 @@ export async function inboxConversations(user: Actor, input: unknown): Promise<I
     const window = serviceWindow(live.get(customer.id) ?? null, now);
     return [{ id: customer.id, name: customer.name, companyName: customer.companyName, country: customer.country, countryCode: customer.countryCode,
       stage: customer.stage, owner: customer.owner, lastMessageAt: row.lastMessageAt, unread: Number(row.unread),
-      awaiting: customer._count.replyItems?!!customer.replyItems.length:last?.direction.toUpperCase()==='INBOUND'&&(!row.lastOutboundAt || row.lastMessageAt > row.lastOutboundAt),
-      firstContactOverdue: !customer.firstContactAt && !!customer.firstContactDueAt && customer.firstContactDueAt < now,
+      awaiting: replies.has(customer.id),
+      firstContactOverdue: !replies.has(customer.id) && !customer.firstContactAt && !!customer.firstContactDueAt && customer.firstContactDueAt < now,
       legacy: isLegacyCustomer(customer),
       lastMessage: last ? { preview: messagePreview(last), direction: last.direction, status: last.status } : null,
       window: { status: window.conversationWindowStatus, expiresAt: window.conversationWindowExpiresAt }, tags: tags.get(customer.id) ?? [],
@@ -338,8 +341,8 @@ export async function inboxThread(user: Actor, input: unknown) {
       where:{contact:{customerId,status:{in:['MATCHED','MANUAL']}}},
       select:{id:true},orderBy:[{lastMessageAt:'desc'},{id:'asc'}],take:2});
     if(rooms.length>1){
-      const waiting=await db.crmInbound.findFirst({where:{customerId,answeredBy:null},orderBy:[{receivedAt:'asc'},{seq:'asc'}],select:{conversationId:true}});
-      conversationId=waiting?.conversationId||rooms[0].id;
+      const waiting=(await pendingReplies({ ...scope(user), id: customerId })).get(customerId);
+      conversationId=waiting?.find(room=>room.conversationId)?.conversationId||rooms[0].id;
     }
   }
   const [chat, customer, task, events, tags, mark, deals, suggestion] = await Promise.all([

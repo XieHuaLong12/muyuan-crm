@@ -63,6 +63,12 @@ export default async function Page({params,searchParams}:{params:Promise<{sectio
 type Props={input:unknown;user:Awaited<ReturnType<typeof adminWorkspacePage>>['user'];period?:Record<string,string>};
 function Ads({r,period={}}:Props&{r:Awaited<ReturnType<typeof adsAnalytics>>}){
   const sync = r.lastAdsSync?.status;
+  // Legacy metrics may lack the daily coverage ledger. Apply the same display
+  // guard as the primary report without changing the historical API contract.
+  const verifiedOnly = r.current.incomplete || sync === 'FAILED' || sync === 'PARTIAL';
+  const comparable = (v: unknown) => value(verifiedOnly ? null : v);
+  const spendValue = (row: {spend: string | null; verifiedSpend: string | null}) =>
+    value(verifiedOnly ? row.verifiedSpend : row.spend);
   const warning = sync === 'PARTIAL' ? '上次广告同步部分失败' : sync === 'FAILED' ? '上次广告同步失败' : sync === 'RUNNING' ? '广告同步中' : '';
   return <>
   <Card>
@@ -70,9 +76,10 @@ function Ads({r,period={}}:Props&{r:Awaited<ReturnType<typeof adsAnalytics>>}){
       <h2>广告归因</h2>
       <Link className="bos-button" href="/analytics/ads/reconcile">逐日对账与回传诊断 ↗</Link>
     </div>
-    <Badge tone={!warning && r.current.spendStatus === 'AVAILABLE' ? 'green' : 'warning'}>
+    <Badge tone={!warning && !verifiedOnly && r.current.spendStatus === 'AVAILABLE' ? 'green' : 'warning'}>
       {SPEND_STATUS[r.current.spendStatus] ?? r.current.spendStatus}
     </Badge>
+    {verifiedOnly && <p>仅列已核实花费小计，暂不计算完整周期成本及回报。</p>}
     {warning && <p role="status"><Badge tone="warning">{warning}</Badge> 当前报表可能包含上次保存的数据，请核对同步记录后再调整预算。</p>}
     <p>{r.window.from} 至 {r.window.to} 共 {r.current.cohortCustomers} 位留资客户，上一个等长时间段（{r.window.previousFrom} 至 {r.window.previousTo}）{r.previous.cohortCustomers} 位。</p>
     <p>客户按留资日期统计，订单按成交日期统计，花费按 Meta 广告账户的自然日。不同币种分开显示。{METRIC_NOTES.qualified}</p>
@@ -84,13 +91,13 @@ function Ads({r,period={}}:Props&{r:Awaited<ReturnType<typeof adsAnalytics>>}){
       · 未归因销售额 <strong>{value(row.unattributedRevenue)}</strong>（{row.unattributedOrders} 单，毛利 {value(row.unattributedProfit)}）
     </p>
     {row.currencyMismatch && <p><Badge tone="warning">跨币种</Badge> 同一广告的花费与成交币种不同。金额按原币列示，未换汇，本组不计算每单成本、ROAS 和毛利 ROAS。</p>}
-    {row.missingSpend && <p><Badge tone="warning">花费不全</Badge> 部分已归因订单缺少对应广告的花费记录，无法计算本组总花费、成本与回报。</p>}
+    {row.missingSpend && !verifiedOnly && <p><Badge tone="warning">花费不全</Badge> 部分已归因订单缺少对应广告的花费记录，无法计算本组总花费、成本与回报。</p>}
     {row.attributedRevenue === null && <p><Badge tone="warning">金额待补</Badge> 部分已归因订单未登记成交金额，暂不计算广告回报。</p>}
-    <Table caption="实际广告与销售汇总" headings={['花费','ROAS / 毛利 ROAS','每单成本','订单合计','总销售额','总毛利','留资','有效客户','报价客户','有效客户成本','报价成本']}>
+    <Table caption="实际广告与销售汇总" headings={[verifiedOnly ? '花费小计' : '花费','ROAS / 毛利 ROAS','每单成本','订单合计','总销售额','总毛利','留资','有效客户','报价客户','有效客户成本','报价成本']}>
       <tr>
-        <td>{value(row.spend)}</td><td>{value(row.roas?.toFixed(2))} / {value(row.profitRoas?.toFixed(2))}</td><td>{value(row.costPerOrder?.toFixed(2))}</td>
+        <td>{spendValue(row)}</td><td>{comparable(row.roas?.toFixed(2))} / {comparable(row.profitRoas?.toFixed(2))}</td><td>{comparable(row.costPerOrder?.toFixed(2))}</td>
         <td>{row.orders}</td><td>{value(row.revenue)}</td><td>{value(row.profit)}</td>
-        <td>{row.leads}</td><td>{row.qualified}</td><td>{row.quoted}</td><td>{value(row.cpql?.toFixed(2))}</td><td>{value(row.costPerQuote?.toFixed(2))}</td>
+        <td>{row.leads}</td><td>{row.qualified}</td><td>{row.quoted}</td><td>{comparable(row.cpql?.toFixed(2))}</td><td>{comparable(row.costPerQuote?.toFixed(2))}</td>
       </tr>
     </Table>
     <p>客户 {row.customers} → 已联系 {row.contacted} → 已回复 {row.replied} → 已确认有效 {row.qualified} → 批发身份 {row.wholesale} → 高意向 {row.highIntent} → 正式报价 {row.quoted} → 订单 {row.orders}</p>
@@ -102,15 +109,15 @@ function Ads({r,period={}}:Props&{r:Awaited<ReturnType<typeof adsAnalytics>>}){
       <header><div><h3>{row.id === 'UNATTRIBUTED' ? '未归因' : r.query.group === 'ad' ? <Link href={`/analytics/ads/${encodeURIComponent(row.id)}`}>{row.name}</Link> : row.name}</h3>
         <small>{row.id === 'UNATTRIBUTED' ? '没有可追溯的广告来源' : row.id}</small></div><span className="ad-currency">{value(row.currency)}</span></header>
       <div className="ad-result-metrics">
-        <div><small>广告花费</small><strong>{value(row.spend)}</strong>{row.missingSpend && <small>花费不全</small>}</div>
-        <div><small>ROAS / 毛利 ROAS</small><strong>{value(row.roas?.toFixed(2))} / {value(row.profitAdRatio?.toFixed(2))}</strong>{row.currencyMismatch && <small>跨币种，未换汇</small>}</div>
+        <div><small>{verifiedOnly ? '已核实花费小计' : '广告花费'}</small><strong>{spendValue(row)}</strong>{row.missingSpend && <small>花费不全</small>}</div>
+        <div><small>ROAS / 毛利 ROAS</small><strong>{comparable(row.roas?.toFixed(2))} / {comparable(row.profitAdRatio?.toFixed(2))}</strong>{row.currencyMismatch && <small>跨币种，未换汇</small>}</div>
         <div><small>销售额 / 毛利</small><strong>{value(row.revenue)} / {value(row.profit)}</strong></div>
       </div>
       <div className="ad-result-flow" aria-label="客户转化流程">
         {([['客户',row.customers],['已联系',row.contacted],['已回复',row.replied],['有效',row.qualified],['批发',row.wholesale],['高意向',row.highIntent],['报价',row.quoted],['订单',row.orders]] as const).map(([label,count])=><div key={label}><strong>{count}</strong><small>{label}</small></div>)}
       </div>
       <p className="ad-result-detail">平台线索 {value(row.platformLeads)} · CRM 留资 {row.leads}</p>
-      <p className="ad-result-detail">CPL {value(row.cpl?.toFixed(2))} · CPQL {value(row.cpql?.toFixed(2))} · 每单成本 {value(row.costPerOrder?.toFixed(2))}</p>
+      <p className="ad-result-detail">CPL {comparable(row.cpl?.toFixed(2))} · CPQL {comparable(row.cpql?.toFixed(2))} · 每单成本 {comparable(row.costPerOrder?.toFixed(2))}</p>
       <footer>{row.customerIds.slice(0,3).map((id,i)=><Link key={id} href={`/customers/${id}`}>客户记录 {i+1} ↗</Link>)}
         {row.orderIds.slice(0,3).map((id,i)=><Link key={id} href={`/orders/detail/${encodeURIComponent(id)}`}>订单 {i+1} ↗</Link>)}</footer>
     </article>)}

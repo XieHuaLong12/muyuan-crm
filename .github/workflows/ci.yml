@@ -357,7 +357,11 @@ jobs:
       - name: TypeScript strict check
         run: pnpm exec tsc --noEmit
 
-      - name: Build
+      - name: Verify explicit database deployment on isolated service
+        run: npm run db:deploy
+      - name: Build without database access
+        env:
+          DATABASE_URL: mysql://disabled:disabled@127.0.0.1:1/disconnected_test
         run: npm run build
 
       - name: Check assistant export files and rendering
@@ -395,6 +399,10 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - run: npm run db:deploy
+      - name: Hostinger build without database access
+        env:
+          DATABASE_URL: mysql://disabled:disabled@127.0.0.1:1/disconnected_test
+        run: npm run build
       - name: Check assistant export files and rendering
         run: node --import tsx scripts/check-assistant-export-build.ts

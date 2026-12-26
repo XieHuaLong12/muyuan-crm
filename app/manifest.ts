@@ -21,7 +21,7 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     // Long-press the app icon: pages both roles have.
     shortcuts: [
-      { name: '今日跟进', url: '/sales' },
+      { name: '今日工作台', url: '/workbench' },
       { name: '客户', url: '/customers' },
       { name: '待办', url: '/tasks' },
     ],

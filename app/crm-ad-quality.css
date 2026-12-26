@@ -1,0 +1,86 @@
+/* Inline reconciliation keeps the active acquisition filters and drilldowns intact. */
+.v-report .aq-coverage {
+  border: 1px solid #e4e6ef;
+  border-radius: 10px;
+  color: #575e70;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.aq-coverage summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 9px 14px;
+  cursor: pointer;
+  border-radius: inherit;
+}
+.aq-coverage summary::-webkit-details-marker { display: none; }
+.aq-coverage[data-gap=true] summary { background: #fff8eb; color: #8a5015; }
+.aq-coverage summary b { margin-left: auto; font-weight: 550; color: #5a4dbe; }
+.aq-coverage summary::after {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  margin: 0 2px 3px;
+}
+.aq-coverage[open] summary::after { transform: rotate(225deg); margin: 3px 2px 0; }
+.aq-coverage > p, .aq-coverage > section { margin: 0; padding: 10px 14px; }
+.aq-coverage > section { border-top: 1px solid #ebeef4; }
+.aq-status, .aq-gap { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; overflow-wrap: anywhere; }
+.aq-status strong { color: #262a33; font-size: 13px; }
+.aq-status a, .aq-gap button, .aq-status button { margin-inline-start: auto; color: #5c51bf; }
+.aq-gap { min-height: 34px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.aq-gap > span:nth-child(2) { padding: 1px 7px; color: #874716; background: #fcf1df; border-radius: 4px; }
+.aq-history.dialog-content {
+  display: block;
+  min-height: 0;
+  width: min(810px, 94vw);
+  max-width: 94vw;
+  max-height: 90dvh;
+  background: var(--bos-card);
+  overflow: auto;
+}
+.aq-history .identity-analytics { padding: 12px 0; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.aq-history .identity-analytics > p { margin: 10px 0; font-size: 13px; }
+.aq-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.v-report .aq-strip button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+  align-items: baseline;
+  text-align: left;
+  padding: 8px 10px 10px;
+  border-color: #ececf4;
+  color: #575e70;
+}
+.aq-strip button > span { grid-column: 1 / -1; }
+.aq-strip strong { color: #262a33; font-variant-numeric: tabular-nums; font-size: 16px; }
+.aq-strip small { justify-self: end; font-variant-numeric: tabular-nums; }
+.aq-strip + p { margin: 12px 0 0; line-height: 1.65; }
+.aq-meter, .aq-meter span { display: block; height: 4px; background: #eeeef5; border-radius: 6px; }
+.aq-meter span { background: #8173de; }
+.aq-strip button:nth-child(3) .aq-meter span { background: #42ac91; }
+.aq-strip button:last-child .aq-meter span { background: #c9a068; }
+.v-report .v-grid button.aq-touches { min-height: 22px; text-decoration: underline; text-underline-offset: 3px; }
+.aq-customer { flex: 1 1 200px; min-width: 0; }
+.aq-customer small, .aq-customer details { display: block; font-size: 12px; line-height: 1.7; color: #60677a; }
+.aq-customer summary { cursor: pointer; color: #5a4dbe; }
+.aq-more { margin: 10px 0; padding: 7px; cursor: pointer; color: #5a4dbe; }
+@media (max-width: 1150px) {
+  .aq-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .aq-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .aq-coverage summary b, .aq-gap button, .aq-status a { margin-inline-start: 0; }
+  .aq-gap { gap: 6px; padding: 6px 0; }
+  .aq-gap > span:first-child { flex-basis: 100%; }
+  .v-drill .v-line:has(.aq-customer) { flex-wrap: wrap; }
+  .aq-history.dialog-content { padding: 14px; }
+}

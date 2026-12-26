@@ -11,16 +11,19 @@ export const accountDay = (accountId: string, date: Date) =>
   JSON.stringify([adAccountKey(accountId), date.toISOString().slice(0, 10)]);
 
 type Check = { accountId: string; metricDate: Date; status: string; syncedAt: Date };
-export function checkedDays(rows: Check[]) {
-  const days = new Map<string, Check>();
-  const ok = (r: Check) => r.status === 'OK' || r.status === 'COMPLETE';
+const ok = (r: Check) => r.status === 'OK' || r.status === 'COMPLETE';
+export function latestChecks<T extends Check>(rows: T[]) {
+  const days = new Map<string, T>();
   for (const row of rows) {
     const key = accountDay(row.accountId, row.metricDate);
     const prev = days.get(key);
     // On a tie, a failed or partial sync takes precedence over a successful one.
     if (!prev || row.syncedAt > prev.syncedAt || (+row.syncedAt === +prev.syncedAt && !ok(row))) days.set(key, row);
   }
-  return new Map([...days].filter(([, r]) => ok(r)));
+  return days;
+}
+export function checkedDays(rows: Check[]) {
+  return new Map([...latestChecks(rows)].filter(([, r]) => ok(r)));
 }
 
 // Each input row is already scoped to the requested grain, breakdown and date.

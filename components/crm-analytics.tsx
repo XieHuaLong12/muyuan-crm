@@ -18,10 +18,14 @@ import type { profileStats, adOptions } from '@/services/crm-report-service';
 import { dateTimeText } from '@/lib/client';
 import { stages } from '@/lib/constants';
 import { Dialog } from './ui/dialog';
+import { AdHistoryPanel } from './bos/AdHistoryPanel';
+import { historyRange } from '@/lib/ad-quality';
 import { initials, WorkTags, waiting } from './customer-table';
 type Ads = Awaited<ReturnType<typeof adsAnalytics>>;
 type Stats = Awaited<ReturnType<typeof profileStats>>;
-type Person = { id: string; name: string };
+type Options = Awaited<ReturnType<typeof adOptions>>;
+type AdPerson = Ads['breakdown']['people'][number];
+type Person = { id: string; name: string; acquisition?: AdPerson['acquisition'] };
 type Popup = { title: string; people?: Person[]; orders?: Ads['current']['details']; text?: string };
 const colors = ['#7162df', '#47b7a1', '#78a8ef', '#f0b365', '#d781a4', '#8692a7', '#428a9b'];
 const rate = (n: number, total: number) =>
@@ -29,6 +33,31 @@ const rate = (n: number, total: number) =>
 const value = (n: number | string | null | undefined) =>
   n == null ? '—' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const roas = (n: number | null) => (n == null ? '—' : n.toFixed(2) + '×');
+function PeopleList({ rows }: { rows: Person[] }) {
+  const [limit, setLimit] = useState(40);
+  return <>
+    {rows.slice(0, limit).map(c => {
+      const a = c.acquisition;
+      const chosen = a?.history.find(t => t.selected);
+      return <div className="v-line" key={c.id}>
+        <div className="aq-customer">
+          <a href={'/customers/' + encodeURIComponent(c.id)}>{c.name || '未命名客户'} ↗</a>
+          {a && chosen && <>
+            <small>{chosen.day} · {chosen.channel} · {chosen.ad}</small>
+            <small>{stages[a.stage as keyof typeof stages] || a.stage} · {a.qualified ? '有效' : a.stage === 'INVALID' ? '无效' : '尚未认定有效'}
+              {a.quoted && ' · 已发正式报价'}{a.wholesale && ' · 批发渠道'}</small>
+            {a.history.length > 1 && <details>
+              <summary>本期 {a.history.length} 次询盘</summary>
+              {a.history.map((t, i) => <small key={i}>{t.day} · {t.channel} · {t.ad}{t.selected && ' · 计入获客'}</small>)}
+            </details>}
+          </>}
+        </div>
+        <a href={'/messages?customer=' + encodeURIComponent(c.id)}>打开会话 <ArrowUpRight size={13} /></a>
+      </div>;
+    })}
+    {limit < rows.length && <button className="aq-more" onClick={() => setLimit(limit + 40)}>继续查看（还有 {rows.length - limit} 人）</button>}
+  </>;
+}
 function useReport() {
   const [popup, show] = useState<Popup>();
   const params = useSearchParams(),
@@ -59,14 +88,7 @@ function useReport() {
       className="v-drill"
     >
       {popup.text && <p>{popup.text}</p>}
-      {popup.people?.map((c) => (
-        <div className="v-line" key={c.id}>
-          <a href={'/customers/' + c.id}>{c.name} ↗</a>
-          <a href={'/messages?customer=' + c.id}>
-            打开会话 <ArrowUpRight size={13} />
-          </a>
-        </div>
-      ))}
+      {popup.people && <PeopleList key={popup.title} rows={popup.people} />}
       {popup.orders?.map((o) => (
         <div className="v-line" key={o.id}>
           <a href={'/orders/detail/' + o.id}>{o.orderNo} ↗</a>
@@ -476,7 +498,79 @@ function Pages({
     </div>
   );
 }
-export function AdReport({ data, options }: { data: Ads; options: Awaited<ReturnType<typeof adOptions>> }) {
+const gapNames = { MISSING: '无核对记录', PARTIAL: '部分同步', FAILED: '同步失败', UNKNOWN: '结果待确认' };
+function CoverageInspector({ report, options, note }: { report: Ads['breakdown']; options: Options; note: string }) {
+  const [range, setRange] = useState<{ from: string; to: string }>();
+  const history = options.history;
+  const grain = report.grain === 'COUNTRY' ? '国家' : report.grain === 'PLATFORM' ? '平台' : '广告';
+  const names = new Map(options.accounts.map(a => [a.externalId, a]));
+  return <>
+    <details className="aq-coverage" data-gap={report.incomplete}>
+      <summary>
+        <span>{note || '投放数据已核对'}</span>
+        <b>{report.confirmed} / {report.expected} 账户日 · 核对明细</b>
+      </summary>
+      <p>按{grain}维度、每个账户的当地日期核对。没有同步记录的日期不当作零花费。历史补拉只覆盖已配置账户中已结束的日期。</p>
+      {report.coverageByAccount.map(row => {
+        const account = names.get(row.accountId);
+        const connected = history && history.accountId === row.accountId;
+        return <section key={row.accountId}>
+          <div className="aq-status">
+            <strong>{account?.name || row.accountId || '未知账户'}</strong>
+            <small>{account?.timezone || '时区待确认'} · {row.confirmed} / {row.total} 天</small>
+            {!connected && !!row.gaps.length && <Link href="/settings">检查此账户配置 ↗</Link>}
+          </div>
+          {row.gaps.map(gap => {
+            const allowed = historyRange(row.accountId, gap, history);
+            return <div className="aq-gap" key={gap.from}>
+              <span>{gap.from}{gap.from !== gap.to && ' 至 ' + gap.to}</span>
+              <span>{gapNames[gap.status]}</span>
+              {allowed ? <button type="button" onClick={() => setRange(allowed)}>
+                {allowed.to === gap.to ? '检查该时段' : '检查至 ' + allowed.to}
+              </button> : connected && gap.from >= history.today ? <small>账户日尚未结束</small> : null}
+            </div>;
+          })}
+        </section>;
+      })}
+      <p><Link href="/analytics/ads/reconcile">逐日对账 ↗</Link>　<Link href="/analytics/ads/reconcile?tab=history">历史补拉 ↗</Link></p>
+    </details>
+    {range && history && <Dialog open title="核对缺口与历史补拉" onClose={() => setRange(undefined)} className="aq-history bos">
+      <div className="identity-analytics">
+        <div className="aq-status">
+          <strong>{names.get(history.accountId)?.name || history.accountId}</strong>
+          <button className="bos-button" onClick={() => window.location.reload()}>补拉完成后刷新报表</button>
+        </div>
+        <p>先检查四个维度的覆盖情况。确认补拉后会同步该账户所选日期的全部广告。</p>
+        <AdHistoryPanel key={range.from + range.to} timezone={history.timezone} from={range.from} to={range.to} />
+      </div>
+    </Dialog>}
+  </>;
+}
+
+function QualityStrip({ people, show, model }: { people: AdPerson[]; show: (p: Popup) => void; model: string }) {
+  const segments = [
+    ['已联系', '已有首次联系或手动联系记录', people.filter(p => p.acquisition.contacted)],
+    ['已回复', '已有首次回复记录', people.filter(p => p.acquisition.replied)],
+    ['有效客户', '已判定有效或进入报价及后续有效阶段，排除无效客户', people.filter(p => p.acquisition.qualified)],
+    ['批发渠道', '身份为批发商、进口商或经销商', people.filter(p => p.acquisition.wholesale)],
+    ['已发正式报价', '已有发送成功且带发送日期的正式报价单', people.filter(p => p.acquisition.quoted)],
+    ['无效客户', '当前销售阶段为无效客户', people.filter(p => p.acquisition.stage === 'INVALID')],
+  ] as const;
+  return <Block title="获客质量" extra={<small>按{model}留资去重 · 点击指标查看客户</small>}>
+    <div className="aq-strip">
+      {segments.map(([label, text, rows]) => <button type="button" key={label} onClick={() =>
+        show({ title: label, people: rows, text: text + '。占本期 ' + people.length + ' 位独立客户的比例为 ' + rate(rows.length, people.length) + '。' })}>
+        <span>{label}</span>
+        <strong>{rows.length} 人</strong>
+        <small>{rate(rows.length, people.length)}</small>
+        <span className="aq-meter"><span style={{width: (people.length ? rows.length / people.length * 100 : 0) + '%'}} /></span>
+      </button>)}
+    </div>
+    <p>按当前筛选范围内的独立客户计算，联系、回复和报价包含截至目前的历史记录。各项可能重叠。</p>
+  </Block>;
+}
+
+export function AdReport({ data, options }: { data: Ads; options: Options }) {
   const { show, detail, update, params } = useReport();
   const { query: q, breakdown: r, window: w } = data;
   const currencies = r.summaries.map((v) => v.currency).filter((v): v is string => !!v);
@@ -484,10 +578,13 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
   const summary = r.summaries.find((s) => s.currency === cur);
   const [mode, set] = useState('花费');
   const sort = params.get('rank') || 'spend';
+  const qualityRate = (r: Ads['breakdown']['rows'][number]) => r.customers ? r.qualified / r.customers : -1;
   const all = r.rows.filter((v) => !cur || !v.currency || v.currency === cur);
   const rows = [...all].sort((a, b) =>
     sort === 'roas'
       ? (b.roas ?? -1) - (a.roas ?? -1)
+      : sort === 'qualityRate'
+        ? qualityRate(b) - qualityRate(a) || b.customers - a.customers
       : sort === 'qualified'
         ? b.qualified - a.qualified
         : Number(b.verifiedSpend ?? -1) - Number(a.verifiedSpend ?? -1),
@@ -501,6 +598,8 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
     const keys = new Set(ids);
     return r.details.filter((v) => keys.has(v.id));
   };
+  const inquiries = (row: Ads['breakdown']['rows'][number]) => r.people.filter(p =>
+    p.acquisition.history.some(t => t.group === row.id && t.currency === row.currency));
   const customers = people(rows.flatMap((v) => v.customerIds)),
     qualified = people(rows.flatMap((v) => v.qualifiedIds));
   const attributed = orders(rows.flatMap((v) => v.orderIds)).filter((o) => o.attributed);
@@ -519,7 +618,12 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
     : summary?.currencyMismatch ? '成交与花费的币种不同'
     : data.lastAdsSync?.status==='FAILED'||data.lastAdsSync?.status==='PARTIAL' ? '最近一次广告同步未完整成功'
     : '部分广告缺少可比花费';
-  const cost = (n: number) => (usable && n ? value(Number(spend) / n) : '—');
+  const note = missing || !usable || summary?.currencyMismatch
+    ? reason + '。' + (partial ? '仅显示已核实花费小计。' : '') +
+      (summary?.currencyMismatch && usable ? '不计算跨币种回报。' : '相关成本与回报暂不可算。')
+    : '';
+  const unpriced = rows.filter(v => !v.currency).reduce((n,v) => n + v.customers, 0);
+  const cost = (n: number) => (usable && !unpriced && n ? value(Number(spend) / n) : '—');
   const points = Array.from({ length: w.days }, (_, i) => {
     const date = new Date(Date.parse(w.from) + i * 86400000).toISOString().slice(0, 10);
     return {
@@ -590,13 +694,9 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
           <Dates from={w.from} to={w.to} ads update={update} />
         </div>
       </header>
-      {(missing || !usable || summary?.currencyMismatch) && (
-        <p role="status" className="v-warning">
-          {reason}。{partial && '仅显示已核实花费小计，未核实日期不按零计算。'}
-          {summary?.currencyMismatch && usable ? '不计算跨币种回报。' : '暂不计算相关成本与回报。'}{' '}
-          <Link href="/analytics/ads/reconcile?tab=history">核对同步日期 ↗</Link>
-        </p>
-      )}
+      {r.expected ? <CoverageInspector report={r} options={options} note={note} /> :
+        note && <p className="v-warning" role="status">{note} <Link href="/analytics/ads/reconcile?tab=history">核对同步日期 ↗</Link></p>}
+      {!!unpriced && cur && <p role="status">含 {unpriced} 位花费币种待确认的客户。保留客户名单，暂不计算整体获客成本。</p>}
       <div className="v-kpi">
         <Tile
           label={(partial?'已核实花费小计':'广告花费') + (cur ? ' · '+cur : '')}
@@ -633,6 +733,7 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
           }
         />
       </div>
+      <QualityStrip people={customers} model={model} show={show} />
       <div className="v-charts v-ads">
         <Block title="投放趋势" extra={<Switch items={['花费', '获客']} selected={mode} set={set} />}>
           <p>●　{mode === '花费' ? '已核实账户日 · ' + (cur || '—') : 'CRM 独立客户 · ' + w.timezone}</p>
@@ -675,6 +776,7 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
             <select aria-label="排序指标" value={sort} onChange={(e) => update({ rank: e.target.value })}>
               <option value="spend">按花费排序</option>
               <option value="qualified">按有效数排序</option>
+              <option value="qualityRate">按有效占比排序</option>
               <option value="roas">按回报排序</option>
             </select>
           </div>
@@ -700,7 +802,12 @@ export function AdReport({ data, options }: { data: Ads; options: Awaited<Return
                       <div>
                         {v.id === 'UNATTRIBUTED' ? '未归因' : v.name}
                         <small>
-                          {v.currency || '币种待核对'} · {v.leads} 次询盘
+                          {v.currency || '币种待核对'} · {v.leads ? <button type="button" className="aq-touches"
+                            aria-label={v.name + '的 ' + v.leads + ' 次询盘'}
+                            onClick={() => show({ title: v.name + ' · 询盘客户', people: inquiries(v),
+                              text: '本组共 ' + v.leads + ' 次询盘。重复留资会保留，客户按' + model + '留资计入对应广告，订单保持成交时的归因。' })}>
+                            {v.leads} 次询盘
+                          </button> : '0 次询盘'}
                         </small>
                       </div>
                     </div>
