@@ -83,7 +83,10 @@ test('模型管理与原有服务 · 只用本机 MySQL *_test 和拦截的厂�
     if(process.env.AI_MODEL_MANAGEMENT_ENABLED==='false')return Response.json({choices:[{message:{content:'{"ok":true}'}}]});
     assert.equal(req.stream,false);assert.equal(req.tools,undefined);
     if(provider==='openai'){
-      assert.ok(req.input);assert.equal(req.store,false);assert.equal(req.reasoning.effort,'medium');assert.ok(req.max_output_tokens);
+      assert.deepEqual(req.input.map((item:{role:string})=>item.role),['developer','user']);
+      assert.match(req.input[0].content,/Return only one JSON object/);
+      assert.equal(req.text.format.type,'json_object');
+      assert.equal(req.store,false);assert.equal(req.reasoning.effort,'medium');assert.ok(req.max_output_tokens);
     }else{
       assert.equal(req.thinking.type,'disabled');assert.equal(req.reasoning_effort,undefined);assert.ok(req.max_tokens);
     }
@@ -272,7 +275,7 @@ test('模型管理与原有服务 · 只用本机 MySQL *_test 和拦截的厂�
       assert.deepEqual(rows.map(r=>r.scene).sort(),sceneIds.slice(0,12).sort());
       assert.ok(rows.every(r=>r.status==='OK'&&r.settlement==='SETTLED'));
       const body=bodies.at(-1)!;
-      const request=p==='openai'?{...body,input:'[已移除业务输入]',instructions:'[已移除指令]'}:
+      const request=p==='openai'?{...body,input:'[已移除指令与业务输入]'}:
         {...body,messages:[{role:'system',content:'[已移除指令]'},{role:'user',content:'[已移除业务输入]'}]};
       t.diagnostic('拦截请求 '+p+' ad_insight '+JSON.stringify(request));
       t.diagnostic('12 场景 '+p+' '+rows.map(r=>r.scene+'='+r.status+'/'+r.settlement).join(' '));
@@ -340,7 +343,7 @@ test('模型管理与原有服务 · 只用本机 MySQL *_test 和拦截的厂�
       assert.equal(result.status,'DONE',result.cards.find(v=>v.type==='error')?.text);
       const draft=result.cards.find(v=>v.type==='draft')!;
       assert.equal(draft.text,reply);assert.equal(draft.customerId,customerId);assert.equal(draft.basedOnMessageId,received.id);
-      assert.equal(JSON.parse(String(bodies.at(-1)?.input)).customer.quantity,50);
+      assert.equal(JSON.parse((bodies.at(-1)?.input as {content:string}[])[1].content).customer.quantity,50);
       assert.equal((await acceptTurn(sales,threadId,input)).accepted,false);await processTurn(sales,turn.id,input);
       assert.equal(counter,before+1);assert.equal(await db.whatsAppMessage.count({where:{customerId,direction:'OUTBOUND'}}),0);
     });

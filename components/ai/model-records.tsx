@@ -2,6 +2,7 @@
 
 import { useEffect,useState } from 'react';
 import { api } from '@/lib/client';
+import { explainAiError } from '@/lib/ai-errors';
 import { modelIds,sceneName,sceneIds,testScene,type AiRoute } from '@/lib/ai-scenes';
 import { dayKey,localDate } from '@/lib/time';
 import { Badge,Button,Card,EmptyState,Input,Skeleton,Table,Typography } from '@/components/ui/bos';
@@ -77,7 +78,7 @@ export function Records({m,send,restore}:{m:Management;send:Send;restore:(d:{sce
         <div className="ai-model-line"><strong>{sceneName(row.scene)}</strong>
           <Badge tone={row.status==='OK'?'green':'warning'}>{statusLabels[row.status]} · {statusLabels[row.settlement]}</Badge>
           <span>{row.provider} · {row.actualModel??row.model} · {row.effort}</span><span>{row.cost??'—'} {row.currency}</span></div>
-        <p>{new Date(row.createdAt).toLocaleString('zh-CN',{timeZone:m.timezone})} · {row.request??row.id.slice(-10)} · {row.durationMs??'—'} ms · {row.step} · 版本 {row.configVersion} · {row.error||'无异常'}</p>
+        <p>{new Date(row.createdAt).toLocaleString('zh-CN',{timeZone:m.timezone})} · {row.request??row.id.slice(-10)} · {row.durationMs??'—'} ms · {row.step} · 版本 {row.configVersion} · {row.error?(explainAiError(row.error) ? row.error+' · '+explainAiError(row.error) : '请核对该次调用记录'):'无异常'}</p>
         <p>输入 {row.usage?.input??'—'} · 输出 {row.usage?.output??'—'} · 缓存读 {row.usage?.read??'—'} · 写 30 分钟 {row.usage?.write30m??'—'} · 写 12 小时 {row.usage?.write12h??'—'} · 推理 {row.usage?.reasoning??'—'}{row.usage?.conservative?' · 保守估算':''}</p>
         {row.settlement==='REVIEW'&&<details><summary>核对预占 {row.reserved} {row.currency}</summary>
           <form className="ai-model-line" onSubmit={async e=>{

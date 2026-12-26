@@ -3,6 +3,7 @@
 import { useCallback,useEffect,useState } from 'react';
 import { ArrowUpRight, Check, ChevronDown, CirclePause, Clock, Play, RefreshCw, Settings2, Wallet } from 'lucide-react';
 import { api } from '@/lib/client';
+import { explainAiError } from '@/lib/ai-errors';
 import { dayKey,localDate } from '@/lib/time';
 import { Button,Badge,Card,EmptyState,Header,Input,Skeleton,Typography } from '@/components/ui/bos';
 import { models,modelIds,sceneInfo,sceneName,providers,type AiRoute,type Model,type Provider } from '@/lib/ai-scenes';
@@ -28,27 +29,36 @@ function Selector({row,onChange}:{row:Pick<AiRoute,'model'|'provider'|'effort'>;
   </div>;
 }
 
-function ProviderCard({connection:c,draft,toggle,send,blocked}:{connection:Connection;draft:Draft;toggle:()=>void;send:Send;blocked:boolean}){
+function ProviderCard({connection:c,draft,translation,toggle,send,blocked}:{connection:Connection;draft:Draft;translation?:AiRoute;toggle:()=>void;send:Send;blocked:boolean}){
   const active=draft.scenes.filter(r=>r.provider===c.provider&&r.enabled);
   const [test,setTest]=useState(()=>choose(routes(c.provider)[0]));
   const [checked,setChecked]=useState(false);
   const last=c.last;
+  const detail=last?.error==='PROVIDER'?'该记录未保存具体的上游错误，无法据此确认原因。':explainAiError(last?.error);
   const applicable=last&&last.model===test.model&&last.effort===test.effort&&last.current;
+  const verified=applicable&&last.status==='OK';
   return <Card className="ai-model-provider">
     <div className="ai-model-line"><Typography as="h2" variant="heading">{names[c.provider]}</Typography>
-      <Badge tone={c.configured&&c.validEndpoint?'green':'warning'}>{!c.validEndpoint?'非官方端点':c.configured?'已检测到密钥':'未配置密钥'}</Badge></div>
+      <Badge tone={verified&&c.configured&&c.validEndpoint?'green':'warning'}>{!c.validEndpoint?'非官方端点':!c.configured?'未配置密钥':verified?'所选组合测试通过':'已配置密钥'}</Badge></div>
     <label><input type="checkbox" checked={draft.providers[c.provider]} onChange={toggle}/> 允许此服务商处理已启用场景</label>
     <p>{!c.configured&&<>请在服务器配置 {c.provider.toUpperCase()}_API_KEY。 </>}关联 {active.length} 个场景{active.length?' · '+active.map(r=>sceneName(r.scene)).join('、'):''}</p>
     <div className="ai-model-rule"/>
     <Typography as="h3">连通性测试</Typography>
     <Selector row={test} onChange={v=>setTest({...test,...v})}/>
+    {translation&&<p>已发布的入站翻译备用模型为 {translation.model} / {translation.effort}。
+      {(translation.effort!==test.effort||translation.model!==test.model)&&'与上方测试组合不同。'}</p>}
     <p>仅发送合成样例，可能产生少量费用。测试结果不会改变业务路由。</p>
     <div className="ai-model-line"><Button onClick={()=>setChecked(true)}>检查配置</Button>
       <Button disabled={blocked||!c.configured||!c.validEndpoint||!c.active||c.budget?.paused||Number(c.budget?.available)<=0}
         onClick={()=>{if(window.confirm('发送一次测试请求，可能产生少量费用。确认继续？'))void send('/test','POST',{...test,operationId:requestId()});}}>发送测试请求</Button></div>
-    {(checked||!c.active||c.budget?.paused)&&<p role="status">{!c.configured?'请配置密钥':!c.validEndpoint?'请检查官方端点':!c.active?'请先在用量与预算中设置有效账期':c.budget?.paused?'当前预算已暂停':Number(c.budget?.available)<=0?'当前预算不足':'配置检查完成，尚未发起请求'}</p>}
+    {(checked||!c.active||c.budget?.paused)&&<p role="status">{!c.configured?'请配置密钥':!c.validEndpoint?'请检查官方端点':!c.active?'请先在用量与预算中设置有效账期':c.budget?.paused?'当前预算已暂停':Number(c.budget?.available)<=0?'当前预算不足':'已检查本地配置，未验证服务商认证或模型访问权限。'}</p>}
     <div className="ai-model-line"><Clock size={18} aria-hidden/><p>{last?
       (applicable?(last.status==='OK'?'测试通过':last.status==='RUNNING'?'测试中':'测试失败'):'历史测试 · 当前组合未验证')+' · '+last.model+' / '+last.effort+' · '+new Date(last.createdAt).toLocaleString()+' · '+(last.durationMs??'—')+' ms':'尚未实测'}</p></div>
+    {last?.status==='FAILED'&&<div className="ai-test-failure" role="status">
+      <strong>{applicable?'上次测试失败':'上次测试记录'}{detail&&last.error&&last.error!=='PROVIDER'?' · '+last.error:''}</strong>
+      <p>{detail??'未记录具体原因，请查看调用记录。'}</p>
+      {last.settlement==='REVIEW'&&<p>费用待核对，预占不代表已扣费。请先核对服务商用量，避免反复测试。</p>}
+    </div>}
   </Card>;
 }
 
@@ -135,6 +145,7 @@ export function ModelManager(){
       })}</details>}
     </Card>}
     {tab===0&&<div className="ai-model-grid">{m.connections.map(c=><ProviderCard key={c.provider} connection={c} draft={draft}
+      translation={m.managed&&m.providers[c.provider]?m.scenes.find(r=>r.scene==='translate_in'&&r.provider===c.provider&&r.enabled):undefined}
       toggle={()=>setDraft({...draft,providers:{...draft.providers,[c.provider]:!draft.providers[c.provider]}})} send={send} blocked={busy||m.stopped||m.paused}/>)}</div>}
     {tab===1&&<Card className="ai-model-scenes">
       <div className="ai-model-scene ai-model-columns" aria-hidden="true">

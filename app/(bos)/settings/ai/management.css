@@ -28,3 +28,5 @@
 .bos .ai-model-columns{color:var(--bos-secondary);font-size:13px;font-weight:500}
 @media(max-width:1250px){.bos .ai-model-columns >span:last-child{display:none}}
 @media(max-width:1100px){.bos .ai-model-columns{display:none}}
+.bos .ai-test-failure{display:grid;gap:4px;padding:12px;border-radius:12px;border:1px solid var(--bos-border);background:color-mix(in srgb,#d98722 8%,var(--bos-card))}
+.bos .ai-test-failure strong{color:var(--bos-primary);font-size:13px}

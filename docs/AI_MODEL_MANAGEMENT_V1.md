@@ -58,3 +58,9 @@
 - 本次验证使用独立 MySQL 测试库、任务包合成数据与进程内模拟厂商 HTTP 响应，未触发真实扣费、向客户发送消息或部署生产。正式账号可用性、费用及模型回复质量未实测。仅在基线 33 项迁移的隔离库单独运行 `tests/ai-management-upgrade.ts`，迁移后运行 `tests/ai-management.test.ts` 与 `tests/assistant-measures.test.ts`。Chrome UI 脚本 `scripts/ai-management-ui.mjs` 要求本机隔离应用、合成登录账号、空密钥、全部场景停用、`CONFIRM_LOCAL_UI_TEST=true` 及 `TEST_SCREENSHOTS`，可设 `TEST_UI_PORT`、`PLAYWRIGHT_MODULE`、`TEST_CHROME`。
 
 旧制品切换演练使用 `scripts/ai-management-rollback.mjs`。该脚本限指定本机 muyuan_upgrade_test 升级库、空模型密钥、已有 33 迁移基线的本机构建。登录只读取合成客户；结束后须再执行 `scripts/assistant-upgrade-check.mjs check` 核对版本、预算、幂等记录与客户数。
+
+## V4.1 翻译与连通性排查
+
+「已配置密钥」只检查服务端配置。「所选组合测试通过」绑定服务商、密钥、端点、模型及推理强度。请先查看同一时间、同一场景的调用记录。连通性测试使用合成样例，可能计费，测试组合可以与已发布的入站翻译组合不同。不要通过反复点击来诊断。旧日志中的 `PROVIDER` 只表示上游失败或未返回预期的状态，不能直接推断为密钥过期或预算不足。
+
+OpenAI Responses 的 JSON 模式使用两条输入消息。开发者消息包含输出格式与任务要求，用户消息只含处理过的业务输入。单次请求不自动重试，也不改投其他模型。新记录仅保存允许的错误分类，按提示核对服务商权限、参数、上游计费或限流。旧记录、原始聊天和「待核对」预占保持不变。已缓存的翻译失败需在确认服务恢复及费用授权后，按消息单独点击「重试翻译」。重试会调用当前服务，不会把译文发给客户。
