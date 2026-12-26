@@ -52,11 +52,11 @@ export function QuoteListView({ data, isAdmin, timezone }: { data: QuoteList; is
           {data.rows.map(row => (
             <tr key={row.id}>
               <td>
-                <Link href={`/products/quotes/${row.id}`}><strong>{row.quoteNumber}</strong></Link>
+                <Link prefetch={false} href={`/products/quotes/${row.id}`}><strong>{row.quoteNumber}</strong></Link>
                 <small>{row.itemized ? `${LANGUAGE_NAMES[row.language as QuoteLanguage] ?? row.language} · ${row.creatorName}` : '旧版单行报价'}</small>
               </td>
               <td>
-                <Link href={`/customers/${row.customer.id}`}>{row.customer.name}</Link>
+                <Link prefetch={false} href={`/customers/${row.customer.id}`}>{row.customer.name}</Link>
                 <small>{[row.customer.companyName, row.customer.country].filter(Boolean).join(' · ') || '—'}</small>
               </td>
               <td>{row.product}<small>{row.quantity} 件{row.itemized ? ` · ${row.itemCount} 个规格` : ''}</small></td>

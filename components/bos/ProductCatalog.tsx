@@ -188,7 +188,7 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
               {data.products.map(product => (
                 <tr key={product.id}>
                   <td>
-                    <Link href={`/products/${product.id}${data.query.lang === 'en' ? '?lang=en' : ''}`} className="bos-product-thumb">
+                    <Link prefetch={false} href={`/products/${product.id}${data.query.lang === 'en' ? '?lang=en' : ''}`} className="bos-product-thumb">
                       {product.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
@@ -205,7 +205,7 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
                     </Link>
                   </td>
                   <td>
-                    <Link href={`/products/${product.id}${data.query.lang === 'en' ? '?lang=en' : ''}`}>
+                    <Link prefetch={false} href={`/products/${product.id}${data.query.lang === 'en' ? '?lang=en' : ''}`}>
                       <strong>{product.model}</strong>
                       <small>{product.lengthLabel || product.name}</small>
                     </Link>
