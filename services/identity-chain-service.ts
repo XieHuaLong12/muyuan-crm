@@ -2,7 +2,7 @@ import {visibleWaHistory} from './wa-metric-visibility';
 import {visibleLegacyFollowUps,legacyWaRows} from './wa-legacy-visibility';
 import {allowedUnmatched,allowedWaMessages,allowedWaContacts} from './wa-visibility';
 import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
-import {socialEvidence} from './crm-touch-service';
+import {socialEvidence,visibleClickRooms} from './crm-touch-service';
 import { frozenAdOwner } from './ad-owner-service';
 import { socialThreadScope } from './social-policy';
 import { adAccountKey,adAccountAliases } from '@/lib/ad-account';
@@ -43,7 +43,7 @@ export async function adIdentityChain(input:unknown,user:Actor){
     return typeof ref==='string' ? [ref] : [];
   });
   // Apply the account filter before the per-customer limit. Never return the full private lock.
-  const [orders, sources] = await Promise.all([
+  const [orders, sources,clicks] = await Promise.all([
     db.order.findMany({
       where:{customerId:{in:customerIds},customer:scope(user),status:{not:'CANCELLED'},attribution:{status:'ATTRIBUTED',adId:q.adId}},
       orderBy:[{orderDate:'desc'},{id:'desc'}],take:10001,
@@ -54,6 +54,7 @@ export async function adIdentityChain(input:unknown,user:Actor){
       where:{id:{in:socialIds},direction:'INBOUND',deletedAt:null,thread:{AND:[socialThreadScope(user),{purgePending:false,asset:{purgePending:false}}]}},
       select:{id:true,threadId:true,thread:{select:{assetId:true,visitor:{select:{customerId:true}}}}},
     }) : [],
+    visibleClickRooms(user,leads),
   ]);
   if(orders.length>10000)throw new HttpError(400,'该广告在本页客户中超过 10000 笔订单，请缩小账户或留资范围');
   const byKey=new Map(sources.map(m=>['social:'+identityKey(m.thread.assetId,m.threadId,m.id),m]));
@@ -63,12 +64,12 @@ export async function adIdentityChain(input:unknown,user:Actor){
   const safe=leads.map(lead=>{
     const m=byKey.get(lead.leadKey);
     const socialThreadId=(lead.source==='SOCIAL'&&m&&m.thread.visitor.customerId===lead.customerId)?m.threadId:null;
-    if (!lead.customer) return {...lead,socialThreadId:null,customer:null};
+    if (!lead.customer) return {...lead,socialThreadId:null,conversationId:null,customer:null};
     const {manualFields,purchaseType,demandFields,intelligence,...customer}=lead.customer;
     const account=q.accountId||adAccountKey(lead.accountId||'');
     const linked=evidence.filter(e=>e.customerId===customer.id && (account ? e.owner===account :
       e.owner!=='' && e.order.attribution?.lastLeadKey===lead.leadKey)).slice(0,50).map(e=>e.order);
-    return {...lead,socialThreadId,customer:{...customer,orders:linked,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
+    return {...lead,socialThreadId,conversationId:clicks.get(lead.leadKey)||null,customer:{...customer,orders:linked,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
   });
   return {query:q,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'同一客户可多次留资。报价按客户展示，订单按成交时锁定的广告和账户展示。缺少账户的留资只匹配订单锁定的同一条记录'};
 }

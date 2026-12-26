@@ -28,6 +28,7 @@ function waLabel(provider: string) {
     (
       {
         meta: 'Meta',
+        cloud_api: 'Meta Cloud API',
         whatsapp: 'WhatsApp',
         gupshup: 'Gupshup',
         web: '网页版',
@@ -46,9 +47,14 @@ export default async function Page({
 }) {
   const { user, boot } = await adminWorkspacePage();
   const { adId } = await params;
-  const search = await searchParams;
+  const raw = await searchParams;
+  const search = {
+    ...raw,
+    from: raw.from ?? raw.startDate,
+    to: raw.to ?? raw.endDate,
+  };
   const validId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,191}$/.test(value);
-  const hasBadAccount = search.accountId !== undefined && search.accountId !== '' && !validId(search.accountId);
+  const hasBadAccount = raw.accountId !== undefined && raw.accountId !== '' && !validId(raw.accountId);
   const hasBadDate =
     !!(search.from || search.to) &&
     (!adDate.safeParse(search.from).success || !adDate.safeParse(search.to).success || search.from! > search.to!);
@@ -58,8 +64,8 @@ export default async function Page({
         <EmptyState title="广告或日期范围无法识别" description="请从广告效果页重新选择账户、广告和日期。" />
       </BOSShell>
     );
-  const page = Number(search.page) || 1;
-  const accountId = search.accountId || undefined;
+  const page = Number(raw.page) || 1;
+  const accountId = raw.accountId || undefined;
   const range =
     adDate.safeParse(search.from).success && adDate.safeParse(search.to).success
       ? { from: search.from, to: search.to }
@@ -165,16 +171,24 @@ export default async function Page({
                 <Link className="bos-button" href={`/customers/${l.customer!.id}`}>
                   查看完整档案
                 </Link>
-                <Link
-                  className="bos-button bos-button-primary"
-                  href={
-                    l.socialThreadId
-                      ? '/messages?social=' + encodeURIComponent(l.socialThreadId)
-                      : '/messages?customer=' + encodeURIComponent(l.customer!.id)
-                  }
-                >
-                  打开会话
-                </Link>
+                {(l.source === 'SOCIAL' && !l.socialThreadId) || (l.source === 'CTWA' && !l.conversationId) ? (
+                  <span className="mu-ad-missing">原会话待核实</span>
+                ) : (
+                  <Link
+                    className="bos-button bos-button-primary"
+                    href={
+                      l.socialThreadId
+                        ? '/messages?social=' + encodeURIComponent(l.socialThreadId)
+                        : '/messages?' +
+                          new URLSearchParams({
+                            customer: l.customer!.id,
+                            ...(l.conversationId ? { conversation: l.conversationId } : {}),
+                          })
+                    }
+                  >
+                    打开会话
+                  </Link>
+                )}
                 <Link
                   className="bos-button"
                   href={'/products/quotes/new?customerId=' + encodeURIComponent(l.customer!.id)}

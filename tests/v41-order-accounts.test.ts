@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { identityKey } from '../lib/contact-identity';
 import { db } from '../lib/db';
 import { adIdentityChain } from '../services/identity-chain-service';
 import { adSource, frozenAdOwner } from '../services/ad-owner-service';
@@ -183,4 +184,92 @@ test('V4.1 X14/X15 · 同一客户同号广告的账户、币种、素材与订�
   assert.equal((await adIdentityChain({ adId, accountId: second }, admin)).leads[0].customer?.orders.length, 50);
   await db.adDimension.deleteMany({ where: { adId, accountId: first } });
   assert.deepEqual(await freezeOrderAttribution(db, a.order.id, customerId, new Date()), a.lock);
+});
+
+test('V4.1 G02/X05 · 广告点击必须打开收到原消息的业务号，撤回、串号、撤权后不能改选另一个待回复号码', async (t) => {
+  const admin = await db.user.findFirstOrThrow({ where: { role: 'ADMIN', isActive: true } });
+  const { id: customerId } = await db.customer.create({ data: { name: 'Test CTWA rooms', ownerId: admin.id } });
+  const adId = randomUUID(),
+    source = 'cloud_api',
+    messageId = randomUUID(),
+    providerAccountId = randomUUID();
+  const accounts = [providerAccountId, randomUUID()];
+  t.after(async () => {
+    await db.inboxBusinessPolicy.deleteMany({ where: { provider: source, accountId: { in: accounts } } });
+    await deleteTestCustomers({ where: { id: customerId } });
+  });
+  const at = new Date();
+  const rooms = [];
+  for (const [i, accountId] of accounts.entries()) {
+    const room = await db.whatsAppConversation.create({
+      data: {
+        identityKey: identityKey('room', accountId),
+        externalId: randomUUID(),
+        lastMessageAt: new Date(+at + i * 3000),
+        contact: {
+          create: {
+            customerId,
+            status: 'MATCHED',
+            provider: source,
+            accountId,
+            peerId: customerId,
+            identityKey: identityKey('peer', accountId),
+          },
+        },
+      },
+    });
+    rooms.push(room.id);
+    await db.whatsAppMessage.create({
+      data: {
+        customerId,
+        conversationId: room.id,
+        providerAccountId: accountId,
+        source,
+        sourceMessageId: messageId,
+        direction: 'INBOUND',
+        status: 'RECEIVED',
+        sentAt: new Date(+at + i * 3000),
+        content: 'original private text',
+        raw: '{}',
+      },
+    });
+  }
+  const lead = await recordCtwaAttribution(db, {
+    provider: source,
+    accountId: providerAccountId,
+    messageId,
+    customerId,
+    phoneRaw: '',
+    phoneE164: null,
+    at,
+    referral: { source_type: 'ad', source_id: adId, ctwa_clid: 'secret-click' },
+    status: 'MATCHED',
+  });
+  const read = async () => await adIdentityChain({ adId }, admin);
+  const trace = await read();
+  assert.equal(trace.leads[0].conversationId, rooms[0]);
+  assert.doesNotMatch(JSON.stringify(trace), /secret-click|original private text/);
+  const where = { customerId, conversationId: rooms[0] };
+  await db.whatsAppMessage.updateMany({ where, data: { providerAccountId: accounts[1] } });
+  assert.equal((await read()).leads[0]?.conversationId ?? null, null);
+  await db.whatsAppMessage.updateMany({ where, data: { providerAccountId, status: 'REVOKED' } });
+  assert.equal((await read()).total, 0);
+  await db.whatsAppMessage.updateMany({ where, data: { status: 'RECEIVED' } });
+  assert.equal((await read()).leads[0].conversationId, rooms[0]);
+  await db.inboxBusinessPolicy.create({
+    data: {
+      key: identityKey('policy', providerAccountId),
+      provider: source,
+      accountId: providerAccountId,
+      brand: 'Fixture',
+      alias: 'Blocked',
+      mode: 'REVOKED',
+      updatedBy: admin.id,
+    },
+  });
+  assert.equal((await read()).total, 0);
+  assert.equal(
+    (await db.customerLeadAttribution.findUniqueOrThrow({ where: { id: lead.id } })).customerId,
+    customerId,
+  );
 });

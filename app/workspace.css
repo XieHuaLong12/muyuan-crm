@@ -996,3 +996,12 @@ body {
     text-align: center;
   }
 }
+
+.bos.muyuan .mu-ad-missing {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--mu-subtle);
+  font-size: 12px;
+  text-align: center;
+}
