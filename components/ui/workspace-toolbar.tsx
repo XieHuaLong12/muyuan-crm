@@ -80,7 +80,9 @@ export function WorkspaceToolbar({boot,path,feed,error,onAssistant}:{boot:Bootst
         <header>{mode==='search'?<><Search size={18}/><input ref={input} type="search" aria-label="输入搜索内容" placeholder="客户、公司、号码后四位、广告、常用回复…" autoComplete="off" maxLength={80} value={q}
           onChange={e=>{setQ(e.target.value);showHits([]);select(0);}} onCompositionStart={()=>compose(true)} onCompositionEnd={()=>compose(false)}
           onKeyDown={e=>{
-            if(e.nativeEvent.isComposing||composing||!links.length)return;
+            if(e.nativeEvent.isComposing||composing)return;
+            if(e.key==='Escape'){e.preventDefault();dialog.current?.close();return;}
+            if(!links.length)return;
             if(e.key==='Enter'){e.preventDefault();dialog.current?.querySelector<HTMLElement>('[data-active=true]')?.click();}
             if(e.key==='ArrowUp'||e.key==='ArrowDown'){
               e.preventDefault();select((links.length+index+(e.key==='ArrowDown'?1:-1))%links.length);

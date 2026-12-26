@@ -1,0 +1,156 @@
+/* The same hit area applies to legacy documents, body portals and all live tools.
+ * Leave printed documents and their scale previews at the original dimensions. */
+.bos.muyuan .bos-live-toast:not(.is-urgent) {
+  border-left-color: var(--mu-action);
+}
+.bos.muyuan .bos-live-toast button {
+  color: var(--mu-subtle);
+}
+@media screen and (max-width: 767px) {
+  body:has(.bos.muyuan)
+    :is(.bos.muyuan, .dialog-content, [role='dialog'])
+    :is(
+      button,
+      a[href],
+      select,
+      summary,
+      input:not([type='hidden'], [type='checkbox'], [type='radio'], [type='range'], [type='color']),
+      textarea
+    ):not(.bos-quote-scale *, .bos-quote-paper *, .bos-chat-resize, .ma-drag, .iw-note-hit, .iw-pin) {
+    min-height: 44px;
+    min-width: 44px;
+    box-sizing: border-box;
+  }
+  body:has(.bos.muyuan)
+    :is(.bos.muyuan, .dialog-content, [role='dialog'])
+    label:has(input:is([type='checkbox'], [type='radio'])) {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .bos.muyuan
+    .bos-main
+    :is(
+      td,
+      dd,
+      p,
+      li,
+      span,
+      h2,
+      small,
+      article,
+      header,
+      nav,
+      .bos-card,
+      .bos-team-page,
+      .em-row-actions,
+      .sales-intake-bar
+    )
+    a[href]:not(.bos-quote-paper *, .mi-thread-item, .v-person, .bos-history-conversation, .bos-button) {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .bos.muyuan
+    .bos-main
+    :is(
+      .bos-text-link,
+      .mr-link,
+      .bos-product-tree a,
+      .bos-tree-group a,
+      .mr-pager a,
+      .em-pager a,
+      .bos-history-record-actions a,
+      .sales-intake-bar a,
+      .mr-warning a,
+      .mr-action-row a,
+      .mr-footnote a,
+      .identity-more summary
+    ) {
+    display: inline-flex;
+    align-items: center;
+  }
+  .bos.muyuan .bos-main summary {
+    padding-block: 9px;
+  }
+  .bos.muyuan .mu-crumb {
+    gap: 0;
+    white-space: nowrap;
+  }
+  .bos.muyuan .mu-crumb a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .bos.muyuan .bos-topbar .mu-crumb .mu-home {
+    margin-left: -6px;
+  }
+  .bos.muyuan .bos-topbar .mu-isolated {
+    padding-inline: 5px;
+    margin-right: 1px;
+    white-space: nowrap;
+  }
+  .bos.muyuan .bos-section-tabs a {
+    justify-content: center;
+  }
+  .bos.muyuan .bos-live-toast {
+    align-items: center;
+    padding: 6px 3px 6px 12px;
+  }
+  .bos.muyuan .bos-live-toast button {
+    display: grid;
+    place-items: center;
+  }
+  .bos.muyuan:has(.mi-selected) .bos-live-toasts {
+    top: calc(52px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+  .bos.muyuan .bos-live-toast a {
+    align-content: center;
+  }
+  .bos.muyuan .iw-search,
+  .bos.muyuan .bos-history-search {
+    height: auto;
+    min-height: 44px;
+  }
+  .bos.muyuan .mi-room .mi-log .mi-message-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 2px 4px;
+  }
+  .bos.muyuan
+    .bos-main
+    :is(.bos-team-filter, .bos-order-dates, .sales-intake-bar, .inline-form, .em-row-actions, .bos-quote-adjust) {
+    flex-wrap: wrap;
+  }
+  .bos.muyuan .bos-main .bos-quote-adjust button {
+    flex-shrink: 0;
+  }
+  .bos.muyuan .bos-main :is(.mr-tabs, .mr-flex, .em-chips, .bos-quote-action-row) :is(a, button) {
+    flex-shrink: 0;
+  }
+  .bos.muyuan .bos-main td a.v-person {
+    min-height: 44px;
+    align-items: center;
+  }
+  .bos.muyuan .bos-main details > summary:focus-visible {
+    outline-offset: -2px;
+  }
+  .bos.muyuan .bos-main .sales-intake-bar :is(a, button) {
+    align-items: center;
+  }
+}
+@media screen and (max-width: 359px) {
+  .bos.muyuan .bos-topbar .mu-crumb a:not(.mu-home) {
+    max-width: 4em;
+    font-size: 13px;
+    overflow: hidden;
+    justify-content: flex-start;
+  }
+  .bos.muyuan .bos-topbar .mu-isolated {
+    letter-spacing: -0.4px;
+  }
+}

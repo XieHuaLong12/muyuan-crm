@@ -20,6 +20,7 @@ import './crm-ad-quality.css';
 import './crm-today.css';
 import './workspace.css';
 import './inbox.css';
+import './crm-touch.css';
 // app/manifest.ts, app/icon.png and app/apple-icon.png make the CRM installable as a phone app; older iPhones also need the apple tag.
 export const metadata:Metadata={title:'木远 CRM · 家具外贸销售管理',description:'海外询盘、客户跟进与销售管理',applicationName:'木远 CRM',appleWebApp:{capable:true,title:'木远 CRM',statusBarStyle:'default'},other:{'apple-mobile-web-app-capable':'yes'}};
 // viewport-fit=cover lets the phone's bottom bar reach the screen edge and pad itself by the home-indicator inset (app/mobile-shell.css).
