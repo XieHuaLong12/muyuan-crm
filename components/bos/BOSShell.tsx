@@ -5,6 +5,8 @@ import dynamic from 'next/dynamic';
 import { usePathname, useSearchParams } from 'next/navigation';
 import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
+import { REPORT_ASSISTANT_EVENT, type ReportAssistantContext } from '@/components/assistant/report-context';
+import { analysisTabHref, type ReportDates } from '@/lib/report-links';
 import { activeWorkspace } from '@/lib/role-workspace';
 import { loginHref } from '@/lib/workspace-return';
 import { SalesHistory } from '@/components/sales-history';
@@ -15,8 +17,8 @@ import { LiveNotifications } from '@/components/live-notifications';
 const AssistantHost = dynamic(() => import('@/components/assistant/assistant-host').then((m) => m.AssistantHost), {
   ssr: false,
 });
-const PERIOD_PARAMS = ['range', 'startDate', 'endDate', 'timezone', 'tz', 'period', 'window', 'from', 'to'];
-function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
+const PERIOD_PARAMS = ['range', 'preset', 'startDate', 'endDate', 'timezone', 'tz', 'period', 'window', 'from', 'to'];
+function SectionTabs({ path, boot, reportDates }: { path: string; boot: Bootstrap; reportDates?: ReportDates }) {
   const params = useSearchParams(),
     active = activeWorkspace(path, boot.user.role);
   const current = active?.tab?.href;
@@ -40,9 +42,9 @@ function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
         <Link
           key={tab.href}
           prefetch={false}
-          href={tab.href + (period ? '?' + period : '')}
+          href={active.section.keepPeriod ? analysisTabHref(path, tab.href, new URLSearchParams(path === '/command-center' ? params.toString() : period), reportDates) : tab.href}
           aria-current={
-            current === tab.href || (active.tab?.hidden && path.startsWith(tab.href + '/')) ? 'page' : undefined
+            current === tab.href || (active.tab?.hidden && tab.href !== '/command-center' && path.startsWith(tab.href + '/')) ? 'page' : undefined
           }
         >
           {tab.label}
@@ -52,17 +54,28 @@ function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
   );
 }
 
-export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
+export function BOSShell({ boot, children, reportDates }: { boot: Bootstrap; children: React.ReactNode; reportDates?:ReportDates }) {
   return (
-    <SessionShell key={boot.user.id + ':' + boot.user.role} boot={boot}>
+    <SessionShell key={boot.user.id + ':' + boot.user.role} boot={boot} reportDates={reportDates}>
       {children}
     </SessionShell>
   );
 }
 
-function SessionShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
+function SessionShell({ boot, children, reportDates }: { boot: Bootstrap; children: React.ReactNode; reportDates?:ReportDates }) {
   const path = usePathname();
   const [panel, setPanel] = useState('');
+  const [report,setReport]=useState<ReportAssistantContext|null>(null);
+  useEffect(()=>{
+    if (path!=='/command-center'||boot.user.role!=='ADMIN'||!boot.assistant?.enabled) return;
+    const listener=(e:Event)=>{
+      const detail=(e as CustomEvent<ReportAssistantContext|null>).detail;
+      setReport(detail);
+      setPanel(detail?path:'');
+    };
+    window.addEventListener(REPORT_ASSISTANT_EVENT,listener);
+    return ()=>window.removeEventListener(REPORT_ASSISTANT_EVENT,listener);
+  },[path,boot.assistant?.enabled,boot.user.role]);
   const [feed, setFeed] = useState<NotificationFeed>();
   const [error, setError] = useState('');
   const actor = boot.user.id;
@@ -146,8 +159,8 @@ function SessionShell({ boot, children }: { boot: Bootstrap; children: React.Rea
       <SalesHistory actor={actor} />
       <Sidebar name={boot.user.name} role={boot.user.role} badges={badges} />
       <div className="bos-main-frame">
-        <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error} onAssistant={() => setPanel(path)} />
-        <SectionTabs path={path} boot={boot} />
+        <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error} onAssistant={() => {setReport(null); setPanel(path);}} />
+        <SectionTabs path={path} boot={boot} reportDates={reportDates} />
         <div className="bos-live-tray">
           <LiveNotifications userId={actor} items={feed?.items} />
         </div>
@@ -159,10 +172,12 @@ function SessionShell({ boot, children }: { boot: Bootstrap; children: React.Rea
       <MobileNav name={boot.user.name} role={boot.user.role} badges={badges} />
       {boot.assistant?.enabled && panel === path && path !== '/assistant' && (
         <AssistantHost
-          key={actor}
+          key={actor+':'+(report?.reportId||'')}
+          report={report??undefined}
           boot={boot}
           onDismiss={() => {
             setPanel('');
+            setReport(null);
             document.querySelector<HTMLButtonElement>('.mu-command-trigger')?.focus();
           }}
         />

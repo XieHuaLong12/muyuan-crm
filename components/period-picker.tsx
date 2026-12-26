@@ -1,3 +1,4 @@
+import { ReportPicker,type PickerProps } from './bos-v2/report-controls';
 import Link from 'next/link';
 import { CalendarDays } from 'lucide-react';
 
@@ -8,7 +9,9 @@ const OPTIONS = [{ key: 'today', label: '今天' }, { key: 'week', label: '本�
  * reads the same `range` / `startDate` / `endDate` parameters, and the section tabs carry them along, so switching
  * pages keeps the period. `keep` holds a page's other filters.
  */
-export function PeriodPicker({ basePath, selected, keep = {} }: { basePath: string; selected: { range: string; startKey: string; endKey: string }; keep?: Record<string, string> }) {
+export function PeriodPicker(props: {report:PickerProps} | { basePath: string; selected: { range: string; startKey: string; endKey: string }; keep?: Record<string, string> }) {
+  if('report' in props)return <ReportPicker {...props.report}/>;
+  const {basePath,selected,keep={}}=props;
   const href = (range: string) => `${basePath}?${new URLSearchParams({ ...keep, range })}`;
   return (
     <div className="cockpit-filter" role="group" aria-label="时间筛选">

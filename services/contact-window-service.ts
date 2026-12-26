@@ -1,5 +1,5 @@
 import { allowedWaMessages } from './wa-visibility';
-import { visibleWaHistory } from './wa-metric-visibility';
+import { readableHistoryMessages, visibleWaHistory } from './wa-metric-visibility';
 import { socialEvidence } from './crm-touch-service';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
@@ -54,11 +54,19 @@ export function assetGaps(asset: { evidence: unknown; gapSince: Date | null }, n
   return gaps;
 }
 
-export async function loadContactEvents(user: Actor, ids: string[], now: Date) {
-  const [allowed, history] = await Promise.all([allowedWaMessages(), visibleWaHistory()]);
+export async function loadContactEvents(
+  user: Actor, ids: string[], now: Date, report?: { since: Date; restricted: Set<string> },
+) {
+  // A report page only needs contacts after acquisition. Keep mixed-history reviews
+  // out of the batch, and discard detached WA messages as well as withdrawn rows.
+  const [allowed, history] = await Promise.all([
+    report ? readableHistoryMessages(db, ids) : allowedWaMessages(),
+    report ? { id: { notIn: [...report.restricted] } } : visibleWaHistory(),
+  ]);
+  const dates = { ...(report ? { gte: report.since } : {}), lte: now };
   const [wa, reviews, social, forms] = await Promise.all([
     db.whatsAppMessage.findMany({
-      where: { ...allowed, customerId: { in: ids }, sentAt: { lte: now }, direction: { in: ['INBOUND', 'OUTBOUND'] } },
+      where: { ...allowed, customerId: { in: ids }, sentAt: dates, direction: { in: ['INBOUND', 'OUTBOUND'] } },
       select: {
         id: true,
         customerId: true,
@@ -82,7 +90,7 @@ export async function loadContactEvents(user: Actor, ids: string[], now: Date) {
       orderBy: [{ customerId: 'asc' }, { sentAt: 'asc' }, { id: 'asc' }],
     }),
     db.outreachReply.findMany({
-      where: { customerId: { in: ids }, customer: history, receivedAt: { lte: now } },
+      where: { customerId: { in: ids }, customer: history, receivedAt: dates },
       select: { groupKey: true, quality: true, judgeStatus: true, judgedBy: true, needsHuman: true, humanEdited: true },
     }),
     db.socialThread.findMany({
@@ -93,7 +101,7 @@ export async function loadContactEvents(user: Actor, ids: string[], now: Date) {
         visitor: { select: { customerId: true } },
         asset: { select: { platform: true, name: true, gapSince: true, evidence: true } },
         messages: {
-          where: { deletedAt: null, sentAt: { lte: now } },
+          where: { deletedAt: null, sentAt: dates },
           select: {
             id: true,
             externalId: true,
@@ -115,7 +123,7 @@ export async function loadContactEvents(user: Actor, ids: string[], now: Date) {
         customerId: { in: ids },
         source: { not: 'SOCIAL' },
         status: 'MATCHED',
-        occurredAt: { lte: now },
+        occurredAt: dates,
         formId: { not: null },
       },
       select: { customerId: true, occurredAt: true, platform: true, formId: true },

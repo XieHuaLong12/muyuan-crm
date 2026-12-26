@@ -33,12 +33,13 @@ function Pinned({id}:{id:string}) {
     <Typography variant="caption">快照 · {dateTimeText(art.asOf,art.timezone)} <Button onClick={()=>void refresh()} disabled={working}>刷新数据</Button></Typography>
   </Card>;
 }
-export function PinnedCharts(){
+export function PinnedCharts({empty}:{empty?:string}={}){
+  const [feedback,show]=useState("正在读取收藏…");
   const [list,setList]=useState<Summary[]>([]);
   useEffect(()=>{
     let current=true;
-    api<{items:Summary[]}>('assistant/views').then(r=>{if(current)setList(r.items);}).catch(()=>{if(current)setList([]);});
+    api<{items:Summary[]}>('assistant/views').then(r=>{if(current){setList(r.items);show(empty??"");}}).catch(()=>{if(current){setList([]);show("收藏暂不可用，请稍后重试");}});
     return ()=>{current=false;};
-  },[]);
-  return list.length?<div className="aw-pinned"><Typography as="h2" variant="heading">我的 AI 图表</Typography>{list.map(a=><Pinned id={a.id} key={a.id}/>)}</div>:null;
+  },[empty]);
+  return list.length?<div className="aw-pinned"><Typography as="h2" variant="heading">我的 AI 图表</Typography>{list.map(a=><Pinned id={a.id} key={a.id}/>)}</div>:empty?<p>{feedback}</p>:null;
 }

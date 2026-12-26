@@ -1,6 +1,6 @@
 /** Shell, search, deep links, install shortcuts and the phone bar share this registry.
  * Never rely on hiding a route here for authorization. Each loader and service still checks its scope. */
-export const workspaceHome = (role: string) => (role === 'ADMIN' || role === 'SALES' ? '/workbench' : '/sales');
+export const workspaceHome = (role: string) => (role === 'ADMIN' ? '/command-center' : role === 'SALES' ? '/workbench' : '/sales');
 export type NavIcon = 'today' | 'messages' | 'customers' | 'growth' | 'analytics' | 'expenses' | 'settings' | 'tools';
 export type NavTab = { href: string; label: string; match?: readonly string[]; hidden?: boolean; admin?: boolean };
 export type NavSection = {
@@ -66,11 +66,12 @@ const pages: readonly NavSection[] = [
     ],
   },
   {
-    href: '/command-center/customers',
+    href: '/command-center',
     label: '分析',
     icon: 'analytics',
     keepPeriod: true,
     tabs: [
+      { href: '/command-center', label: '经营总览', admin: true },
       { href: '/command-center/customers', label: '客户', admin: true },
       { href: '/analytics/ads', label: '广告', admin: true },
       {
@@ -115,7 +116,6 @@ const pages: readonly NavSection[] = [
       { href: '/team', label: '团队', admin: true },
       { href: '/targets', label: '目标', admin: true },
       { href: '/products/margin', label: '利润', admin: true },
-      { href: '/command-center', label: '经营总览', admin: true },
       { href: '/communication/history', label: '历史沟通', admin: true },
     ],
   },
@@ -175,7 +175,7 @@ export function workspaceCommands(role: string, aiManagement = false) {
     unique.set(section.href, section.label);
     for (const tab of section.tabs ?? []) {
       if (tab.href === '/settings/ai' && !aiManagement) continue;
-      const label = section.icon === 'analytics' ? tab.label + '分析' : tab.label;
+      const label = section.icon === 'analytics' && tab.href !== '/command-center' ? tab.label + '分析' : tab.label;
       unique.set(tab.href, tab.href === section.href && section.icon !== 'analytics' ? section.label : label);
     }
   }

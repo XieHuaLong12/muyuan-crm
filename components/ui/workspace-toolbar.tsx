@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Bell, ChevronRight, Plus, Search, X } from 'lucide-react';
-import { activeWorkspace, creationActions, workspaceCommands } from '@/lib/role-workspace';
+import { workspaceHome, activeWorkspace, creationActions, workspaceCommands } from '@/lib/role-workspace';
 import type { Bootstrap } from '@/lib/types';
 import type { NotificationFeed } from '@/services/notification-service';
 import type { WorkspaceHit } from '@/services/workspace-search-service';
@@ -120,7 +120,7 @@ export function WorkspaceToolbar({
   return (
     <header className="bos-topbar">
       <div className="mu-crumb">
-        <Link className="mu-home" href="/workbench" aria-label="木远 CRM">
+        <Link className="mu-home" href={workspaceHome(role)} aria-label="木远 CRM">
           <BrandMark />
         </Link>
         {parent && <Link href={parent.href}>{parent.label}</Link>}

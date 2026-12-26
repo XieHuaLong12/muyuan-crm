@@ -23,7 +23,7 @@ function pageRoutes(dir=fileURLToPath(new URL('../app', import.meta.url)),prefix
 const isPage=(path:string)=>pageRoutes().some(route=>route.test(path));
 
 test('the sidebar is short: related pages are tabs of one section',()=>{
-  assert.equal(workspaceHome('SALES'),'/workbench');assert.equal(workspaceHome('ADMIN'),'/workbench');
+  assert.equal(workspaceHome('SALES'),'/workbench');assert.equal(workspaceHome('ADMIN'),'/command-center');
   assert.deepEqual(workspaceNavigation('SALES').map(item=>item.label),['今日','收件箱','客户','分析']);
   assert.deepEqual(workspaceNavigation('ADMIN').map(item=>item.label),['今日','收件箱','客户','获客','分析','记账']);
   const salesPaths=workspaceNavigation('SALES').flatMap(item=>[item.href,...(item.tabs??[]).map(tab=>tab.href)]);
@@ -44,7 +44,7 @@ test('the sidebar is short: related pages are tabs of one section',()=>{
 });
 
 test('the phone bar shows four sections and keeps every other one behind 更多',()=>{
-  assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/command-center/customers']]);
+  assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/command-center']]);
   assert.deepEqual(phoneNavigation('SALES').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/outreach']]);
   assert.deepEqual(phoneNavigation('ADMIN').more.map(section=>section.label),['获客','记账']);
   assert.deepEqual(phoneNavigation('SALES').more.map(section=>section.label),[]);
@@ -52,7 +52,8 @@ test('the phone bar shows four sections and keeps every other one behind 更多'
     const {bar,more}=phoneNavigation(role);
     // Nothing is lost or shown twice: bar and 更多 together are exactly the sidebar.
     assert.deepEqual([...bar.map(item=>item.section.href),...more.map(section=>section.href)].sort(),workspaceNavigation(role).map(section=>section.href).sort());
-    assert.equal(bar[0].section.href,workspaceHome(role));
+    assert.equal(bar[0].section.href,'/workbench');
+    assert.equal(bar[role==='ADMIN'?3:0].section.href,workspaceHome(role));
     // The live counts (today's work, the assignment pool, unread messages) stay one tap away.
     for(const section of more)assert.equal(section.badge,undefined,section.label);
   }
@@ -85,7 +86,7 @@ test('detail pages and tools highlight the section they belong to',()=>{
   assert.deepEqual(at('/communication/whatsapp-sync','ADMIN'),['获客','历史同步']);
   assert.deepEqual(at('/settings/integrations/whatsapp','ADMIN'),['设置','WhatsApp 业务号']);
   assert.deepEqual(at('/admin/integration-debug','ADMIN'),['设置','接入诊断']);
-  assert.deepEqual(at('/command-center/analysis','ADMIN'),['工具','经营总览']);
+  assert.deepEqual(at('/command-center/analysis','ADMIN'),['分析','经营总览']);
   assert.deepEqual(at('/command-center/customers','ADMIN'),['分析','客户']);
   assert.deepEqual(at('/command-center/messages','ADMIN'),['分析','消息与时段']);
   assert.equal(activeWorkspaceLink('/growth/intake','ADMIN'),'/growth/intake');
@@ -119,9 +120,10 @@ test('versioned sessions reject tampering and invalid expiry; legacy version zer
 test('V4.1 X01/X02 all tools are scoped and their deep links retain a single parent',()=>{
   const sales=workspaceCommands('SALES',false),admin=workspaceCommands('ADMIN',true);
   for(const cmd of [...sales,...admin]){
-    assert.ok(!/^\/(team|targets|ideas|sales\/performance|command-center$)/.test(cmd.href));
+    assert.ok(!/^\/(team|targets|ideas|sales\/performance)/.test(cmd.href));
     assert.ok(isPage(cmd.href.split('?')[0]),cmd.href);
   }
+  assert.deepEqual(admin.filter(c=>c.href==='/command-center'),[{href:'/command-center',label:'经营总览'}]);
   assert.ok(!sales.some(item=>/^\/(expenses|analytics|growth|settings|command-center)/.test(item.href)));
   for(const href of ['/expenses','/growth/intake','/settings/ai','/settings/channels','/analytics/ads'])assert.ok(admin.some(c=>c.href===href));
   for(const href of ['/expenses','/team','/admin/integration-debug','/products/quotes/settings','/analytics/ads/test','/settings/channels'])assert.equal(activeWorkspace(href,'SALES'),null);

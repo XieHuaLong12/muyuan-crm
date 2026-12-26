@@ -1,6 +1,5 @@
 'use client';
-import { workspaceReturn } from '@/lib/workspace-return';
-import { workspaceHome } from '@/lib/role-workspace';
+import { loginDestination } from '@/lib/report-links';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { ArrowRight } from 'lucide-react';
@@ -31,7 +30,7 @@ export default function Login() {
               }
             } catch { /* Storage restrictions must not cancel a successful login. */ }
             const next = new URL(location.href).searchParams.get('next') || '';
-            const destination = workspaceReturn(next) || workspaceHome(user.role);
+            const destination = loginDestination(user.role, next);
             window.location.replace(destination);
           } catch (e) {
             setError((e as Error).message);
