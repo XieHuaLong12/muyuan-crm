@@ -71,7 +71,7 @@ export async function salesActivity(user:Actor,input:unknown){
         add(l.occurredAt?'lead':'unknown',l.id,l.occurredAt||l.createdAt,
           (manual?'人工标记':l.adId&&l.status==='MATCHED'?'广告触点':'来源待核对')+(!l.occurredAt?' · 记录时间':''),
           [l.platform,l.formName,l.campaignName,l.adsetName,l.adName||l.adId,manual?data?.description:''].filter(Boolean).join(' · ')||l.source,
-          user.role==='ADMIN'&&l.adId&&l.status==='MATCHED'?'/analytics/ads/'+encodeURIComponent(l.adId):'');
+          user.role==='ADMIN'&&l.adId&&l.status==='MATCHED'?'/analytics/ads/'+encodeURIComponent(l.adId)+(l.accountId?'?accountId='+encodeURIComponent(l.accountId):''):'');
       }
       for(const f of forms)add('form',f.id,f.occurredAt,'第 '+f.ordinal+' 次询盘',needs(f.values),
         customerHref+'?tab=records&submission='+encodeURIComponent(f.id)+'#submission-'+encodeURIComponent(f.id));

@@ -2,6 +2,7 @@
 import { useAssistantContext } from './assistant/context';
 import { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import {SalesReturn} from './sales-history';
 import { CrmPanel } from './crm-panel';
 import Link from 'next/link';
 import { IdentityTimeline } from '@/components/bos/IdentityTimeline';
@@ -33,6 +34,7 @@ export function CustomerDetail({ customer: c, boot, backHref, revision, onEdit, 
   const won=c.deals.length>0||c.stage==='WON';
   const canAnalyze=boot.aiScenes?.customer_intelligence??boot.deepseekConfigured;
   return (<>
+    <SalesReturn actor={boot.user.id} admin={admin} customerId={c.id}/>
     <Link className="back sales-return" href={backHref}>← 返回客户列表</Link>
     <CrmPanel key={c.id+initialTab+(params.get('submission')||'')} id={c.id}
       full admin={admin} tz={tz} revision={revision} initialTab={initialTab} onChanged={onChanged} onFollow={onFollow}

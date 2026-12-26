@@ -146,7 +146,7 @@ function EventDialog({row:r,tz,onClose,done,onImport}:{row:Row;tz:string;onClose
       {r.fields.map(f=><div className="v-kv" key={f.name}><span>{f.name}</span><div>{f.value}</div></div>)}
       {r.customerId&&<Link href={'/customers/'+r.customerId+'?tab=records'+(r.submissionId?'&submission='+r.submissionId+'#submission-'+r.submissionId:'')}>
         {r.submissionId?'原始表单与中文答案':'查看客户档案'} ↗</Link>}
-      {r.adId&&<Link href={'/analytics/ads/'+encodeURIComponent(r.adId)}>查看广告与素材 ↗</Link>}
+      {r.adId&&<Link href={'/analytics/ads/'+encodeURIComponent(r.adId)+(r.accountId?'?accountId='+encodeURIComponent(r.accountId):'')}>查看广告与素材 ↗</Link>}
       {r.accountId&&<Link href={'/analytics/ads/reconcile?tab=history&accountId='+encodeURIComponent(r.accountId)}>核对广告账户历史 ↗</Link>}
       {r.manual&&r.customerId&&<ManualSource tz={tz} original={r.manual} id={r.customerId} onChange={()=>done('人工标记已更正')}/>}
       {r.kind==='review'&&<button onClick={()=>{onClose();onImport();}}>在导入核对中处理</button>}

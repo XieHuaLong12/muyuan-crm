@@ -14,5 +14,6 @@ export default async function Page({searchParams}:{searchParams:Promise<Record<s
   if(error instanceof HttpError&&error.status===409&&query.edit)redirect(`/products/quotes/${encodeURIComponent(query.edit)}`);
   throw error;
  }
- return <BOSShell boot={boot}><QuoteBuilder key={query.edit||query.from||'new'} data={jsonForClient(data)}/></BOSShell>;
+ if(query.customerId&&!data.customer)notFound();
+ return <BOSShell boot={boot}><div className="sales-page sales-build"><QuoteBuilder actor={user.id} key={query.edit||query.from||'new'} data={jsonForClient(data)}/></div></BOSShell>;
 }

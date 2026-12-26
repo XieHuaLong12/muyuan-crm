@@ -28,20 +28,19 @@ export type OrderDetailData = {
   progress: { done: boolean[]; cancelled: boolean };
   customer: { id: string; name: string; companyName: string; country: string; city: string | null; whatsapp: string | null; email: string | null; phone: string | null; language: string | null };
   deal: { id: string; orderNumber: string; dealDate: string; currency: string; dealAmount: string; product: string | null; productModel: string | null; quantity: number | null } | null;
-  quotations: { id: string; quoteNumber: string; product: string; quantity: number; unitPrice: string; amount: string; itemized: boolean; currency: string; status: string; sentAt: string | null; createdAt: string }[];
+  quotations: { id: string;outcomeLabel:string; quoteNumber: string; product: string; quantity: number; unitPrice: string; amount: string; itemized: boolean; currency: string; status: string; sentAt: string | null; createdAt: string }[];
 };
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '—');
 
 export function OrderDetail({ data, timezone, admin = false }: { data: OrderDetailData; timezone: string; admin?: boolean }) {
-  const completed = data.progress.done.filter(Boolean).length;
   return (
     <>
       <Header
         eyebrow="订单"
         title={data.orderNo}
-        description={`${data.customer.name}${data.customer.country ? ` · ${data.customer.country}` : ''} · ${data.statusLabel} · 七段流程已完成 ${completed} / ${ORDER_STAGES.length}`}
-        actions={<>{admin && data.status !== 'CANCELLED' && <CancelOrderButton orderId={data.id} orderNo={data.orderNo} updatedAt={data.updatedAt} hasDeal={!!data.deal} />}<Link className="bos-button" href="/orders"><ArrowLeft size={15} />返回订单列表</Link></>}
+        description={`${data.customer.name}${data.customer.country ? ` · ${data.customer.country}` : ''} · ${data.statusLabel} · ${data.orderDate}`}
+        actions={<><Link className="bos-button" href={'/messages?customer='+encodeURIComponent(data.customer.id)}>查看会话</Link>{admin && data.status !== 'CANCELLED' && <CancelOrderButton orderId={data.id} orderNo={data.orderNo} updatedAt={data.updatedAt} hasDeal={!!data.deal} />}<Link className="bos-button" href="/orders"><ArrowLeft size={15} />返回订单列表</Link></>}
       />
 
       <div className="bos-detail-grid">
@@ -58,10 +57,10 @@ export function OrderDetail({ data, timezone, admin = false }: { data: OrderDeta
         </Card>
 
         <Card>
-          <div className="bos-section-title"><div><h2>订单信息</h2><p>金额统一以人民币展示</p></div></div>
+          <div className="bos-section-title"><div><h2>订单信息</h2><p>按原币与登记的人民币金额核对</p></div></div>
           <dl className="bos-detail-list">
-            <div><dt>订单金额</dt><dd className="bos-detail-amount">{rmb(data.amountRMB)}</dd></div>
-            <div><dt>付款方式</dt><dd>先付定金、发货前付清尾款</dd></div>
+            {data.sourceAmount&&<div><dt>原币金额</dt><dd className="bos-detail-amount">{data.currency} {data.sourceAmount}</dd></div>}
+            <div><dt>人民币金额</dt><dd>{rmb(data.amountRMB)}</dd></div>
             <div><dt>定金状态</dt><dd>{data.deposit}</dd></div>
             <div><dt>尾款状态</dt><dd>{data.balance}</dd></div>
             <div><dt>下单日期</dt><dd>{day(data.orderDate)}</dd></div>
@@ -81,6 +80,7 @@ export function OrderDetail({ data, timezone, admin = false }: { data: OrderDeta
       </div>
 
       <IdentityTimeline orderId={data.id} timezone={timezone}/>
+      <details className="sales-order-steps"><summary>原订单节点 · {data.statusLabel}</summary>
       <Card>
         <div className="bos-section-title">
           <div>
@@ -104,7 +104,7 @@ export function OrderDetail({ data, timezone, admin = false }: { data: OrderDeta
             ))}
           </ol>
         )}
-      </Card>
+      </Card></details>
 
       <Card>
         <div className="bos-section-title"><div><h2>报价记录</h2><p>该客户的历史报价，用于核对本单价格来源</p></div></div>
@@ -113,7 +113,7 @@ export function OrderDetail({ data, timezone, admin = false }: { data: OrderDeta
             {data.quotations.map(q => (
               <li key={q.id}>
                 <div>
-                  {q.itemized ? <Link href={`/products/quotes/${q.id}`}><strong>{q.quoteNumber}</strong></Link> : <strong>{q.quoteNumber}</strong>}
+                  <Link href={`/products/quotes/${q.id}`}><strong>{q.quoteNumber}</strong></Link> · {q.outcomeLabel}
                   <small>{q.product} · {q.quantity} 件 · {day(q.createdAt)}</small>
                 </div>
                 <span>{q.currency} {q.amount}</span>

@@ -1,5 +1,7 @@
 'use client';
 import Link from 'next/link';
+import {api} from '@/lib/client';
+import './sales-pages.css';
 import {usePathname,useSearchParams} from 'next/navigation';
 import {useEffect,useState} from 'react';
 import {ArrowLeft} from 'lucide-react';
@@ -80,7 +82,16 @@ export function SalesReturn({actor,admin,customerId,quoteId,orderId,productId}:{
   useEffect(()=>{
     const ids={customer:customerId,quote:quoteId,order:orderId,product:productId};
     const found=remembered(actor).filter(v=>!!v.id&&ids[v.type]===v.id&&(admin||!['ad','analytics'].includes(v.kind)));
-    setItems(found.filter((r,i)=>found.findIndex(v=>v.kind===r.kind)===i));
+    const unique=found.filter((r,i)=>found.findIndex(v=>v.kind===r.kind)===i).map(({kind,path,at,top})=>({kind,path,at,top}));
+    const history=unique.filter(r=>!['ad','chat','analytics'].includes(r.kind));
+    const origins=unique.filter(r=>['ad','chat','analytics'].includes(r.kind));
+    let active=true;
+    setItems(history);
+    if(customerId&&origins.length)void api<SalesLocation[]>('crm/sales-return','POST',{customerId,items:origins})
+      .then(valid=>{if(active)setItems([...valid,...history]);}).catch(()=>{/* keep only non-sensitive navigation */});
+    const timeout=window.setTimeout(()=>{if(active)setItems([]);},
+      Math.max(50,Math.min(1800000,...unique.map(r=>r.at+1800000-Date.now()))));
+    return ()=>{active=false;window.clearTimeout(timeout);};
   },[actor,admin,customerId,quoteId,orderId,productId]);
   if(!items.length)return null;
   return <nav className="sales-returns" aria-label="返回原位置">

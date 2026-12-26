@@ -8,5 +8,5 @@ export const dynamic = 'force-dynamic';
 export default async function Page() {
   const { user, boot } = await workspacePage();
   const rows = jsonForClient<MaterialRow[]>(await listMaterials());
-  return <BOSShell boot={boot}><Reveal delay={MOTION_DELAY.main}><MaterialLibrary initial={rows} isAdmin={user.role === 'ADMIN'} /></Reveal></BOSShell>;
+  return <BOSShell boot={boot}><div className="sales-page sales-materials"><Reveal delay={MOTION_DELAY.main}><MaterialLibrary initial={rows} isAdmin={user.role === 'ADMIN'} /></Reveal></div></BOSShell>;
 }

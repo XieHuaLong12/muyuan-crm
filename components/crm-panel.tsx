@@ -284,7 +284,7 @@ export function CrmPanel({
   const ad=(lead:(typeof leads)[number]|undefined)=>{
     if(!lead)return '暂无来源证据';
     const label=lead.adName||lead.adId||lead.formName||lead.platform||lead.source;
-    return admin&&lead.adId&&lead.status==='MATCHED'?<Link href={'/analytics/ads/'+encodeURIComponent(lead.adId)}>{label} ↗</Link>:label;
+    return admin&&lead.adId&&lead.status==='MATCHED'?<Link href={'/analytics/ads/'+encodeURIComponent(lead.adId)+(lead.accountId?'?accountId='+encodeURIComponent(lead.accountId):'')}>{label} ↗</Link>:label;
   };
   const latestNotes=recent.length?recent.map(f=><article key={f.id} className="v-event" dir="ltr">
     <small>{fmt(f.followUpAt)}</small><p dir="auto">{f.content}</p>

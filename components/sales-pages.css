@@ -1,0 +1,80 @@
+.sales-returns {display:flex;flex-wrap:wrap;align-items:center;gap:6px 15px;margin:0 0 10px;}
+.sales-returns a {display:inline-flex;align-items:center;gap:5px;min-height:30px;color:#574ac4;font-size:13px;text-decoration:none;font-weight:550;}
+.sales-returns a:hover {text-decoration:underline;}
+@media print {.sales-returns {display:none;}}
+
+/* Keep the printable quote template in its original branding. The surrounding
+   editor, decisions, order and catalog use the same controls as the CRM. */
+.sales-page {min-width:0;--sales-ink:#262639;--sales-accent:#5647c9;--sales-tint:#f1efff;--sales-stroke:#e4e5ee;}
+.muyuan .sales-page .bos-page-header {padding-inline:0;background:transparent;}
+.muyuan .sales-page .bos-quote-message,
+.muyuan .sales-page .bos-product-tree a[aria-current=page],
+.muyuan .sales-page .bos-quote-customer-chip {background:var(--sales-tint);color:var(--sales-ink);}
+.muyuan .sales-page .bos-quote-customer-chip small,
+.muyuan .sales-page .bos-quote-segment button {color:#5f6275;}
+.muyuan .sales-page .bos-quote-segment {background:#f2f3f8;}
+.muyuan .sales-page .bos-quote-segment button[aria-checked=true],
+.muyuan .sales-page .bos-product-tree a[aria-current=page],
+.muyuan .sales-page .bos-text-link,
+.muyuan .sales-page .bos-tabs :is([aria-current=page],[aria-selected=true],.is-active) {color:var(--sales-accent);border-color:var(--sales-accent);}
+.muyuan .sales-page .bos-button:disabled {cursor:not-allowed;opacity:.6;}
+.muyuan .sales-page :is(.bos-button,.bos-input,summary):focus-visible {outline:2px solid var(--sales-accent);outline-offset:3px;}
+.muyuan .sales-page .bos-quote-action-row {flex-wrap:wrap;}
+.muyuan .sales-page .bos-quote-actions .bos-quote-action-row+.bos-quote-action-row {padding-top:12px;margin-top:12px;border-top:1px solid var(--sales-stroke);}
+.muyuan .sales-catalog .bos-products-grid {grid-template-columns:clamp(180px,17vw,238px) minmax(0,1fr);}
+.muyuan .sales-catalog .bos-products-main {width:100%;min-width:0;}
+.muyuan .sales-catalog .bos-products-main .bos-table {min-width:760px;}
+.muyuan .sales-page .bos-product-tree a {color:#4d5063;}
+.muyuan .sales-page .bos-product-tree a:hover {background:#f7f6ff;}
+.sales-catalog-quality>summary,.sales-order-steps>summary {font-size:14px;font-weight:600;cursor:pointer;color:var(--sales-ink);padding:4px;}
+.sales-catalog-quality>summary span {font-size:12px;color:var(--sales-accent);margin-left:5px;}
+.sales-order-steps {margin:16px 0;background:#fff;border:1px solid var(--sales-stroke);border-radius:14px;}
+.sales-order-steps>summary {padding:16px 18px;}
+.sales-order-steps[open] {border-bottom:0;}
+.sales-order-steps .bos-card {border-radius:0 0 14px 14px;}
+.muyuan .sales-order .bos-detail-list dd {overflow-wrap:anywhere;}
+.muyuan .sales-page .bos-lead-filter,.sales-material-filters {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;}
+.sales-material-filters .bos-input {min-width:120px;width:auto;flex:1;}
+.sales-material-filters input.bos-input {flex:2;}
+.sales-material-filters span {color:#66697f;font-size:13px;}
+.muyuan .sales-materials .bos-table td {overflow-wrap:anywhere;white-space:normal;}
+.muyuan .sales-materials .bos-table a {color:var(--sales-accent);}
+@media(max-width:1100px){
+  .muyuan .sales-catalog .bos-products-grid {display:flex;flex-direction:column;gap:12px;}
+  .muyuan .sales-catalog .bos-products-aside {width:100%;min-width:0;gap:10px;}
+  .muyuan .sales-catalog .bos-products-aside h2,.muyuan .sales-catalog .bos-tree-root {display:none;}
+  .muyuan .sales-catalog .bos-products-aside .bos-card {padding:10px;}
+  .muyuan .sales-catalog .bos-product-tree,.muyuan .sales-catalog .bos-tree-group {display:flex;flex-wrap:wrap;gap:4px;margin:0;}
+  .muyuan .sales-catalog .bos-product-tree a {gap:4px;padding:8px;}
+  .muyuan .sales-catalog .bos-tree-group svg,.muyuan .sales-catalog .bos-tree-prefix {display:none;}
+}
+@media(max-width:760px){
+  .muyuan .sales-page .bos-page-header {padding-inline:0;gap:10px;}
+  .muyuan .sales-page .bos-eyebrow {display:none;}
+  .muyuan .sales-page .bos-lead-filter .bos-search {flex:1 1 130px;width:auto;min-width:0;}
+  .muyuan .sales-page .bos-lead-filter select {width:auto;flex:0 0 auto;}
+  .sales-material-filters input.bos-input {flex-basis:100%;}
+  .muyuan .sales-page .bos-quote-action-row .bos-button {white-space:normal;}
+  .muyuan .sales-page .bos-quote-savebar {flex-wrap:wrap;gap:8px;}
+  .muyuan .sales-page .bos-quote-savebar .bos-button {flex:1 1 145px;}
+  .muyuan .sales-page .bos-quote-savebar strong {overflow-wrap:anywhere;}
+  .muyuan :is(.sales-catalog,.sales-quotes,.sales-materials) .bos-table thead {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;}
+  .muyuan :is(.sales-catalog,.sales-quotes,.sales-materials) .bos-table,
+  .muyuan :is(.sales-catalog,.sales-quotes,.sales-materials) .bos-table tbody {display:block;width:100%;min-width:0!important;}
+  .muyuan :is(.sales-catalog,.sales-quotes,.sales-materials) .bos-table tbody tr {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;
+    padding:14px 0;border-top:1px solid var(--sales-stroke);align-items:center;
+  }
+  .muyuan :is(.sales-catalog,.sales-quotes,.sales-materials) .bos-table tbody td {
+    display:block;padding:0;border:0;white-space:normal;min-width:0;width:auto;font-size:13px;
+    color:#494b60;overflow-wrap:anywhere;
+  }
+  .muyuan .sales-catalog .bos-table td:is(:nth-child(5),:nth-child(6))::before {color:#70738a;font-size:12px;}
+  .muyuan .sales-catalog .bos-table td:nth-child(5)::before {content:'最低 CBM ';}
+  .muyuan .sales-catalog .bos-table td:nth-child(6)::before {content:'40HQ 可装 ';}
+  .muyuan .sales-catalog .bos-table td:nth-child(4)::before {content:'规格数 ';}
+  .muyuan .sales-catalog .bos-table td:nth-child(7)::before {content:'起价 ';}
+  .muyuan .sales-materials .bos-table td:is(:last-child,[colspan],:first-child) {grid-column:1/-1;}
+  .muyuan .sales-materials .bos-table td .bos-quote-action-row {flex-wrap:wrap!important;}
+}
+@media print {.sales-page :is(.bos-page-header,.sales-returns){display:none;}}

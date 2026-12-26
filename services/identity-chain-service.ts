@@ -24,7 +24,8 @@ export async function adIdentityChain(input:unknown,user:Actor){
   const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1),accountId:id.optional().transform(v=>v?adAccountKey(v):''),from:adDate.optional(),to:adDate.optional()}).parse(input);
   const dates=q.from&&q.to&&q.from<=q.to?{from:q.from,to:q.to}:null;
   const setting=dates?await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}}):null;
-  const where={adId:q.adId,status:'MATCHED',customer:scope(user),
+  const permitted=await socialEvidence(user);
+  const where={adId:q.adId,status:'MATCHED',customer:scope(user),AND:[permitted.leads],
     ...(q.accountId?{accountId:{in:adAccountAliases(q.accountId)}}:{}),
     ...(dates&&setting?{occurredAt:{gte:localDate(dates.from+'T00:00',setting.timezone),lt:localDate(shiftAdDate(dates.to,1)+'T00:00',setting.timezone)}}:{})};
   const [leads,total]=await Promise.all([

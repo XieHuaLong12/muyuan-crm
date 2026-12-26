@@ -1,5 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
+import Link from 'next/link';
 import { Upload } from 'lucide-react';
 import { Header, Card, Table, Badge, Button, EmptyState, Typography } from '@/components/ui/bos';
 import { api } from '@/lib/client';
@@ -49,6 +50,15 @@ function FieldInputs({ value, onChange }: { value: Fields; onChange: (next: Fiel
  */
 export function MaterialLibrary({ initial, isAdmin }: { initial: MaterialRow[]; isAdmin: boolean }) {
   const [rows, setRows] = useState(initial);
+  const [query, setQuery] = useState('');
+  const [line, setLine] = useState('');
+  const [language, setLanguage] = useState('');
+  const filtered = rows.filter(row =>
+    (!line || !row.productLine || row.productLine === line) &&
+    (!language || !row.language || row.language === language) &&
+    [row.title, row.fileName, MATERIAL_CATEGORIES[row.category as keyof typeof MATERIAL_CATEGORIES]]
+      .some(v => v?.toLowerCase().includes(query.toLowerCase().trim())));
+  function clearFilters() { setQuery(''); setLine(''); setLanguage(''); }
   const [adding, setAdding] = useState(false);
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [file, setFile] = useState<File | null>(null);
@@ -88,8 +98,8 @@ export function MaterialLibrary({ initial, isAdmin }: { initial: MaterialRow[]; 
   });
 
   return <>
-    <Header title="资料文件" description="产品目录、规格表、工厂介绍上传一次，所有人在聊天的「产品资料」里直接选了发；客户是哪种语言，就先看到哪种语言的文件。"
-      actions={isAdmin && !adding ? <Button variant="primary" onClick={() => { setAdding(true); setMessage(''); }}><Upload size={15} /> 上传资料</Button> : undefined} />
+    <Header title="资料文件" description="按语言与产品系列整理资料，聊天时可从「产品资料」选用。"
+      actions={<><Link className="bos-button" href="/products">产品库</Link><Link className="bos-button" href="/products/quotes">报价列表</Link>{isAdmin && !adding && !editing ? <Button variant="primary" onClick={() => { setAdding(true); setMessage(''); }}><Upload size={15} /> 上传资料</Button> : null}</>} />
 
     {adding && isAdmin && <Card className="bos-freight-form">
       <Typography as="h2" variant="heading">上传资料</Typography>
@@ -110,9 +120,23 @@ export function MaterialLibrary({ initial, isAdmin }: { initial: MaterialRow[]; 
       {message && <p className="bos-quote-message" role="status">{message}</p>}
       {!adding && error && <p className="bos-sales-error" role="alert">{error}</p>}
       <input ref={replace} type="file" hidden accept="application/pdf,image/jpeg,image/png,image/webp,.docx,.xlsx,application/zip" onChange={e => void swap(e.target.files?.[0])} />
+      {!!rows.length && <div className="sales-material-filters" role="search" aria-label="筛选产品资料">
+        <input className="bos-input" type="search" aria-label="搜索资料名称、文件名或分类" placeholder="搜索资料、文件名或分类" maxLength={120} value={query} disabled={!!editing} onChange={e=>setQuery(e.target.value)}/>
+        <select className="bos-input" aria-label="资料语言" value={language} disabled={!!editing} onChange={e=>setLanguage(e.target.value)}>
+          <option value="">全部语言</option>
+          {Object.entries(MATERIAL_LANGUAGES).map(([key,label])=><option key={key} value={key}>{label}及通用</option>)}
+        </select>
+        <select className="bos-input" aria-label="资料产品线" value={line} disabled={!!editing} onChange={e=>setLine(e.target.value)}>
+          <option value="">全部产品线</option>
+          {FIRST_TOUCH_PRODUCT_LINES.map(item=><option key={item.value} value={item.value}>{item.label}及通用</option>)}
+        </select>
+        <span aria-live="polite">{filtered.length} / {rows.length} 份</span>
+        {(query||line||language)&&<Button disabled={!!editing} onClick={clearFilters}>清除筛选</Button>}
+      </div>}
       {!rows.length ? <EmptyState title="资料库还是空的" description={isAdmin ? '点「上传资料」，把产品目录、规格表传上来，业务员就能在聊天里直接发。' : '管理员上传产品目录、规格表后，可以在聊天的「产品资料」里直接发给客户。'} />
+        : !filtered.length ? <EmptyState title="没有匹配的资料" description="换一个关键词，或清除语言与产品线筛选。" />
         : <Table caption="资料文件" headings={['资料', '分类', '语言', '产品线', '文件', '更新', '操作']}>
-          {rows.map(row => editing?.id === row.id ? <tr key={row.id}><td colSpan={7}>
+          {filtered.map(row => editing?.id === row.id ? <tr key={row.id}><td colSpan={7}>
             <div className="bos-quote-grid"><FieldInputs value={editing.fields} onChange={next => setEditing({ id: row.id, fields: next })} /></div>
             <div className="bos-quote-action-row"><Button variant="primary" disabled={busy === 'save' || !editing.fields.title.trim()} onClick={() => void save()}>{busy === 'save' ? '保存中…' : '保存'}</Button><Button onClick={() => setEditing(null)}>取消</Button></div>
           </td></tr> : <tr key={row.id}>
@@ -123,9 +147,9 @@ export function MaterialLibrary({ initial, isAdmin }: { initial: MaterialRow[]; 
             <td><a href={`/api/materials/${row.id}/file`} target="_blank" rel="noreferrer">{row.fileName}</a><br /><small>{fileSize(row.size)}</small></td>
             <td>{dateText(row.updatedAt)}</td>
             <td>{isAdmin ? <div className="bos-quote-action-row" style={{ flexWrap: 'nowrap' }}>
-              <Button variant="ghost" onClick={() => setEditing({ id: row.id, fields: { title: row.title, category: row.category, language: row.language, productLine: row.productLine } })}>编辑</Button>
-              <Button variant="ghost" disabled={busy === 'replace'} onClick={() => { replacing.current = row.id; replace.current?.click(); }}>换新版</Button>
-              <Button variant="ghost" disabled={busy === `delete-${row.id}`} onClick={() => void remove(row)}>删除</Button>
+              <Button variant="ghost" disabled={!!busy||adding||!!editing} onClick={() => setEditing({ id: row.id, fields: { title: row.title, category: row.category, language: row.language, productLine: row.productLine } })}>编辑</Button>
+              <Button variant="ghost" disabled={!!busy||adding||!!editing} onClick={() => { replacing.current = row.id; replace.current?.click(); }}>换新版</Button>
+              <Button variant="ghost" disabled={!!busy||adding||!!editing} onClick={() => void remove(row)}>删除</Button>
             </div> : <a href={`/api/materials/${row.id}/file`} target="_blank" rel="noreferrer">查看</a>}</td>
           </tr>)}
         </Table>}
