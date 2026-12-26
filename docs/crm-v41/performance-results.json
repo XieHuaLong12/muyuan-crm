@@ -530,6 +530,236 @@
         "label": "SALES-notifications",
         "ms": 370
       }
+    ],
+    "unreadSnapshot": [
+      {
+        "label": "ADMIN-pending",
+        "ms": 378
+      },
+      {
+        "label": "ADMIN-unread-full",
+        "ms": 587
+      },
+      {
+        "label": "ADMIN-unread-optimized",
+        "ms": 177
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 642
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 571
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 728
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 786
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 321
+      },
+      {
+        "label": "ADMIN-unread-full",
+        "ms": 583
+      },
+      {
+        "label": "ADMIN-unread-optimized",
+        "ms": 180
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 641
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 565
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 728
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 766
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 315
+      },
+      {
+        "label": "ADMIN-unread-full",
+        "ms": 592
+      },
+      {
+        "label": "ADMIN-unread-optimized",
+        "ms": 255
+      },
+      {
+        "label": "ADMIN-inbox",
+        "ms": 650
+      },
+      {
+        "label": "ADMIN-filter",
+        "ms": 569
+      },
+      {
+        "label": "ADMIN-today",
+        "ms": 734
+      },
+      {
+        "label": "ADMIN-customers",
+        "ms": 787
+      },
+      {
+        "label": "ADMIN-notifications",
+        "ms": 317
+      },
+      {
+        "label": "SALES-pending",
+        "ms": 102
+      },
+      {
+        "label": "SALES-unread-full",
+        "ms": 318
+      },
+      {
+        "label": "SALES-unread-optimized",
+        "ms": 158
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 357
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 289
+      },
+      {
+        "label": "SALES-today",
+        "ms": 665
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 696
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 281
+      },
+      {
+        "label": "SALES-queue",
+        "ms": 155
+      },
+      {
+        "label": "SALES-unread-full",
+        "ms": 309
+      },
+      {
+        "label": "SALES-unread-optimized",
+        "ms": 157
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 347
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 288
+      },
+      {
+        "label": "SALES-today",
+        "ms": 634
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 678
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 276
+      },
+      {
+        "label": "SALES-unread-full",
+        "ms": 326
+      },
+      {
+        "label": "SALES-unread-optimized",
+        "ms": 162
+      },
+      {
+        "label": "SALES-inbox",
+        "ms": 347
+      },
+      {
+        "label": "SALES-filter",
+        "ms": 299
+      },
+      {
+        "label": "SALES-today",
+        "ms": 651
+      },
+      {
+        "label": "SALES-customers",
+        "ms": 819
+      },
+      {
+        "label": "SALES-notifications",
+        "ms": 270
+      }
+    ]
+  },
+  "unreadComparison": {
+    "runtime": "24ef0a9",
+    "sameRecords": true,
+    "runs": [
+      {
+        "role": "ADMIN",
+        "round": 1,
+        "whatsapp": 362,
+        "inbox": 369,
+        "badge": 369
+      },
+      {
+        "role": "ADMIN",
+        "round": 2,
+        "whatsapp": 362,
+        "inbox": 369,
+        "badge": 369
+      },
+      {
+        "role": "ADMIN",
+        "round": 3,
+        "whatsapp": 362,
+        "inbox": 369,
+        "badge": 369
+      },
+      {
+        "role": "SALES",
+        "round": 1,
+        "whatsapp": 182,
+        "inbox": 188,
+        "badge": 188
+      },
+      {
+        "role": "SALES",
+        "round": 2,
+        "whatsapp": 182,
+        "inbox": 188,
+        "badge": 188
+      },
+      {
+        "role": "SALES",
+        "round": 3,
+        "whatsapp": 182,
+        "inbox": 188,
+        "badge": 188
+      }
     ]
   }
 }

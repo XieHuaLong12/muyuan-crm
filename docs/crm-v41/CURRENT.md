@@ -361,7 +361,7 @@
 | inbox-context-service.ts | digest, staleContext, archiveSelector, roomContext, recheck, roomMessages, scopedMessage, singleMessageScope | services/inbox-assist-service.ts、services/inbox-private-service.ts、services/inbox-service.ts、services/inbox-translation-service.ts、services/sales-copilot-service.ts、services/whatsapp-ai-service.ts |
 | inbox-file-service.ts | attachmentTarget, parseUpload, roomFiles, authorizeMediaDownload, bindDraftFile | app/api/whatsapp/media/[id]/route.ts、services/crm-reply-service.ts、services/inbox-private-service.ts、services/sales-material-service.ts、services/whatsapp-media-service.ts |
 | inbox-private-service.ts | purgeInboxPrivate, privateInput, writeRoom, inboxPrivate, readLegacyWa | app/api/inbox/private/route.ts、app/api/whatsapp/read/route.ts、services/inbox-assist-service.ts、services/social-purge-service.ts、services/whatsapp-media-service.ts |
-| inbox-rooms-service.ts | roomQuery, waStats, waStatsSql, ownUnread, ownMessages, unifiedRooms | app/api/inbox/rooms/route.ts、components/messages/RoomTypes.ts、scripts/crm41/scale-audit.ts、services/inbox-service.ts、services/notification-service.ts |
+| inbox-rooms-service.ts | roomQuery, waStats, waStatsSql, ownUnread, inboxUnreadSnapshot, ownMessages, unifiedRooms | app/api/inbox/rooms/route.ts、components/messages/RoomTypes.ts、scripts/crm41/scale-audit.ts、services/inbox-service.ts、services/notification-service.ts |
 | inbox-service.ts | inboxQuery, GRADE_KEYS, unreadConversationCount, unreadMessagesSince, inboxConversations, linkCandidates, linkUnmatchedNumber, retryUnmatchedNumbers, inboxThread | app/api/inbox/conversations/route.ts、app/api/inbox/link/route.ts、app/api/inbox/retry/route.ts、app/api/inbox/thread/route.ts、components/messages/types.ts、services/crm-growth-service.ts、services/inbox-rooms-service.ts |
 | inbox-translation-service.ts | explainCode, serviceError, readTranslations, translateInRoom | app/api/inbox/translation/route.ts、services/inbox-assist-service.ts、services/inbox-private-service.ts |
 | itemized-quote-service.ts | QUOTE_PREFIX, searchQuoteCustomers, customerPriceHistory, quoteBuilderData, addDays, createItemizedQuote, updateItemizedQuote, quoteDetail, quoteList | app/(bos)/products/quotes/[id]/page.tsx、app/(bos)/products/quotes/new/page.tsx、app/(bos)/products/quotes/page.tsx、app/api/quotes/[id]/route.ts、app/api/quotes/customers/route.ts、app/api/quotes/price-history/route.ts、app/api/quotes/route.ts、components/bos/quote/CustomerPicker.tsx、components/bos/quote/ProductPicker.tsx、components/bos/quote/QuoteBuilder.tsx、components/bos/quote/QuoteDocument.tsx、components/bos/quote/QuoteListView.tsx、components/bos/quote/QuoteView.tsx、components/workspace/QuotationPanel.tsx |
@@ -452,7 +452,7 @@
 | workspace-page.ts | workspacePage, adminWorkspacePage, jsonForClient | app/(bos)/assistant/page.tsx、app/(bos)/orders/detail/[id]/page.tsx、app/(bos)/orders/page.tsx、app/(bos)/products/[id]/edit/page.tsx、app/(bos)/products/[id]/page.tsx、app/(bos)/products/freight/page.tsx、app/(bos)/products/margin/page.tsx、app/(bos)/products/materials/page.tsx、app/(bos)/products/new/page.tsx、app/(bos)/products/page.tsx、app/(bos)/products/quotes/[id]/page.tsx、app/(bos)/products/quotes/new/page.tsx、app/(bos)/products/quotes/page.tsx、app/(bos)/products/quotes/settings/page.tsx、app/(bos)/settings/ai/page.tsx、app/(bos)/settings/page.tsx、app/(bos)/targets/page.tsx、app/(command-center)/command-center/customers/page.tsx、app/(command-center)/command-center/messages/page.tsx、app/(command-center)/command-center/page.tsx、app/(growth)/growth/intake/page.tsx、app/(sales)/sales/page.tsx、app/(sales)/sales/performance/page.tsx、app/admin/integration-debug/page.tsx、app/analytics/[section]/page.tsx、app/analytics/ads/[adId]/page.tsx、app/analytics/ads/reconcile/page.tsx、app/analytics/social/page.tsx、app/communication/history/page.tsx、app/communication/whatsapp-sync/page.tsx、app/crm/page.tsx、app/customers/[[...customerPath]]/page.tsx、app/customers/legacy/page.tsx、app/expenses/page.tsx、app/ideas/page.tsx、app/messages/page.tsx、app/messages/replies/page.tsx、app/outreach/library/page.tsx、app/outreach/page.tsx、app/outreach/review/page.tsx、app/settings/channels/page.tsx、app/settings/integrations/page.tsx、app/settings/integrations/whatsapp/page.tsx、app/tasks/page.tsx、app/team/page.tsx、app/workbench/history/page.tsx、app/workbench/page.tsx、app/workbench/review/page.tsx |
 | workspace-search-service.ts | searchWorkspace | app/api/workspace/search/route.ts、components/ui/workspace-toolbar.tsx |
 
-## 外部依赖及运行参数（83）
+## 外部依赖及运行参数（85）
 
 | 路径 | 主机 | 变量名 |
 |---|---|---|
@@ -483,7 +483,9 @@
 | scripts/crm-inbound-reconcile.ts | — | DATABASE_URL |
 | scripts/crm41/accessibility.mjs | — | AXE_MODULE |
 | scripts/crm41/ad-journey-audit.mjs | — | DATABASE_URL |
+| scripts/crm41/badge-audit.mjs | — | DATABASE_URL |
 | scripts/crm41/browser.mjs | 127.0.0.1 | BROWSER_BIN, CRM_BLOCK_EXTERNAL, CRM_ISOLATED, DATABASE_URL, PLAYWRIGHT_MODULE, QAPORT, QAREPORT, QA_ENGINE, SEED_ADMIN_PASSWORD, TEXT_SCALE, UI_SCALE |
+| scripts/crm41/deep-link-audit.mjs | — | DATABASE_URL |
 | scripts/crm41/journey-fixture.ts | — | CRM_BLOCK_EXTERNAL, DATABASE_URL, META_APP_ID |
 | scripts/crm41/ledger-audit.mjs | — | CRM_LEDGER_FIXTURES, DATABASE_URL, META_APP_ID |
 | scripts/crm41/notification-audit.mjs | — | SEED_ADMIN_PASSWORD |
