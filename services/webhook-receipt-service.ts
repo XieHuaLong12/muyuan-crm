@@ -60,7 +60,7 @@ export async function processWebhookReceipt(id: string) {
     const result = await ingestWhatsAppWebhook(detail.payload,{provider:receipt.provider,providerAccountId:detail.providerAccountId??null,app:detail.app});
     await db.syncJob.update({ where: { id }, data: {status:result.accountReview?'REVIEW':'OK',error:result.accountReview??null,
       completedAt:new Date(),processed:result.received+result.outboundEchoes,succeeded:result.matchedCustomers} });
-    if(result.accountReview&&!result.messageCustomerIds.length&&!result.mediaMessageIds.length)return;
+    if((result.accountReview||result.revisions!==undefined)&&!result.messageCustomerIds.length&&!result.mediaMessageIds.length)return;
     // Copy photos, voice notes, videos and documents (received, or sent from the phone) before the provider's link expires; a failure is retried on viewing.
     await archiveMessageMediaQuietly(result.mediaMessageIds);
     // New WhatsApp leads ring the phones like ad forms do.

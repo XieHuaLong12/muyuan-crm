@@ -51,7 +51,8 @@ export function waStatsSql(user:Actor,filters:Prisma.Sql){
       LEFT JOIN WhatsAppReadState readState ON readState.customerId=m.customerId AND readState.userId=${user.id}
       LEFT JOIN CrmInbound ci ON ci.messageId=m.id AND ci.customerId=m.customerId
       LEFT JOIN InboxBusinessPolicy pol ON pol.provider=COALESCE(ct.provider,m.source) AND pol.accountId=COALESCE(ct.accountId,m.providerAccountId)
-      WHERE c.deletedAt IS NULL ${user.role==='ADMIN'?Prisma.empty:Prisma.sql`AND c.ownerId=${user.id}`}
+      WHERE m.messageType NOT IN ('DELETED','REVOKED','EDIT','REVOKE') AND m.status NOT IN ('DELETED','REVOKED')
+        AND c.deletedAt IS NULL ${user.role==='ADMIN'?Prisma.empty:Prisma.sql`AND c.ownerId=${user.id}`}
         AND (m.conversationId IS NULL OR (ct.customerId=c.id AND ct.status IN ('MATCHED','MANUAL')))
         AND (pol.mode IS NULL OR pol.mode<>'REVOKED')
         AND NOT EXISTS (SELECT 1 FROM InboxBusinessPolicy rawPolicy WHERE rawPolicy.mode='REVOKED'

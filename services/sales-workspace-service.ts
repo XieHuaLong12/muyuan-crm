@@ -1,9 +1,10 @@
+import { legacyCustomerDetail } from './legacy-customer-service';
 import { assistantFlags } from './assistant/guard-service';
 import { sceneStates } from './ai/gateway';
 import { managedEnabled } from './ai/config';
 import { cache } from 'react';
 import { db } from '@/lib/db';
-import { Actor, scope } from '@/lib/auth';
+import { Actor } from '@/lib/auth';
 
 export const workspaceSettingFields = {
   id:true,companyName:true,currency:true,timezone:true,firstContactHours:true,leadAssignMode:true,adLeadFirstContactMinutes:true,
@@ -15,6 +16,4 @@ export const workspaceBootstrap = cache(async (user: Actor) => ({ user, isolated
   webhookConfigured: !!process.env.WEBHOOK_SECRET, deepseekConfigured: !!process.env.DEEPSEEK_API_KEY,
   assistant:assistantFlags(),aiScenes:await sceneStates(),aiManagement:user.role==='ADMIN'&&managedEnabled(),
 }));
-export const customerDetail = cache(async (id:string,user:Actor) => db.customer.findFirst({ where:{id,...scope(user)},include:{
-  owner:{select:{name:true}},deals:{orderBy:{dealDate:'desc'}},followUps:{orderBy:{followUpAt:'desc'}},stageHistory:{orderBy:{changedAt:'desc'}},submissions:{orderBy:{ordinal:'desc'}},intelligence:true,
-} }));
+export const customerDetail = cache((id:string,user:Actor) => legacyCustomerDetail(id,user));

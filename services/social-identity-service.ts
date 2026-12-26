@@ -1,3 +1,4 @@
+import { visibleInquiryOwners } from './crm-touch-service';
 import { createHmac } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -50,13 +51,6 @@ async function checkPhone(tx:Tx,phone:string|undefined,customerId:string|null) {
 }
 async function attachInquiry(tx:Tx,t:Thread,v:Input,customerId:string) {
   // A confirmed interaction is a CRM touch. It is not a form submission, and it does not trigger CAPI.
-  if (v.inquiryId) {
-    const existing=await tx.customerLeadAttribution.findFirst({where:{
-      OR:[{id:v.inquiryId},{leadKey:v.inquiryId}],customerId,status:'MATCHED',
-    }});
-    if (!existing) throw new HttpError(404,'请选择本客户已核实的询盘');
-    return existing.id;
-  }
   const msg=await tx.socialMessage.findFirst({where:{
     threadId:t.id,direction:'INBOUND',deletedAt:null,id:v.messageId,
   },orderBy:[{sentAt:'desc'},{seq:'desc'}]});
@@ -133,6 +127,16 @@ async function processReview(tx:Tx,user:Actor,v:Input,assetId:string):Promise<So
   const proof=proofFor(user,v,t,customer?.updatedAt.toISOString()??'',ids.length,at,from,to);
   const name=customer?.remarkName||customer?.name||v.name||t.visitor.name||'匿名访客';
   const makeInquiry=v.kind==='INQUIRY'||(['LINK','CREATE'].includes(v.kind)&&!!(v.inquiry||v.inquiryId));
+  let linkedId:string|null=null;
+  if (makeInquiry&&v.inquiryId) {
+    const existing=customerId?await tx.customerLeadAttribution.findFirst({where:{
+      OR:[{id:v.inquiryId},{leadKey:v.inquiryId}],customerId,status:'MATCHED',
+    },select:{id:true}}):null;
+    if (!existing||(await visibleInquiryOwners(user,[existing.id],tx)).get(existing.id)!==customerId) {
+      throw new HttpError(404,'请选择本客户已核实且有权查看的询盘');
+    }
+    linkedId=existing.id;
+  }
   const message=labels[v.kind]+' · '+t.asset.brand+' / '+t.asset.name+' · '+name+' · '+ids.length+' 条互动串'+
     (makeInquiry?(v.inquiryId?' · 关联指定询盘':' · 将选中互动确认为一次询盘'):'');
   if (!v.proof) return {proof,confirmed:false,customerId,name,threads:ids.length,from,to,message};
@@ -141,7 +145,7 @@ async function processReview(tx:Tx,user:Actor,v:Input,assetId:string):Promise<So
     const now=new Date();
     const created=await tx.customer.create({data:{
       name:v.name!,phone:v.phone||'',ownerId:user.id,inquiryAt:new Date(from),source:t.asset.platform,
-      sourceDetail:(t.asset.name+' · '+(t.kind==='DM'?'私信':'评论')).slice(0,191),createdAt:now,
+      sourceDetail:(t.asset.platform==='FACEBOOK'?'Facebook':'Instagram')+' · '+(t.kind==='DM'?'私信':'评论'),createdAt:now,
     }});
     customerId=created.id;
     await tx.stageHistory.create({data:{customerId,fromStage:null,toStage:created.stage,changedAt:now,changedBy:user.id}});
@@ -157,7 +161,7 @@ async function processReview(tx:Tx,user:Actor,v:Input,assetId:string):Promise<So
       assetId:t.assetId,threadId:t.id,customerId,visitorId:t.visitorId,actorId:user.id,
     });
   }
-  const inquiryId=makeInquiry&&customerId?await attachInquiry(tx,t,v,customerId):null;
+  const inquiryId=makeInquiry&&customerId?(linkedId??await attachInquiry(tx,t,v,customerId)):null;
   if (inquiryId) await tx.socialThread.update({where:{id:t.id},data:{inquiryId}});
   const status=customerId?'LINKED':v.kind==='IGNORE'?'IGNORED':v.kind==='DEFER'?'DEFERRED':'UNMATCHED';
   const changed=await tx.socialVisitor.updateMany({where:{id:t.visitorId,version:t.visitor.version},data:{customerId,status,version:{increment:1}}});
@@ -168,7 +172,9 @@ async function processReview(tx:Tx,user:Actor,v:Input,assetId:string):Promise<So
   if (t.visitor.status==='IGNORED' && status!=='IGNORED') for (const threadId of ids) await recomputeSocialWaiting(tx,threadId);
   await tx.socialAudit.create({data:{
     assetId:t.assetId,actorId:user.id,kind:v.kind,threadId:t.id,visitorId:t.visitorId,customerId,previousCustomerId:previous,
-    reason:v.reason||labels[v.kind],evidence:{threads:ids.length,from,to,createdTouch:v.inquiryId?null:inquiryId,linkedTouch:v.inquiryId??null},
+    reason:v.reason||labels[v.kind],evidence:{threads:ids.length,from,to,createdTouch:v.inquiryId?null:inquiryId,linkedTouch:linkedId,
+      ...(v.kind==='CREATE'?{origin:{platform:t.asset.platform,kind:t.kind,brand:t.asset.brand,account:t.asset.name}}:{}),
+    },
   }});
   return {proof:'',confirmed:true,customerId,name,threads:ids.length,from,to,message};
 }

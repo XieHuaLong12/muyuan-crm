@@ -1,6 +1,6 @@
+import { socialEvidence } from './crm-touch-service';
 import { requireFullWaHistory } from './wa-legacy-visibility';
-import { allowedWaMessages } from './wa-visibility';
-import { visibleWaHistory } from './wa-metric-visibility';
+import { readableHistoryMessages, visibleWaHistory } from './wa-metric-visibility';
 import { runAi, sceneStates } from './ai/gateway';
 import { enqueueFeedback } from './advertising-feedback-service';
 import { Prisma } from '@prisma/client';
@@ -39,7 +39,7 @@ Fields: score(0..100), intent(HIGH/MEDIUM/LOW/UNKNOWN), customerType(IMPORTER/WH
 export async function analyzeIncrementalCustomer(customerId: string, user: Actor,background=false) {
   z.string().trim().min(1).max(191).parse(customerId);
   await requireFullWaHistory(user,customerId);
-  const readable=await allowedWaMessages();
+  const readable=await readableHistoryMessages(db,[customerId]);
   const customer = await db.customer.findFirst({ where: { id: customerId, ...scope(user) }, include: { intelligence: true } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
   const previous = customer.intelligence;
@@ -48,7 +48,7 @@ export async function analyzeIncrementalCustomer(customerId: string, user: Actor
     ...(cursor ? { OR: [{ createdAt: { gt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { gt: cursor.id } }] } : {}) },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 61 });
   if(!messages.length&&previous?.aiAnalysis){
-    await retryTransaction(()=>db.$transaction(async tx=>{await lockIdentity(tx);await requireFullWaHistory(user,customerId,tx);const pending=await tx.whatsAppMessage.count({where:{...await allowedWaMessages(tx),customerId,status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']},...(cursor?{OR:[{createdAt:{gt:cursor.createdAt}},{createdAt:cursor.createdAt,id:{gt:cursor.id}}]}:{})}});if(!pending)await tx.customerIntelligence.updateMany({where:{customerId,updatedAt:previous.updatedAt},data:{analysisPending:false,analysisError:null}});}));
+    await retryTransaction(()=>db.$transaction(async tx=>{await lockIdentity(tx);await requireFullWaHistory(user,customerId,tx);const pending=await tx.whatsAppMessage.count({where:{...await readableHistoryMessages(tx,[customerId]),customerId,status:{notIn:['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED']},...(cursor?{OR:[{createdAt:{gt:cursor.createdAt}},{createdAt:cursor.createdAt,id:{gt:cursor.id}}]}:{})}});if(!pending)await tx.customerIntelligence.updateMany({where:{customerId,updatedAt:previous.updatedAt},data:{analysisPending:false,analysisError:null}});}));
     return { customerId, skipped: true, analysis: finalIntelligence(previous.aiAnalysis, previous.humanOverrides), analyzedAt: previous.analyzedAt };
   }
   const batch = messages.slice(0, 60);
@@ -81,7 +81,7 @@ export async function analyzeIncrementalCustomer(customerId: string, user: Actor
     const priority = finalizeDeepSeekAnalysis(effective).priority;
     const anchor = freshCustomer.lastInboundAt && (!freshCustomer.lastOutboundAt || freshCustomer.lastInboundAt > freshCustomer.lastOutboundAt) ? freshCustomer.lastInboundAt : freshCustomer.lastOutboundAt || freshCustomer.lastInboundAt || now;
     const nextFollowUpAt = effective.quality === 'A' ? new Date(anchor.getTime() + 86400000) : effective.quality === 'B' ? new Date(anchor.getTime() + 2 * 86400000) : null;
-    const pendingCount = last ? await tx.whatsAppMessage.count({ where: { ...await allowedWaMessages(tx),customerId, status: { notIn: ['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED'] },
+    const pendingCount = last ? await tx.whatsAppMessage.count({ where: { ...await readableHistoryMessages(tx,[customerId]),customerId, status: { notIn: ['FAILED','PENDING', 'UNKNOWN', 'ENQUEUED'] },
       OR: [{ createdAt: { gt: last.createdAt } }, { createdAt: last.createdAt, id: { gt: last.id } }] } }) : 0;
     const data = { score: effective.score, priority, intent: effective.intent, customerType: effective.customerType,
       productsJson: JSON.stringify(effective.products), quantity: effective.quantity, currentNeed: effective.currentNeed,
@@ -123,7 +123,7 @@ export async function overrideCustomerIntelligence(input: unknown, user: Actor) 
         nextAction: effective.nextAction, summary: effective.summary, mainObjection: effective.mainObjection, reason: effective.reason,currentNeed:effective.currentNeed,risk:effective.risk,confidence:effective.confidence,nextFollowUpAt } });
     if (!changed.count) throw new HttpError(409, '分析已更新，请刷新后再修改');
     await tx.customer.update({where:{id:c.id},data:{aiScore:effective.score,aiPriority:finalizeDeepSeekAnalysis(effective).priority,aiIntent:effective.intent,aiSummary:effective.summary,aiNextAction:effective.nextAction,aiReason:effective.reason,aiRisk:effective.risk}});
-    if(v.overrides.intent==='HIGH'){const lead=await tx.customerLeadAttribution.findFirst({where:{customerId:c.id,status:'MATCHED',occurredAt:{lte:new Date()}},orderBy:[{occurredAt:'desc'},{leadKey:'desc'}]});await enqueueFeedback(tx,{eventId:`intent:${c.id}:v1`,eventName:'HighIntentLead',customerId:c.id,leadKey:lead?.leadKey,eventTime:new Date()});}
+    if(v.overrides.intent==='HIGH'){const lead=await tx.customerLeadAttribution.findFirst({where:{customerId:c.id,status:'MATCHED',occurredAt:{lte:new Date()},AND:(await socialEvidence(user,[c.id],tx)).leads},orderBy:[{occurredAt:'desc'},{leadKey:'desc'}]});await enqueueFeedback(tx,{eventId:`intent:${c.id}:v1`,eventName:'HighIntentLead',customerId:c.id,leadKey:lead?.leadKey,eventTime:new Date()});}
     await tx.identityAudit.create({ data: { entityType: 'INTELLIGENCE', entityId: c.intelligence.id, actorId: user.id, reason: v.reason, detail: { overrides: v.overrides } } });
     return { customerId: c.id, ai: c.intelligence.aiAnalysis, human: overrides, final: effective };
   }));

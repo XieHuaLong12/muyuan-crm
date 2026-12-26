@@ -1,3 +1,4 @@
+import {applyWaChange,beforeWaOriginal,hasWaChange,isWaChange,isWaStop} from './wa-message-events';
 import { Prisma } from '@prisma/client';
 import {authorizeWaReceipt,gupshupAccount,WaAccountReview,type WaAccount,type WaArrival,type WaReviewCode} from './wa-receipt-account';
 import { HttpError } from '@/lib/auth';
@@ -71,6 +72,7 @@ export type WhatsAppWebhookResult = {
   duplicateMessages: number;
   ambiguous: number;
   statusesUpdated: number;
+  revisions?:number;
   /** Newly stored photos, videos, voice notes and documents (received, or sent from the phone) whose files still need copying. */
   mediaMessageIds: string[];
   /** Customers with a newly stored message in either direction (phone sends included), for the outreach engine. */
@@ -149,10 +151,10 @@ export async function createInboundCustomer(tx: Prisma.TransactionClient, input:
   return c.id;
 }
 
-async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
-  const waId = normalizeWhatsApp(input.phone);
-  const validPhone=canonicalPhone(input.phone,undefined,true);
-  const direction = input.direction || 'INBOUND';
+async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
+  const waId=normalizeWhatsApp(original.phone);
+  const validPhone=canonicalPhone(original.phone,undefined,true);
+  const direction=original.direction||'INBOUND';
   if (direction === 'INBOUND') result.received++; else result.outboundEchoes++;
   let delta:Pick<WhatsAppWebhookResult,'customerIds'|'matchedCustomers'|'duplicateMessages'|'ambiguous'|'createdCustomers'|'mediaMessageIds'|'messageCustomerIds'>={customerIds:[],matchedCustomers:0,duplicateMessages:0,ambiguous:0,createdCustomers:0,mediaMessageIds:[],messageCustomerIds:[]};
   await retryTransaction(()=>db.$transaction(async tx => {
@@ -160,9 +162,11 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
     // One short database lock serializes identity resolution across app instances.
     // No provider or AI requests run while holding this lock.
     await tx.$queryRaw(Prisma.sql`SELECT id FROM Setting WHERE id = 'system' FOR UPDATE`);
-    await authorizeWaReceipt(input.account,tx);
-    const key=identityKey(input.source,input.accountId,waId,input.id);
+    await authorizeWaReceipt(original.account,tx);
+    const key=identityKey(original.source,original.accountId,waId,original.id);
     if(await tx.whatsAppMessage.findUnique({where:{sourceKey:key}})){delta.duplicateMessages++;return;}
+    const input=await beforeWaOriginal(tx,original);
+    if(!input){delta.duplicateMessages++;return;}
     const existing = await tx.whatsAppMessage.findUnique({ where: { waMessageId: input.id },include:{conversation:{include:{contact:true}}} });
     const sameAccount=existing?.conversation?.contact.provider===(input.source)&&existing.conversation.contact.accountId===(input.accountId);
     if (existing && sameAccount) {
@@ -192,7 +196,7 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
         accountPhone:input.accountId!,conversationId:waId,canonicalConversationId:linked.conversation.id,sourceMessageId:input.id,peerPhone:validPhone,
         direction:direction.toLowerCase(),sentAt:input.sentAt,content:input.content,attachments:JSON.stringify({raw:input.raw}),reason:'CROSS_SOURCE_DUPLICATE',status:'IMPORTED',customerId:linked.customerId}});
       if(direction==='INBOUND'&&input.providerOccurredAt)await tx.whatsAppConversation.updateMany({where:{id:linked.conversation.id,OR:[{lastCustomerMessageAt:null},{lastCustomerMessageAt:{lt:input.providerOccurredAt}}]},data:{lastCustomerMessageAt:input.providerOccurredAt}});
-      if(direction==='INBOUND'&&/^(stop|unsubscribe|不要联系|请勿联系|停止联系|退订)[.!。！\s]*$/i.test(input.content.trim())){
+      if(direction==='INBOUND'&&(isWaStop(input.content)||isWaStop(original.content))){
         await tx.customer.update({where:{id:linked.customerId},data:{whatsappOptInStatus:'OPTED_OUT',whatsappOptOutAt:input.providerOccurredAt||new Date()}});
         await tx.identityAudit.create({data:{entityType:'WHATSAPP_CONSENT',entityId:linked.customerId,actorId:'SYSTEM',reason:'客户明确退订',detail:{messageId:input.id,provider:input.source}}});
       }
@@ -223,7 +227,7 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
     if(direction==='INBOUND'&&input.providerOccurredAt){
       await tx.whatsAppConversation.updateMany({where:{id:linked.conversation.id,OR:[{lastCustomerMessageAt:null},{lastCustomerMessageAt:{lt:input.providerOccurredAt}}]},data:{lastCustomerMessageAt:input.providerOccurredAt}});
     }
-    if(direction==='INBOUND'&&/^(stop|unsubscribe|不要联系|请勿联系|停止联系|退订)[.!。！\s]*$/i.test(input.content.trim())){
+    if(direction==='INBOUND'&&(isWaStop(input.content)||isWaStop(original.content))){
       await tx.customer.update({where:{id:customerId},data:{whatsappOptInStatus:'OPTED_OUT',whatsappOptOutAt:input.providerOccurredAt||new Date()}});
       await tx.identityAudit.create({data:{entityType:'WHATSAPP_CONSENT',entityId:customerId,actorId:'SYSTEM',reason:'客户明确退订',detail:{messageId:input.id,provider:input.source}}});
     }
@@ -295,10 +299,13 @@ export async function replayWhatsAppReceipts(provider:string,accountId:string,me
   for(const r of rows)await recordWhatsAppReceipt({id:r.messageId,gsId:r.gsId||undefined,status:r.status,provider,accountId,occurredAt:r.occurredAt,failureCode:r.failureCode});
 }
 
+// The legacy V2 envelope has no corroborated Cloud change shape. Keep the
+// authenticated receipt for review without treating a control event as content.
+const otherChange=(root:Record<string,unknown>)=>isWaChange(root.type)||isWaChange(asObject(root.payload)?.type);
 export function validateWhatsAppWebhook(input: unknown) {
   const root = z.record(z.unknown()).parse(input);
   if (root.object !== 'whatsapp_business_account') {
-    parseGupshup(root);
+    if(!otherChange(root))parseGupshup(root);
     return root;
   }
   const payload = cloudWebhookSchema.parse(root);
@@ -321,6 +328,7 @@ async function ingest(input:unknown,arrival?:WaArrival):Promise<WhatsAppWebhookR
   const cloud=root.object==='whatsapp_business_account'&&typeof root.gs_app_id!=='string';
   if(arrival&&arrival.provider!==(cloud?'WHATSAPP':'GUPSHUP'))throw new WaAccountReview('WA_PROVIDER_CHANGED');
   if(root.object!=='whatsapp_business_account'){
+    if(otherChange(root))throw new WaAccountReview('WA_CHANGE_INVALID');
     const parsed=parseGupshup(input);
     if(parsed.kind==='ignored')return result;
     const account=gupshupAccount(arrival,typeof root.app==='string'?root.app:undefined);
@@ -359,6 +367,14 @@ async function ingest(input:unknown,arrival?:WaArrival):Promise<WhatsAppWebhookR
       }
       for(const message of (outbound?value.message_echoes:value.messages)||[]){
         const phone=outbound?message.to:message.from;
+        if(hasWaChange(message)){
+          result.revisions??=0;
+          try{
+            if(await applyWaChange({account,direction:outbound?'OUTBOUND':'INBOUND',phone,message}))result.duplicateMessages++;
+            else result.revisions++;
+          }catch(error){failure(error);}
+          continue;
+        }
         if(!message.id||!phone)continue;
         const name=value.contacts?.find(c=>normalizeWhatsApp(c.wa_id)===normalizeWhatsApp(phone))?.profile?.name||'';
         const media=asObject(message[message.type||'']);

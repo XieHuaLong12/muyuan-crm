@@ -1,3 +1,4 @@
+import { visibleInquiryOwners } from './crm-touch-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import type { SocialCategory, SocialCommentGroup, SocialCommentPage, SocialHealth, SocialList, SocialMessage, SocialPlatform, SocialReference, SocialThread, SocialThreadRow } from '@/lib/social-contract';
@@ -275,12 +276,13 @@ export async function socialThread(user:Actor,threadId:string,input:unknown={}):
     const target = from?.threadId || actions.find(a=>a.kind==='INVITE'&&a.returnThreadId)?.returnThreadId;
     // Parent and invitation are exact lookups. They cannot be pushed off screen by a popular post's first page.
     const comment=t.kind==='COMMENT',withPost=comment&&!!t.postId&&!t.post?.deletedAt;
-    const [parent,related,children,otherCount,currentComment]=await Promise.all([
+    const [parent,related,children,otherCount,currentComment,owner]=await Promise.all([
       withPost&&t.parentId?contextReference(tx,user,t.assetId,{kind:'COMMENT',postId:t.postId,externalId:t.parentId}):null,
       target?contextReference(tx,user,t.assetId,{id:target}):null,
       withPost?commentsPage(tx,user,t,'REPLIES',5):null,
       withPost?tx.socialThread.count({where:contextFilter(user,t,'OTHER')}):0,
       comment?contextReference(tx,user,t.assetId,{id:t.id}):null,
+      t.inquiryId&&t.visitor.customerId?visibleInquiryOwners(user,[t.inquiryId],tx):null,
     ]);
     const messages = list.slice(0,f.limit).map(m=>presentMessage(m,graphEnabled()&&!!m.sealedMedia)).reverse();
     const item = row(t,preview(list.find(m=>!m.deletedAt)),!t.readStates.length);
@@ -299,7 +301,8 @@ export async function socialThread(user:Actor,threadId:string,input:unknown={}):
         id:a.id,kind:a.kind as SocialThread['actions'][number]['kind'],status:a.status as SocialThread['actions'][number]['status'],
         reason:a.reason,at:(a.sentAt??a.createdAt).toISOString(),text:a.kind==='INVITE'&&a.status==='SENT'&&readAllowed(t.asset,'DM')?a.text:null,
       })),
-      source:!t.adId&&strings(t.post?.adCandidates).length&&['UNKNOWN','REEL'].includes(t.source)?'UNATTRIBUTED':t.source,gapSince:t.asset.gapSince?.toISOString()??null,hidden:t.hidden,canIdentify:canReview,inquiryId:t.inquiryId,
+      source:!t.adId&&strings(t.post?.adCandidates).length&&['UNKNOWN','REEL'].includes(t.source)?'UNATTRIBUTED':t.source,gapSince:t.asset.gapSince?.toISOString()??null,hidden:t.hidden,canIdentify:canReview,
+      inquiryId:t.inquiryId&&owner?.get(t.inquiryId)===t.visitor.customerId?t.inquiryId:null,
     };
   });
 }

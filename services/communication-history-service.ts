@@ -1,4 +1,4 @@
-import { allowedWaMessages } from './wa-visibility';
+import { readableHistoryMessages } from './wa-metric-visibility';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -25,7 +25,7 @@ export async function communicationHistory(user: Actor, input: unknown) {
     { country: { contains: query.q } }, { whatsapp: { contains: query.q } },
   ] } : {};
   const customerWhere: Prisma.CustomerWhereInput = { AND: [scope(user), search, ...(query.ownerId ? [{ownerId:query.ownerId}] : [])] };
-  const readable=await allowedWaMessages();
+  const readable=await readableHistoryMessages();
   const [groups, total] = await Promise.all([
     db.whatsAppMessage.groupBy({
       by: ['customerId'], where: { ...readable,customer: { is: customerWhere } },

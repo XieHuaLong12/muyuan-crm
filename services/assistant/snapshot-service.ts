@@ -87,7 +87,7 @@ export async function customerRows(user:Actor,input:unknown,timezone:string,now:
   if(f.tag)and.push({tagLinks:{some:{tag:{name:f.tag}}}});
   if(f.noFollowup)and.push({followUps:{none:await visibleLegacyFollowUps(user)}});
   const forms:Prisma.LeadSubmissionWhereInput={occurredAt:{lte:now},OR:[{leadId:{not:''}},{eventKey:{startsWith:'meta:'}}]};
-  if(f.channel)and.push({source:'FACEBOOK',OR:[{submissions:{some:forms}},{leadAttributions:{some:{status:'MATCHED',formId:{not:''},source:{not:'CTWA'},occurredAt:{lte:now}}}}]});
+  if(f.channel)and.push({source:'FACEBOOK',OR:[{submissions:{some:forms}},{leadAttributions:{some:{status:'MATCHED',formId:{not:''},source:{notIn:['CTWA','SOCIAL']},occurredAt:{lte:now}}}}]});
   const sent={status:'SENT',sentAt:{lte:now}};
   if(f.sentQuote!==undefined)and.push({quotations:f.sentQuote?{some:sent}:{none:sent}});
   const data=await db.customer.findMany({where:{AND:and},take:10001,orderBy:{id:'asc'},select:{

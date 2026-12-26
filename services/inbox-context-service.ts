@@ -1,3 +1,4 @@
+import {waRoomRevision} from './wa-message-events';
 import {createHash} from 'node:crypto';
 import type {Prisma} from '@prisma/client';
 import {db} from '@/lib/db';
@@ -5,7 +6,7 @@ import {HttpError, scope, type Actor} from '@/lib/auth';
 import type {MessageScope} from '@/lib/inbox-context';
 import {readAllowed} from './social-policy';
 import {scopedSocialThread} from './social-inbox-service';
-import {allowedWaMessages,allowedWaContacts} from './wa-visibility';
+import {allowedWaMessages,allowedWaContacts,withdrawnWa} from './wa-visibility';
 import {businessKey,waAccountForRoom} from './wa-business-service';
 
 export const digest = (...values:unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
@@ -70,10 +71,11 @@ export async function roomContext(user:Actor,input:MessageScope,tx:Tx=db):Promis
       ...(account?{accountId:account.accountId,provider:account.provider}:{})}},select:{id:true}}))
       throw new HttpError(409,'已有会话，请从会话列表中核对具体业务号');
   }
+  const revision=wa?await waRoomRevision(threadId,tx):0;
   const last=wa?await tx.whatsAppMessage.findFirst({where:wa,orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true,content:true,source:true,providerAccountId:true}}):null;
   const key=digest(user.id,'WHATSAPP',assetId,threadId,customerId);
   return {input,assetId,threadId,audience,party,post:null,platform:'WHATSAPP',wa,key,authVersion,latest:last?.id??null,
-    snapshot:digest(key,audience,authVersion,party.ownerId,party.whatsappOptInStatus,last,!last?party.submissions[0]?.id:null)};
+    snapshot:digest(key,audience,authVersion,party.ownerId,party.whatsappOptInStatus,last,...(revision?[revision]:[]),!last?party.submissions[0]?.id:null)};
 }
 
 export async function recheck(user:Actor,context:RoomContext,tx:Tx=db) {
@@ -101,7 +103,7 @@ export async function roomMessages(ctx:RoomContext,f:MatchFilter,tx:Tx=db):Promi
   }
   if(!ctx.wa)return [];
   if(f.before&&!await tx.whatsAppMessage.findFirst({where:{...ctx.wa,id:f.before},select:{id:true}}))throw new HttpError(400,'无效的搜索位置');
-  const search:Prisma.WhatsAppMessageWhereInput[]=[];
+  const search:Prisma.WhatsAppMessageWhereInput[]=[{NOT:withdrawnWa}];
   if(f.query)search.push({OR:[{content:{contains:f.query}},{fileName:{contains:f.query}}]});
   if(f.kind==='FILE')search.push({OR:[{fileName:{not:null}},{mediaUrl:{not:null}},{messageType:{in:['IMAGE','VIDEO','DOCUMENT','FILE','AUDIO']}}]});
   if(f.kind==='QUOTE')search.push({OR:words.flatMap(w=>[{content:{contains:w}},{fileName:{contains:w}}])});

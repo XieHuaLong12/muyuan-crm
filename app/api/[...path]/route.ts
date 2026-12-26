@@ -5,8 +5,9 @@ import { handle, ok } from '@/lib/http';
 import { requireUser, verifyPassword, token, HttpError, type Actor } from '@/lib/auth';
 import { loginAllowed, recordLoginFailure, recordLoginSuccess, clientAddress } from '@/lib/login-throttle';
 import {
-  accessible, saveCustomer, addFollowUp, updateFollowUp, deleteFollowUp, addDeal, updateDeal, voidDeal, deleteCustomer, setQualification,
+  saveCustomer, addFollowUp, updateFollowUp, deleteFollowUp, addDeal, updateDeal, voidDeal, deleteCustomer, setQualification,
 } from '@/services/customer-service';
+import { legacyCustomerDetail } from '@/services/legacy-customer-service';
 import { customerList, customerPreview } from '@/services/customer-list-service';
 import { assignCustomers, saveLeadAssignMode } from '@/services/lead-assignment-service';
 import { deliverLeadAlertsAfterResponse } from '@/lib/after-response';
@@ -48,17 +49,9 @@ async function login(req: NextRequest) {
   return withSession(req, ok({ id: u.id, name: u.name, role: u.role }), u.id, u.sessionVersion);
 }
 
-async function customerDetail(id: string, user: Actor) {
-  await accessible(id, user);
-  return db.customer.findUnique({ where: { id }, include: {
-    owner: { select: { name: true } },
-    deals: { orderBy: { dealDate: 'desc' }, include: { order: { select: { id: true, orderNo: true, status: true } } } },
-    followUps: { orderBy: { followUpAt: 'desc' } },
-    stageHistory: { orderBy: { changedAt: 'desc' } },
-    submissions: { orderBy: { ordinal: 'desc' } },
-    whatsappMessages: user.role === 'ADMIN' ? { orderBy: { sentAt: 'desc' }, take: 50 } : false,
-    intelligence: true,
-  } });
+async function saveProfile(input: unknown, user: Actor, id?: string) {
+  const saved = await saveCustomer(input, user, id);
+  return { id: saved.id, updatedAt: saved.updatedAt };
 }
 
 /** /api/customers/... — path: [customers, id?, action?, subId?, subAction?] */
@@ -68,7 +61,7 @@ async function customers(req: NextRequest, user: Actor, path: string[]) {
   const body = async () => method === 'GET' ? {} : await req.json().catch(() => ({}));
   if (id === 'trash' && method === 'GET') {
     await requireUser(true);
-    return ok(await db.customer.findMany({ where: { deletedAt: { not: null } }, include: { owner: { select: { name: true } } }, orderBy: { deletedAt: 'desc' } }));
+    return ok(await db.customer.findMany({ where: { deletedAt: { not: null } }, select: { id:true, name:true, companyName:true, deletedAt:true, owner: { select: { name: true } } }, orderBy: { deletedAt: 'desc' } }));
   }
   if ((id === 'batch-delete' || id === 'batch-restore') && method === 'POST') {
     await requireUser(true);
@@ -78,11 +71,15 @@ async function customers(req: NextRequest, user: Actor, path: string[]) {
   if (id === 'assign' && method === 'POST') { const assigned = await assignCustomers(await body(), user); deliverLeadAlertsAfterResponse(); return ok(assigned); }
   if (!id) {
     if (method === 'GET') return ok(await customerList(user, Object.fromEntries(req.nextUrl.searchParams)));
-    if (method === 'POST') return ok(await saveCustomer(await body(), user), 201);
+    if (method === 'POST') return ok(await saveProfile(await body(), user), 201);
   }
   if (id && !action) {
-    if (method === 'GET') return ok(await customerDetail(id, user));
-    if (method === 'PUT') return ok(await saveCustomer(await body(), user, id));
+    if (method === 'GET') {
+      const detail = await legacyCustomerDetail(id, user, true);
+      if (!detail) throw new HttpError(404, '客户不存在或无权访问');
+      return ok(detail);
+    }
+    if (method === 'PUT') return ok(await saveProfile(await body(), user, id));
     if (method === 'DELETE') return ok(await deleteCustomer(id, user));
   }
   if (action === 'preview' && method === 'GET') return ok(await customerPreview(id, user));

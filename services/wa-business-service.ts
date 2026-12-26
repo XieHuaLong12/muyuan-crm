@@ -1,4 +1,4 @@
-import {allowedWaMessages,revokedWaMessages} from './wa-visibility';
+import {allowedWaMessages,revokedWaMessages,withdrawnWa} from './wa-visibility';
 export {revokedWaMessages} from './wa-visibility';
 import type {Prisma} from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -106,9 +106,9 @@ export async function waAccountForRoom(user:Actor,customerId:string,conversation
 
 export async function assertWaMediaReadable(id:string,by:'asset'|'message'='asset'){
   const revoked=await revokedWaMessages();
-  if(revoked&&await db.whatsAppMessage.findFirst({where:{
-    ...(by==='asset'?{mediaUrl:'/api/whatsapp/media/'+id}:{id}),AND:[revoked],
-  },select:{id:true}}))throw new HttpError(403,'此业务号已停用，不能访问媒体');
+  if(await db.whatsAppMessage.findFirst({where:{
+    ...(by==='asset'?{mediaUrl:'/api/whatsapp/media/'+id}:{id}),OR:[withdrawnWa,...(revoked?[revoked]:[])],
+  },select:{id:true}}))throw new HttpError(403,'业务号已停用或消息已撤回，不能访问媒体');
 }
 export async function assertExplicitBusiness(customerId:string,provider:string,accountId:string,selected?:string,roomId?:string){
   if(selected||roomId)return;

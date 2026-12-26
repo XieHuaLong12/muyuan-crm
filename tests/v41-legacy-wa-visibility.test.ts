@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { db } from '../lib/db';
 import { identityKey } from '../lib/contact-identity';
-import { legacyWaRows } from '../services/wa-legacy-visibility';
+import { allowedWaMessages } from '../services/wa-visibility';
+import { restrictedWaHistory,visibleWaHistory } from '../services/wa-metric-visibility';
+import { legacyWaRows,visibleLegacyFollowUps } from '../services/wa-legacy-visibility';
 import { businessKey } from '../services/wa-business-service';
 import { communicationHistory } from '../services/communication-history-service';
 import { taskInsight,actionCenter } from '../services/action-center-service';
@@ -124,6 +126,47 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
       assert.equal(await db.whatsAppMessage.count({where:{id:original.id,...await legacyWaRows(mixed.id,actor)}}),1);
     }finally{await db.whatsAppMessage.delete({where:{id:original.id}});}
   });
+  await t.test('仅入站记录保存原会话时，撤权业务号不能借用无会话导入记录绕行',async()=>{
+    const inbound=await add(mixed.id,null,good,forbidden+' inbound','INBOUND',5);
+    const readable=async()=>db.whatsAppMessage.count({where:{...await allowedWaMessages(),id:inbound.id}});
+    try{
+      await db.crmInbound.create({data:{messageId:inbound.id,customerId:mixed.id,conversationId:revoked.id,receivedAt:inbound.sentAt}});
+      assert.equal(await readable(),0);
+      await policy(bad,'READ_ONLY');
+      assert.equal(await readable(),1);
+    }finally{
+      await policy(bad,'REVOKED');
+      await db.whatsAppMessage.delete({where:{id:inbound.id}});
+    }
+  });
+  await t.test('孤立入站引用和联系人改绑时，历史、摘要、AI 任务和模型均按实际归属隔离',async()=>{
+    const old=await customer('old-link');
+    const stale=await add(old.id,active.id,good,forbidden+' moved','INBOUND',6);
+    const fallback=await add(old.id,null,good,forbidden+' archived','INBOUND',5);
+    const allowed=await add(old.id,null,good,visible+' original','INBOUND',7);
+    await db.crmInbound.create({data:{messageId:fallback.id,customerId:old.id,conversationId:revoked.id,receivedAt:fallback.sentAt}});
+    await db.task.create({data:{customerId:old.id,title:forbidden,description:forbidden,source:'AI',createdBy:actor.id,dueDate:new Date()}});
+    try{
+      assert.deepEqual(await restrictedWaHistory([old.id]),new Set([old.id]));
+      assert.equal(await db.customer.count({where:{id:old.id,AND:[await visibleWaHistory()]}}),0);
+      const rows=await db.whatsAppMessage.findMany({where:await legacyWaRows(old.id,actor),select:{id:true}});
+      assert.deepEqual(rows,[{id:allowed.id}]);
+      const archive=await communicationHistory(actor,{customer:old.id,q:old.name});
+      clean(archive);assert.deepEqual(archive.messages.map(m=>m.id),[allowed.id]);
+      const tasks=await listTasks(actor,{customerId:old.id});
+      clean(tasks);assert.equal(tasks.total,0);
+      await assert.rejects(analyzeIncrementalCustomer(old.id,actor),{status:403});
+      await policy(bad,'READ_ONLY');
+      assert.ok((await restrictedWaHistory([old.id])).has(old.id));
+      await db.whatsAppMessage.delete({where:{id:stale.id}});
+      assert.ok((await restrictedWaHistory([old.id])).has(old.id));
+      await db.whatsAppMessage.delete({where:{id:fallback.id}});
+      assert.equal((await restrictedWaHistory([old.id])).size,0);
+    }finally{
+      await policy(bad,'REVOKED');
+      await deleteTestCustomers({where:{id:old.id}});
+    }
+  });
   await t.test('可读会话不会混入原记录停权号或其他客户的正文',async()=>{
     const c=await getConversation(mixed.id,actor,active.id);
     clean(c);assert.equal(c.whatsappMessages.length,2);
@@ -241,5 +284,27 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
     assert.equal(result.total,2);assert.equal(result.messages.length,5);
     assert.ok(JSON.stringify(await getTurn(actor,legacy.id)).includes(forbidden));
     assert.ok(JSON.stringify(await demandProfile(actor,mixed.id)).includes(forbidden));
+  });
+  await t.test('消息撤回后原始历史、助手、AI 标题、交接和需求引文都不能回放',async()=>{
+    const archive=await db.followUp.create({data:{customerId:mixed.id,type:'OTHER',content:forbidden,createdBy:actor.id,followUpAt:when(0)}});
+    await db.inboxOperation.create({data:{key:identityKey(archive.id),userId:actor.id,assetId:businessKey(provider,bad),
+      threadId:last.id,audience:'DM',reference:archive.id,action:'HANDOVER',snapshot:identityKey(archive.id)}});
+    const snapshot=await createSnapshot(actor,thread.id,{ids:[mixed.id],filters:{}});
+    assert.equal(snapshot.rows[0].evidence,forbidden);
+    await db.whatsAppMessage.update({where:{id:last.id},data:{messageType:'DELETED',content:'[消息已撤回]'}});
+    assert.ok((await restrictedWaHistory([mixed.id])).has(mixed.id));
+    assert.equal(await db.whatsAppMessage.count({where:{id:last.id,...await legacyWaRows(mixed.id,actor)}}),0);
+    assert.equal(await db.followUp.count({where:{id:archive.id,AND:[await visibleLegacyFollowUps(actor)]}}),0);
+    const history=await communicationHistory(actor,{customer:mixed.id,q:marker});
+    assert.ok(history.messages.every(m=>m.id!==last.id));
+    clean(await getTurn(actor,legacy.id));clean(await readSnapshot(actor,snapshot.id));
+    const profile=await demandProfile(actor,mixed.id);
+    clean(profile.fields.find(f=>f.field==='size'));
+    assert.equal(profile.fields.find(f=>f.field==='quantity')?.value,'60');
+    await db.whatsAppMessage.update({where:{id:wrongOrigin.id},data:{messageType:'DELETED',content:'[消息已撤回]'}});
+    clean(await demandProfile(actor,mixed.id));
+    await assert.rejects(taskInsight(actor,aiTask.id),{status:404});
+    await assert.rejects(analyzeIncrementalCustomer(mixed.id,actor),{status:403});
+    assert.equal(await db.customerDemandField.count({where:{customerId:mixed.id,field:'size',value:forbidden}}),1);
   });
 });

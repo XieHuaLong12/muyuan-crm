@@ -57,12 +57,13 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
          OR (blockWa.provider=peer.provider AND blockWa.accountId=peer.accountId)
         ))
         AND wi.customerId IN (${Prisma.join(ids)}) AND wi.direction = 'INBOUND'
+        AND wi.messageType NOT IN ('DELETED','REVOKED','EDIT','REVOKE') AND wi.status NOT IN ('DELETED','REVOKED')
         AND (
           (ci.messageId IS NOT NULL AND ci.customerId = wi.customerId AND ci.answeredBy IS NULL)
           OR (ci.messageId IS NULL AND NOT EXISTS (
             SELECT 1 FROM WhatsAppMessage wo
             WHERE wo.customerId = wi.customerId AND wo.direction = 'OUTBOUND'
-              AND wo.status IN ('SENT', 'DELIVERED', 'READ') AND COALESCE(wo.countsReply, 1) = 1
+              AND wo.messageType NOT IN ('EDIT','REVOKE') AND wo.status IN ('SENT', 'DELIVERED', 'READ') AND COALESCE(wo.countsReply, 1) = 1
               AND wo.sentAt > wi.sentAt
               AND (
                 (wi.conversationId IS NOT NULL AND wo.conversationId = wi.conversationId)

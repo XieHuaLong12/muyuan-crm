@@ -1,6 +1,51 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { revokedWaMessages } from './wa-visibility';
+
+type Tx=Prisma.TransactionClient;
+
+/** A CRM reassignment may leave historical rows on the old customer. Prisma cannot
+ * compare columns from two models in a relation filter. Read only the conflicting
+ * row IDs, using the conversation and customer keys. A legacy import without either
+ * room pointer is legitimate. Never treat a conflicting inbound pointer as such. */
+async function detached(ids:string[]|undefined,tx:Tx):Promise<{id:string}[]>{
+  if(ids&&!ids.length)return [];
+  if(ids&&ids.length>5000){
+    const rows:{id:string}[]=[];
+    for(let i=0;i<ids.length;i+=5000)rows.push(...await detached(ids.slice(i,i+5000),tx));
+    return rows;
+  }
+  const bound=ids?Prisma.sql`AND m.customerId IN (${Prisma.join(ids)})`:Prisma.empty;
+  return tx.$queryRaw<{id:string}[]>(Prisma.sql`
+    SELECT m.id FROM WhatsAppMessage m
+    JOIN WhatsAppConversation r ON r.id=m.conversationId
+    JOIN WhatsAppContact c ON c.id=r.contactId
+    WHERE (c.customerId IS NULL OR c.customerId<>m.customerId OR c.status NOT IN ('MATCHED','MANUAL')) ${bound}
+    UNION ALL
+    SELECT m.id FROM CrmInbound i
+    JOIN WhatsAppMessage m ON m.id=i.messageId
+    LEFT JOIN WhatsAppConversation r ON r.id=i.conversationId
+    LEFT JOIN WhatsAppContact c ON c.id=r.contactId
+    WHERE (i.customerId<>m.customerId OR (m.conversationId IS NOT NULL AND m.conversationId<>i.conversationId)
+      OR (m.conversationId IS NULL AND (c.customerId IS NULL OR c.customerId<>m.customerId OR c.status NOT IN ('MATCHED','MANUAL'))))
+    ${bound}
+  `);
+}
+
+export async function blockedHistoryMessages(tx:Tx=db,ids?:string[]):Promise<Prisma.WhatsAppMessageWhereInput>{
+  const [blocked,stale]=await Promise.all([revokedWaMessages(tx),detached(ids,tx)]);
+  // A deletion marker can replace a message body after AI summaries and notes were
+  // saved. Neither the tombstone nor the previously captured text is a valid source.
+  const denied:Prisma.WhatsAppMessageWhereInput[]=[
+    {messageType:{in:['DELETED','REVOKED']}},{status:{in:['DELETED','REVOKED']}},
+  ];
+  if(blocked)denied.push(blocked);
+  if(stale.length)denied.push({id:{in:[...new Set(stale.map(r=>r.id))]}});
+  return {OR:denied};
+}
+export async function readableHistoryMessages(tx:Tx=db,ids?:string[]):Promise<Prisma.WhatsAppMessageWhereInput>{
+  return {NOT:await blockedHistoryMessages(tx,ids)};
+}
 
 /**
  * Old reply reviews, AI verdicts and outreach touches can contain text merged from
@@ -8,16 +53,20 @@ import { revokedWaMessages } from './wa-visibility';
  * display or regenerate a mixed snapshot from an incomplete set of source rows.
  * Live conversation metrics still filter individual WhatsApp messages.
  */
-export async function visibleWaHistory(tx:Prisma.TransactionClient=db):Promise<Prisma.CustomerWhereInput>{
-  const blocked=await revokedWaMessages(tx);
-  return blocked?{whatsappMessages:{none:blocked}}:{};
+export async function visibleWaHistory(tx:Tx=db):Promise<Prisma.CustomerWhereInput>{
+  return {whatsappMessages:{none:await blockedHistoryMessages(tx)}};
 }
 
-export async function restrictedWaHistory(ids:string[],tx:Prisma.TransactionClient=db){
-  const blocked=await revokedWaMessages(tx);
-  if(!blocked||!ids.length)return new Set<string>();
-  const rows=await tx.whatsAppMessage.findMany({
-    where:{customerId:{in:ids},...blocked},select:{customerId:true},distinct:['customerId'],
-  });
-  return new Set(rows.map(r=>r.customerId));
+export async function restrictedWaHistory(ids:string[],tx:Tx=db){
+  const restricted=new Set<string>();
+  const keys=[...new Set(ids)];
+  for(let start=0;start<keys.length;start+=5000){
+    const batch=keys.slice(start,start+5000);
+    const blocked=await blockedHistoryMessages(tx,batch);
+    const rows=await tx.whatsAppMessage.groupBy({
+      by:['customerId'],where:{customerId:{in:batch},...blocked},
+    });
+    for(const row of rows)restricted.add(row.customerId);
+  }
+  return restricted;
 }

@@ -1,3 +1,5 @@
+import {isWithdrawnWa} from './wa-visibility';
+import {waRoomRevision} from './wa-message-events';
 import { assertExplicitBusiness,assertWaMediaReadable,revokedWaMessages,assertWaSend, businessKey, gupshupUsable, waAccountForRoom } from './wa-business-service';
 import { templateHoles } from '@/lib/inbox-guard';
 import { canonicalPhone } from '@/lib/contact-identity';
@@ -21,7 +23,7 @@ import { replayWhatsAppReceipts } from './whatsapp-webhook-service';
 
 export const sendMessageSchema = z.object({ customerId: z.string().min(1).max(191),
   businessKey:z.string().length(64).optional(),businessVersion:z.number().int().nonnegative().optional(),
-  basedOnMessageId:z.string().min(1).max(191).nullable().optional(),conversationId:z.string().min(1).max(191).optional(),sendKind:z.enum(['manual','draft','quick']).default('manual'),
+  revision:z.number().int().nonnegative().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(),conversationId:z.string().min(1).max(191).optional(),sendKind:z.enum(['manual','draft','quick']).default('manual'),
   content: z.string().trim().max(4096).default(''), mediaAssetId: z.string().min(1).optional(), requestId: z.string().uuid(),
   // The Chinese the salesperson wrote before 译成客户语言 (or a quick reply's Chinese), kept with the message.
   original: z.string().trim().max(4000).default('') }).refine(v=>v.content.length>0||!!v.mediaAssetId,'请输入消息或选择附件');
@@ -81,14 +83,16 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
     :await customerServiceWindow(customerId,user,account);
   const blocked=room?.contact.phoneE164?await db.crmChannel.findFirst({where:{customerId,normalized:room.contact.phoneE164,OR:[{blocked:true},{valid:false},{available:false}]},select:{id:true}}):null;
   const reason=archive?'历史消息没有可核实的会话归属，仅供查看':blocked?'该号码已禁联或不可用':business?.reason||(!business?'请先选择已连接的业务号':'');
-  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:page.reverse().map(m=>({...m,mediaUrl:messageMediaHref(m),attachmentMetadata:attachmentLabels(m.attachmentMetadata)})),nextCursor:hasMore?page[0].id:null,stage:customer.stage,
+  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:page.reverse().map(m=>isWithdrawnWa(m)
+      ?{...m,content:'[消息已撤回]',messageType:'DELETED',mediaUrl:null,fileName:null,mimeType:null,attachmentMetadata:null}
+      :{...m,mediaUrl:messageMediaHref(m),attachmentMetadata:attachmentLabels(m.attachmentMetadata)}),nextCursor:hasMore?page[0].id:null,stage:customer.stage,
     lastInboundAt:window.lastCustomerMessageAt,configured:!reason&&!!business?.canSend,businessKey:business?.key??null,
     businessVersion:business?.version??0,alias:business?.alias||'',brand:business?.brand||'',reason,
     templates:!!business?.templates&&!reason,...window};
 }
 
 export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: string) {
-  const { customerId, content, requestId, mediaAssetId, original, conversationId, sendKind,businessKey:requestedKey,businessVersion,basedOnMessageId } = sendMessageSchema.parse(input);
+  const { customerId, content, requestId, mediaAssetId, original, conversationId, sendKind,businessKey:requestedKey,businessVersion,basedOnMessageId,revision } = sendMessageSchema.parse(input);
   const customer = await accessible(customerId, user);
   if(templateHoles(content))throw new HttpError(400,'还有未替换的变量，请核对后发送');
   const asset = mediaAssetId ? await db.mediaAsset.findFirst({where:{id:mediaAssetId,customerId}}) : null;
@@ -167,7 +171,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   try {
     message = await bindSend(user,{ customerId, requestId, waId: destination, source: provider,providerAccountId,
       sourcePhone:canonicalPhone(source,undefined,true),destinationPhone:canonicalPhone(destination,undefined,true),
-      direction: 'OUTBOUND', sender: source, sentById: user.id, content, mediaUrl, mimeType:asset?.mimeType, fileName:asset?.fileName, messageType: kind.toUpperCase(), status: 'PENDING', sentAt: new Date(), raw: '{}' },sendKind,conversationId,undefined,basedOnMessageId);
+      direction: 'OUTBOUND', sender: source, sentById: user.id, content, mediaUrl, mimeType:asset?.mimeType, fileName:asset?.fileName, messageType: kind.toUpperCase(), status: 'PENDING', sentAt: new Date(), raw: '{}' },sendKind,conversationId,undefined,basedOnMessageId,revision);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId } });
@@ -180,6 +184,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
 
   try{
     await assertWaSend(provider,providerAccountId,businessVersion);
+    if((revision??0)!==await waRoomRevision(message.conversationId))throw new HttpError(409,'消息已编辑或撤回');
     if(transport==='META'&&!await db.whatsAppIntegration.findFirst({where:{phoneNumberId,status:'CONNECTED',updatedAt:integration?.updatedAt},select:{id:true}}))throw new HttpError(409,'业务号授权已变化，请重新核实');
   }catch{
     return {message:await db.whatsAppMessage.update({where:{id:message.id},data:{status:'FAILED'}}),error:'授权或发件身份发生变化，没有提交消息'};

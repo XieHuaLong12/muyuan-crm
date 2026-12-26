@@ -20,8 +20,9 @@ export function TemplatePicker({thread:t,close,changed}:{thread:Thread;close:()=
   const [error,fail]=useState(''),[busy,wait]=useState(false),[refresh,reload]=useState(0),[bound]=useState(t.messages.at(-1)?.id||null);
   const valid=sending.templates&&sending.configured&&!sending.optedOut&&!!sending.businessKey;
   const [sendingVersion]=useState(sending.businessVersion);
+  const [revision]=useState(sending.revision);
   const [attempt,newAttempt]=useState(requestId);
-  const stale=bound!==(t.messages.at(-1)?.id||null)||sendingVersion!==sending.businessVersion;
+  const stale=bound!==(t.messages.at(-1)?.id||null)||sendingVersion!==sending.businessVersion||revision!==sending.revision;
   const select=(list:TemplateList,next:string)=>{choose(next);fill(list.fills[next]?.map(v=>v.value)||[]);newAttempt(requestId());};
   useEffect(()=>{
     let live=true;
@@ -43,7 +44,7 @@ export function TemplatePicker({thread:t,close,changed}:{thread:Thread;close:()=
     wait(true);fail('');
     try{
       const response=await api<WaOutcome>('whatsapp/templates','POST',{customerId:customer.id,conversationId:activeRoom,businessKey:sending.businessKey,
-        businessVersion:sendingVersion,basedOnMessageId:bound,requestId:attempt,templateId:id,params:values.map(v=>v.trim()),expectedText:preview});
+        businessVersion:sendingVersion,revision,basedOnMessageId:bound,requestId:attempt,templateId:id,params:values.map(v=>v.trim()),expectedText:preview});
       changed(waResult(response));close();
     }catch(e){fail(explain(e));}finally{wait(false);}
   }

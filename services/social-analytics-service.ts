@@ -1,3 +1,4 @@
+import {visibleInquiryOwners} from './crm-touch-service';
 import type { Prisma } from '@prisma/client';
 import { formatInTimeZone } from 'date-fns-tz';
 import { db } from '@/lib/db';
@@ -105,7 +106,8 @@ function resolveReturns(threads:Thread[],assets:Map<string,Asset>,now:Date){
   return {status,references};
 }
 
-function measure(threads:Thread[],assetMap:Map<string,Asset>,opt:ContactOptions){
+function measure(threads:Thread[],assetMap:Map<string,Asset>,opt:ContactOptions,
+  owners:Map<string,string>,inquiryRefs:Map<string,string>){
   const {status,references}=resolveReturns(threads,assetMap,opt.now);
   const events:Touch[]=[],excluded={spam:0,own:0,unknown:0};
   const leads=new Map<string,{item:Interaction;customer:NonNullable<Thread['visitor']['customer']>;at:Date}>();
@@ -136,9 +138,13 @@ function measure(threads:Thread[],assetMap:Map<string,Asset>,opt:ContactOptions)
       else record(item,'customers',item.customerId,at,'按已关联客户去重');
     };
     const customer=t.visitor.customer;
-    if(t.inquiryId&&customer){
-      const ref=t.messages.find(m=>references.has(m.id))||entry;
-      if(include(ref.sentAt))leads.set(t.inquiryId,{item:detail(ref),customer,at:ref.sentAt});
+    if(t.inquiryId&&customer&&owners.get(t.inquiryId)===customer.id){
+      // A SOCIAL inquiry follows the actual inbound message the reviewer chose.
+      // Another thread sharing that inquiry ID must not claim its date or ad.
+      const source=inquiryRefs.get(t.inquiryId);
+      const ref=source?t.messages.find(m=>m.id===source&&m.direction==='INBOUND'&&m.human!==false)
+        :t.messages.find(m=>references.has(m.id))||entry;
+      if(ref&&include(ref.sentAt))leads.set(t.inquiryId,{item:detail(ref),customer,at:ref.sentAt});
     }
     if(t.pendingSince&&t.pendingSince<=opt.now&&t.visitor.status!=='IGNORED'&&!t.ignoredAt){
       const pending=t.messages.find(m=>m.direction==='INBOUND'&&+m.sentAt===+t.pendingSince!);
@@ -287,7 +293,9 @@ export async function socialAnalytics(user:Actor,input:unknown={},now=new Date()
     if(batch.length<200)break;
     after=batch.at(-1)!.id;
   }
-  const result=measure(threads,map,opt);
+  const inquiryRefs=new Map<string,string>();
+  const owners=await visibleInquiryOwners(user,threads.flatMap(t=>t.inquiryId?[t.inquiryId]:[]),db,inquiryRefs);
+  const result=measure(threads,map,opt,owners,inquiryRefs);
   await conversions(result,user,now);
   const rows=result.events.filter(r=>
     (!q.country||q.country===r.country)&&(!q.product||r.product.toLocaleLowerCase().includes(q.product.toLocaleLowerCase()))&&

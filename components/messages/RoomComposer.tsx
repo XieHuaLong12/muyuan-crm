@@ -125,7 +125,7 @@ export function RoomComposer({channel,scope,controller:p,changed,locate,containe
           if(!mounted.current)break;
           const key=JSON.stringify([wa.sending.businessKey,wa.activeRoom,based,i?null:text,id]);
           const r=await api<WaOutcome>('whatsapp/send','POST',{customerId:wa.customer.id,conversationId:wa.activeRoom,businessKey:wa.sending.businessKey,
-            businessVersion:wa.sending.businessVersion,basedOnMessageId:based,sendKind:kind,mediaAssetId:id,content:i?'':text.trim(),
+            businessVersion:wa.sending.businessVersion,revision:wa.sending.revision,basedOnMessageId:based,sendKind:kind,mediaAssetId:id,content:i?'':text.trim(),
             original:i?'':original.slice(0,4000),requestId:operation(key)});
           if(r.message.status==='FAILED')attempts.current.delete(key);
           if(!['ENQUEUED','SENT','DELIVERED','READ'].includes(r.message.status))throw new Error(waResult(r));

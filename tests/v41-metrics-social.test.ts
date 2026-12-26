@@ -1,3 +1,4 @@
+import {identityKey} from '../lib/contact-identity';
 import assert from 'node:assert/strict';
 import { randomUUID,createHash } from 'node:crypto';
 import test from 'node:test';
@@ -59,15 +60,19 @@ test('V4.1 X31 · 10 条评论，成熟私邀 3/6，观察中 1，有效客户 2
     await db.customer.deleteMany({where:{id:{in:customers}}});
   });
   const post=await db.socialPost.create({data:{assetId,key:key(),externalId:key(),text:'private-post-body',title:'验收帖子',adCandidates:[adId,key()]}});
+  const origin:{id:string;reference:string;threadId:string}[]=[];
   for(let i=0;i<11;i++){
+    const threadId=randomUUID(),reference=randomUUID();
     let customerId:string|undefined,inquiryId:string|undefined;
     if(i<2){
       const customer=await db.customer.create({data:{name:'X31 '+i,stage:'QUOTED',ownerId:admin.id,productInterest:'卷包床垫',
         country:'澳大利亚',city:'Sydney',countryCode:'AU',purchaseType:i?'PERSONAL':'WHOLESALE',manualFields:{purchaseType:{source:'manual'}}}});
       customerId=customer.id;
       customers.push(customer.id);
-      const lead=await db.customerLeadAttribution.create({data:{leadKey:key(),status:'MATCHED',source:'SOCIAL',occurredAt:at(4),customerId,adId,accountId:account}});
+      const lead=await db.customerLeadAttribution.create({data:{leadKey:'social:'+identityKey(assetId,threadId,reference),
+        answers:{interaction:'COMMENT',reference},status:'MATCHED',source:'SOCIAL',occurredAt:at(4),customerId,adId,accountId:account}});
       inquiryId=lead.id;
+      origin.push({id:inquiryId,reference,threadId});
       await db.quotation.create({data:{customerId,quoteNumber:key(),product:'样品',quantity:1,unitPrice:99,currency:'USD',incoterm:'FOB',
         notes:'',createdBy:admin.id,status:i===0?'SENT':'DRAFT',sentAt:i===0?at(6):null}});
       if(!i){
@@ -78,10 +83,10 @@ test('V4.1 X31 · 10 条评论，成熟私邀 3/6，观察中 1，有效客户 2
     const visitor=await db.socialVisitor.create({data:{assetId,key:key(),externalId:key(),name:'访客 '+i,customerId}});
     const visitorId=visitor.id;
     const comment=await db.socialThread.create({data:{
-      key:key(),assetId,externalId:key(),visitorId,kind:'COMMENT',postId:post.id,lastAt:at(4),inquiryId,
+      id:threadId,key:key(),assetId,externalId:key(),visitorId,kind:'COMMENT',postId:post.id,lastAt:at(4),inquiryId,
       pendingSince:i<3?null:at(4),category:i===10?'SPAM':'INQUIRY',
     }});
-    await db.socialMessage.create({data:{threadId:comment.id,key:key(),externalId:key(),direction:'INBOUND',origin:'WEBHOOK',
+    await db.socialMessage.create({data:{id:reference,threadId:comment.id,key:key(),externalId:key(),direction:'INBOUND',origin:'WEBHOOK',
       text:'private-comment-body',human:true,source:i<2?'AD':'UNATTRIBUTED',adId:i<2?adId:null,status:'RECEIVED',sentAt:at(4),changedAt:at(4)}});
     if(i>=7)continue;
     const externalId=key();
@@ -112,6 +117,18 @@ test('V4.1 X31 · 10 条评论，成熟私邀 3/6，观察中 1，有效客户 2
   assert.equal(r.summary.publicTime.p90,30);
   assert.deepEqual(r.breakdown.flatMap(x=>x.spend),[{currency:'USD',amount:'100.00'}]);
   assert.ok(!JSON.stringify(r).includes('private-'));
+  const evidence=origin[0];
+  const correct={interaction:'COMMENT',reference:evidence.reference};
+  // A matching customer alone must not grant an inquiry to a missing, mismatched or deleted message.
+  for(const answers of [{interaction:'COMMENT'},{...correct,reference:origin[1].reference},{...correct,interaction:'DM'}]){
+    await db.customerLeadAttribution.update({where:{id:evidence.id},data:{answers}});
+    const hidden=(await socialAnalytics(admin,query,now)).summary.totals;
+    assert.deepEqual([hidden.inquiries,hidden.qualified,hidden.orders,hidden.quoted],[1,1,0,0]);
+  }
+  await db.customerLeadAttribution.update({where:{id:evidence.id},data:{answers:correct}});
+  await db.socialMessage.update({where:{id:evidence.reference},data:{deletedAt:at(10)}});
+  assert.equal((await socialAnalytics(admin,query,now)).summary.totals.orders,0);
+  await db.socialMessage.update({where:{id:evidence.reference},data:{deletedAt:null}});
   const paid=await socialAnalytics(admin,{...query,metric:'comments',traffic:'paid'},now);
   assert.equal(paid.total,2);
   const narrow=await socialAnalytics(admin,{...query,metric:'orders',product:'卷包床垫'},now);

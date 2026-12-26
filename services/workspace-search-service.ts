@@ -14,7 +14,7 @@ export async function searchWorkspace(user:Actor,input:unknown):Promise<Workspac
     db.customer.findMany({where:{...scope(user),OR:[
       {name:text},{remarkName:text},{companyName:text},{company:{name:text}},
       ...(phone?[{phone},{whatsapp:phone},{phoneE164:phone},{whatsappNormalized:phone},
-        {crmChannels:{some:{valid:true,normalized:phone}}}]:[]),
+        {crmChannels:{some:{valid:true,kind:{in:['WhatsApp','手机','固定电话']},normalized:phone}}}]:[]),
     ]}, select:{id:true,name:true,remarkName:true,companyName:true,country:true,company:{select:{name:true}},phone:true,whatsapp:true,phoneE164:true},
       take:10,orderBy:[{updatedAt:'desc'},{id:'asc'}]}),
     db.quickReply.findMany({where:{deletedAt:null,AND:[{OR:[{ownerId:null},{ownerId:user.id}]},{OR:[{title:text},{zh:text}]}]},

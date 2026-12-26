@@ -1,5 +1,5 @@
 import {visibleLegacyTaskSource,visibleLegacyFollowUps} from './wa-legacy-visibility';
-import {restrictedWaHistory} from './wa-metric-visibility';
+import {customerRedactions,legacyCustomerView} from './legacy-customer-service';
 import {allowedWaFiles,allowedWaContacts} from './wa-visibility';
 import {maskAccount} from './wa-business-service';
 import {socialEvidence} from './crm-touch-service';
@@ -535,10 +535,7 @@ export async function readProfile(user: Actor, input: unknown) {
           take: 15,
         })
       : [];
-  const { submissions, leadAttributions, ...customer } = c;
-  if((await restrictedWaHistory([customerId])).has(customerId)){
-    customer.aiSummary='';customer.aiNextAction='';customer.aiLastAnalyzedAt=null;
-  }
+  const { submissions, leadAttributions, ...customer } = legacyCustomerView(c,await customerRedactions(user,[customerId]));
   customer.whatsappContacts=customer.whatsappContacts.map(contact=>({...contact,accountId:maskAccount(contact.accountId)}));
   const lastActor=c.stageHistory[0]?.changedBy;
   const changedBy=lastActor?(await db.user.findUnique({where:{id:lastActor},select:{name:true}}))?.name||'系统':'';

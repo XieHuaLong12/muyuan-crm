@@ -1,3 +1,4 @@
+import {withdrawnWa} from './wa-visibility';
 import {visibleLegacyTasks} from './wa-legacy-visibility';
 import { lockCustomer } from './contact-identity-service';
 import { retryTransaction } from '@/lib/transaction-retry';
@@ -68,7 +69,7 @@ export async function syncCustomerWorkflow(customerId: string) {
       for (const rule of ['first-contact','reply','quote','follow']) await resolveRule(tx,c.id,`${rule}:${c.id}:`);
       return;
     }
-    const firstWaiting=await tx.crmInbound.findFirst({where:{customerId,answeredBy:null},orderBy:[{receivedAt:'asc'},{seq:'asc'}]});
+    const firstWaiting=await tx.crmInbound.findFirst({where:{customerId,answeredBy:null,message:{NOT:withdrawnWa}},orderBy:[{receivedAt:'asc'},{seq:'asc'}]});
     const tracked=firstWaiting||await tx.crmInbound.findFirst({where:{customerId},select:{seq:true}});
     const firstKey=!firstWaiting&&!c.manualContactAt&&!c.historyState&&c.firstContactDueAt&&!c.pendingAssignment&&!c.firstContactAt&&!c.contactedAt&&!c.lastOutboundAt&&!c.lastFollowUpAt&&!isTerminalStage(c.stage)?`first-contact:${c.id}:${c.assignedAt?.getTime()||c.firstContactDueAt.getTime()}`:undefined;
     await resolveRule(tx,c.id,`first-contact:${c.id}:`,firstKey);

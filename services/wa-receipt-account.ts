@@ -5,6 +5,9 @@ import {db} from '@/lib/db';
 import {gupshupSource} from '@/lib/gupshup';
 
 export const waReviewReasons={
+  WA_CHANGE_INVALID:'编辑或撤回事件缺少可核实的消息、方向、号码或平台时间，未按新消息入账',
+  WA_CHANGE_PENDING:'编辑或撤回先于原消息到达，等待原消息后可重新核对',
+  WA_CHANGE_CONFLICT:'编辑或撤回的消息证据冲突，请核对原账号、会话、目标、时间和消息类型',
   WA_RECHECK_ERROR:'暂时无法完成本地重核，原始证据已保留，可稍后再试',
   WA_ACCOUNT_MISSING:'回调没有可验证的接收业务号，请核对平台原始接收身份',
   WA_PROVIDER_CHANGED:'接收渠道与原始记录不一致，不能自动改投',

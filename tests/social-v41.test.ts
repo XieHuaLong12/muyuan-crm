@@ -476,6 +476,10 @@ test('V4.1 社交收件箱 · 隔离 MySQL 与本地适配器，不触达 Meta',
     const id=verified.customerId;customerIds.add(id);
     const source=await db.customerLeadAttribution.findFirstOrThrow({where:{customerId:id,source:'SOCIAL'}});
     assert.equal(source.adId,'original-ad');
+    const created=await db.customer.findUniqueOrThrow({where:{id}});
+    assert.equal(created.sourceDetail,'Facebook · 私信');
+    const audit=await db.socialAudit.findFirstOrThrow({where:{customerId:id,kind:'CREATE',assetId:c.id}});
+    assert.deepEqual(asRecord(audit.evidence).origin,{platform:c.platform,kind:'DM',brand:c.brand,account:c.name});
     assert.equal(await db.leadSubmission.count({where:{customerId:id}}),0);
     await identify(sales,one.id,'INQUIRY',{messageId:old.id});
     assert.equal(await db.customerLeadAttribution.count({where:{customerId:id,source:'SOCIAL'}}),1);

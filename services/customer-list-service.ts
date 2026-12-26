@@ -1,4 +1,5 @@
-import {socialEvidence} from './crm-touch-service';
+import {visibleLegacyFollowUps,visibleLegacyTaskSource} from './wa-legacy-visibility';
+import {customerRedactions,legacyCustomerView,visibleLegacyLeads} from './legacy-customer-service';
 import { authorizedReplies } from './crm-queue-service';
 import { KANBAN_STAGES } from '@/lib/bos-kanban';
 import { effectivePurchase } from '@/lib/lead-presentation';
@@ -116,8 +117,8 @@ function entryFilter(q:CustomerListQuery,settings:{timezone:string;workStartHour
   const byEntry = async (initial: Prisma.CustomerWhereInput): Promise<Prisma.CustomerWhereInput> => {
     let base=initial;
     if(q.ad){
-      const permitted=await socialEvidence(user);
-      base={AND:[base,{leadAttributions:{some:{AND:[permitted.leads,{OR:[
+      const permitted=await visibleLegacyLeads(user);
+      base={AND:[base,{leadAttributions:{some:{AND:[permitted,{OR:[
         {adId:q.ad},{adName:{contains:q.ad}},{campaignName:{contains:q.ad}},
       ]}]}}}]};
     }
@@ -242,14 +243,15 @@ export async function customerList(user: Actor, input: unknown, columnPages?:Rec
   }
   const total=summary[q.work];
   const ids=rows.map(c=>c.id);
-  const [facts,due,active]=await Promise.all([
+  const [facts,due,active,restricted]=await Promise.all([
     workRows(scope(user),ids,now,settings,replies,user),
-    db.task.groupBy({by:['customerId'],where:{customerId:{in:ids},customer:scope(user),...followWhere},_min:{dueDate:true}}),
-    lastSocial(user,ids),
+    db.task.groupBy({by:['customerId'],where:{customerId:{in:ids},customer:scope(user),AND:await visibleLegacyTaskSource(),...followWhere},_min:{dueDate:true}}),
+    lastSocial(user,ids),customerRedactions(user,ids),
   ]);
   const earliest=new Map(due.map(t=>[t.customerId,t._min.dueDate]));
   return {summary,prefs,board:columnPages?{columns,size}:null,
-    rows: rows.map(c => {
+    rows: rows.map(row => {
+      const c=legacyCustomerView(row,restricted);
       const last=[active.get(c.id),c.lastWhatsAppAt,c.lastInboundAt,c.lastOutboundAt].filter((d):d is Date=>!!d).sort((a,b)=>+b-+a)[0];
       const next=[earliest.get(c.id),c.nextFollowUpAt].filter((d):d is Date=>!!d).sort((a,b)=>+a-+b)[0];
       return {...c,revisit:revisits.get(c.id),work:facts.get(c.id),contact:contactNumber(c),entryZone:confirmedZone(c).timezone,
@@ -265,16 +267,17 @@ export async function customerList(user: Actor, input: unknown, columnPages?:Rec
  */
 export async function customerPreview(id: unknown, user: Actor) {
   const customerId = z.string().trim().min(1).max(191).parse(id);
+  const [visibility,restricted] = await Promise.all([visibleLegacyFollowUps(user),customerRedactions(user,[customerId])]);
   const c = await db.customer.findFirst({
     where: { id: customerId, ...scope(user) },
     include: {
       owner: { select: { name: true } },
       deals: { select: { id: true, dealAmount: true, currency: true, dealDate: true }, orderBy: { dealDate: 'desc' } },
-      followUps: { select: { id: true, type: true, content: true, followUpAt: true, nextFollowUpAt: true }, orderBy: { followUpAt: 'desc' }, take: 3 },
-      _count: { select: { followUps: true, submissions: true } },
+      followUps: { where:visibility, select: { id: true, type: true, content: true, followUpAt: true, nextFollowUpAt: true }, orderBy: { followUpAt: 'desc' }, take: 3 },
+      _count: { select: { followUps: {where:visibility}, submissions: true } },
     },
   });
   if (!c) throw new HttpError(404, '客户不存在或无访问权限');
-  const { _count, ...customer } = c;
-  return { ...customer, contact: contactNumber(c), followUpCount: _count.followUps, submissionCount: _count.submissions };
+  const { _count, ...customer } = legacyCustomerView(c,restricted);
+  return { ...customer, contact: contactNumber(customer), followUpCount: _count.followUps, submissionCount: _count.submissions };
 }

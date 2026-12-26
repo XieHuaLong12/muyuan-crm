@@ -1,4 +1,4 @@
-import { allowedWaContacts,allowedWaMessages } from './wa-visibility';
+import { allowedWaContacts } from './wa-visibility';
 import { restrictedWaHistory } from './wa-metric-visibility';
 import { legacyWaRows,visibleDemandFields } from './wa-legacy-visibility';
 import { runAi, sceneStates } from './ai/gateway';
@@ -52,7 +52,7 @@ async function demandRoom(user:Actor,customerId:string,conversationId?:string,tx
   if(rooms.length===1 && ['MATCHED','MANUAL'].includes(rooms[0].contact.status)) return rooms[0].id;
   if(conversationId||rooms.length) throw new HttpError(403,'会话归属待核实，不能提取需求');
   const legacy=await tx.whatsAppMessage.groupBy({by:['providerAccountId','conversationId','source','waId'],
-    where:{...await allowedWaMessages(tx),customerId,customer:scope(user),direction:'INBOUND'},take:2,orderBy:{providerAccountId:'asc'}});
+    where:{...await legacyWaRows(customerId,user,tx),direction:'INBOUND'},take:2,orderBy:{providerAccountId:'asc'}});
   if (legacy.length>1 || legacy[0]?.conversationId) throw new HttpError(409,'历史业务号未确认，请先核对会话');
   return null;
 }

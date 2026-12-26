@@ -1,3 +1,4 @@
+import {waRoomRevision} from './wa-message-events';
 import { assertExplicitBusiness,assertWaSend, businessKey } from './wa-business-service';
 import { templateHoles } from '@/lib/inbox-guard';
 import { bindSend } from './crm-reply-service';
@@ -206,7 +207,7 @@ async function checkTemplateAccount(customerId:string,conversationId?:string,sel
   return {accountId,stamp,version:pinned};
 }
 
-export const templateSendSchema = z.object({expectedText:z.string().max(20000).optional(),businessKey:z.string().length(64).optional(),businessVersion:z.number().int().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
+export const templateSendSchema = z.object({revision:z.number().int().nonnegative().optional(),expectedText:z.string().max(20000).optional(),businessKey:z.string().length(64).optional(),businessVersion:z.number().int().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
   params: z.array(z.string().trim().min(1, '请填写模板中的每个变量').max(1000)).max(20).default([]), requestId: z.string().uuid() });
 
 export async function sendTemplateMessage(input: unknown, user: Actor) {
@@ -237,7 +238,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   try {
     message = await bindSend(user,{ customerId: v.customerId, requestId: v.requestId, waId: destination, source: provider, providerAccountId,
       sourcePhone: canonicalPhone(source, undefined, true), destinationPhone: canonicalPhone(destination, undefined, true), direction: 'OUTBOUND', sender: source, sentById: user.id, content,
-      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId,v.basedOnMessageId);
+      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId,v.basedOnMessageId,v.revision);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId: v.requestId } });
@@ -256,6 +257,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
       await recipientNumber(current,provider,providerAccountId,v.conversationId)!==destination)
       throw new HttpError(409,'收件身份或许可已更改');
     await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,connection.version,connection);
+    if((v.revision??0)!==await waRoomRevision(message.conversationId))throw new HttpError(409,'消息已编辑或撤回');
   }catch{
     const failed=await db.whatsAppMessage.update({where:{id:message.id},data:{status:'FAILED',failedAt:new Date()}});
     return {message:failed,error:'授权、业务号或客户联系许可已变化，模板消息未提交。'};

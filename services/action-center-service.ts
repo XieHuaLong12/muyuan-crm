@@ -1,6 +1,5 @@
 import { visibleLegacyFollowUps, visibleLegacyTasks } from './wa-legacy-visibility';
-import { allowedWaMessages } from './wa-visibility';
-import { restrictedWaHistory, visibleWaHistory } from './wa-metric-visibility';
+import { readableHistoryMessages, restrictedWaHistory, visibleWaHistory } from './wa-metric-visibility';
 import { Prisma } from '@prisma/client';
 import { quotationAmount } from '@/lib/quotation-amount';
 import { z } from 'zod';
@@ -274,7 +273,7 @@ export async function taskInsight(user: Actor, taskId: string) {
           id: true, name: true, companyName: true, country: true, stage: true, whatsapp: true, email: true, phone: true, language: true,
           productInterest: true, estimatedOrderValue: true, currency: true, aiScore: true, aiIntent: true, aiNextAction: true, nextFollowUpAt: true,
           followUps: { where:await visibleLegacyFollowUps(user),orderBy: { followUpAt: 'desc' }, take: 5, select: { id: true, type: true, content: true, followUpAt: true } },
-          whatsappMessages: { orderBy: { sentAt: 'desc' }, take: 5, where: user.role==='ADMIN'?await allowedWaMessages():{id:{in:[]}}, select: { id: true, direction: true, content: true, sentAt: true } },
+          whatsappMessages: { orderBy: { sentAt: 'desc' }, take: 5, where: user.role==='ADMIN'?await readableHistoryMessages(db,[task.customerId]):{id:{in:[]}}, select: { id: true, direction: true, content: true, sentAt: true } },
           quotations: { orderBy: { createdAt: 'desc' }, take: 3, select: { id: true, quoteNumber: true, product: true, quantity: true, unitPrice: true, currency: true, status: true, sentAt: true } },
         },
       })

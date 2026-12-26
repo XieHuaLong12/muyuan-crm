@@ -143,11 +143,12 @@ export async function archiveMessageMedia(messageId:string){
   const mimeType=ref.mimeType||file.mimeType||'application/octet-stream',bare=mimeType.split(';')[0];
   const fileName=ref.fileName||`${message.messageType.toLowerCase()}-${message.id}.${extensions[bare]||'bin'}`;
   const asset=await storeMedia({customerId:message.customerId,createdBy:'SYSTEM',fileName,mimeType,buffer:file.buffer});
-  const saved=await db.whatsAppMessage.updateMany({where:{id:message.id,mediaUrl:message.mediaUrl},data:{mediaUrl:`/api/whatsapp/media/${asset.id}`,mimeType,fileName:asset.fileName}});
-  if(saved.count)return asset.id;
+  const saved=await db.whatsAppMessage.updateMany({where:{id:message.id,mediaUrl:message.mediaUrl,messageType:message.messageType,customerId:message.customerId},data:{mediaUrl:`/api/whatsapp/media/${asset.id}`,mimeType,fileName:asset.fileName}});
+  if(saved.count){await assertWaMediaReadable(messageId,'message');return asset.id;}
   // Another request archived the same file first: keep theirs.
   await discardMedia(asset);
   const winner=await db.whatsAppMessage.findUniqueOrThrow({where:{id:message.id},select:{mediaUrl:true}});
+  await assertWaMediaReadable(messageId,'message');
   if(!archived(winner.mediaUrl))throw new HttpError(409,'媒体文件正在保存，请稍后重试');
   return winner.mediaUrl!.slice('/api/whatsapp/media/'.length);
 }
@@ -171,6 +172,7 @@ export async function archiveMessageMediaQuietly(messageIds:string[]){
 
 /** The link the chat shows for a message's file: archived copy, on-demand copy for live media (received or sent from the phone), or none. */
 export function messageMediaHref(message:Pick<MediaMessage,'id'|'source'|'messageType'|'mediaUrl'>){
+  if(message.messageType==='DELETED')return null;
   if(archived(message.mediaUrl))return message.mediaUrl;
   if(LIVE_SOURCES.has(message.source)&&MEDIA_MESSAGE_TYPES.has(message.messageType.toUpperCase()))return `/api/whatsapp/messages/${message.id}/media`;
   return null;

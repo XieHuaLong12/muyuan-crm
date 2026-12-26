@@ -29,7 +29,7 @@ async function loadThread(key:Selection,cursor?:string):Promise<Channel>{
   return {type:'wa',thread:await api<Thread>('inbox/thread?'+params)};
 }
 function adapt(data:Channel):DisplayMessage[]{
-  if(data.type==='wa')return data.thread.messages.map(m=>({...m,wa:m,deleted:false}));
+  if(data.type==='wa')return data.thread.messages.map(m=>({...m,wa:m,deleted:m.messageType==='DELETED'}));
   return data.thread.messages.map(m=>({id:m.id,content:m.text,direction:m.direction,status:m.status,sentAt:m.sentAt,social:m,deleted:m.deleted,
     messageType:m.media?.kind||'TEXT'}));
 }
@@ -48,7 +48,7 @@ export function ChatThread(props:ChannelProps){
       const fresh=await loadThread(first.current);
       if(!live.current||order!==seq.current)return;
       const bound=pinned(fresh);
-      const stamp=JSON.stringify([bound,fresh.type==='social'?[fresh.thread.authVersion,fresh.thread.version]:null]);
+      const stamp=JSON.stringify([bound,fresh.type==='social'?[fresh.thread.authVersion,fresh.thread.version]:[fresh.thread.sending.businessVersion,fresh.thread.sending.revision]]);
       if(stamp!==stable.current){stable.current=stamp;switches.current++;prepend([]);page(undefined);}
       first.current=bound;
       display(fresh);fail('');disconnect(false);
@@ -107,7 +107,7 @@ export function ChatThread(props:ChannelProps){
   }:{platform:'SOCIAL',threadId:data.thread.id,assetId:data.thread.assetId,audience:data.thread.kind==='COMMENT'?audience||'PUBLIC':'DM'};
   return <RoomSurface key={JSON.stringify(scope)} {...props} channel={data} messages={messages} scope={scope} focus={focus}
     changeAudience={setAudience} changed={changed} older={()=>earlier()} more={!!cursor} locate={locate}
-    offline={offline} error={error} onReload={load} version={'version' in t?String(t.version):String(t.sending.businessVersion)}/>;
+    offline={offline} error={error} onReload={load} version={'version' in t?String(t.version):JSON.stringify([t.sending.businessVersion,t.sending.revision])}/>;
 }
 
 function RoomSurface(props:ChannelProps&{channel:Channel;scope:MessageScope;messages:DisplayMessage[];error:string;offline:boolean;version:string;

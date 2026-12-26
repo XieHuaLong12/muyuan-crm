@@ -1,3 +1,4 @@
+import {waRoomRevision} from './wa-message-events';
 import {visibleLegacyTasks} from './wa-legacy-visibility';
 import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { choiceText, effectivePurchase } from '@/lib/lead-presentation';
@@ -335,6 +336,8 @@ export async function inboxThread(user: Actor, input: unknown) {
   const first=!conversationId&&!history;
   const connected=enabled.filter(o=>o.connected);
   const picked=requested||(first&&connected.length===1?connected[0].key:undefined);
+  const timeline=conversationId||(history?(await db.whatsAppMessage.aggregate({where:history,_min:{id:true}}))._min.id:null);
+  const revision=await waRoomRevision(timeline);
   const [chat, customer, task, events, tags, mark, deals, suggestion] = await Promise.all([
     listWhatsAppMessages(customerId,user,before,conversationId,picked,history,first),
     db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { id: true, name: true, companyName: true, country: true, countryCode: true, city: true,
@@ -354,18 +357,19 @@ export async function inboxThread(user: Actor, input: unknown) {
   // Who changed the stage: a person's name, or 系统 for message facts and deals recorded automatically.
   const people = new Map((await db.user.findMany({ where: { id: { in: [...new Set(events.map(e => e.changedBy))] } }, select: { id: true, name: true } })).map(u => [u.id, u.name]));
   const stageEvents = events.map(({ changedBy, ...e }) => ({ ...e, by: e.note.startsWith('SYSTEM') ? '系统' : people.get(changedBy) ?? '—' }));
-  const translated = await storedTranslations(chat.messages.map(message => message.id));
+  const translated = await storedTranslations(chat.messages.filter(m=>m.messageType!=='DELETED').map(message => message.id));
   const messages = chat.messages.map(message => ({ id: message.id, direction: message.direction, messageType: message.messageType, content: message.content,
     status: message.status, source: message.source, sentAt: message.sentAt, fileName: message.fileName, mimeType: message.mimeType,
     attachmentMetadata: message.attachmentMetadata, mediaHref: messageMediaHref(message), translation: translated.get(message.id) ?? null }));
   const {notes,manualFields,...visibleCustomer}=customer;
   const hidden=(await restrictedWaHistory([customerId])).has(customerId);
   if(hidden){visibleCustomer.aiSummary='';visibleCustomer.aiNextAction='';visibleCustomer.aiLastAnalyzedAt=null;}
+  if(revision!==await waRoomRevision(timeline))throw new HttpError(409,'会话内容已更新，请刷新后重新核对');
   return { activeRoom:conversationId,archive,customer: { ...visibleCustomer, purchaseType:effectivePurchase({notes,manualFields,purchaseType:customer.purchaseType}), productInterest:choiceText(customer.productInterest), legacy: isLegacyCustomer(customer), hasDeal: deals > 0 }, nextTask: task, stageEvents, tags: tags.get(customerId) ?? [], pendingMark: mark,
     gradeSuggestion: !hidden && suggestion && suggestion.gradeSuggestion && suggestion.gradeSuggestion !== customer.leadGrade ? suggestion : null,
     messages, nextCursor: chat.nextCursor,
     window: { status: chat.conversationWindowStatus, expiresAt: chat.conversationWindowExpiresAt, lastCustomerMessageAt: chat.lastCustomerMessageAt },
-    sending: { recipient:chat.recipient,configured: chat.configured, businessNumber:chat.businessNumber,provider:chat.provider, templates:chat.templates,
+    sending: { revision,recipient:chat.recipient,configured: chat.configured, businessNumber:chat.businessNumber,provider:chat.provider, templates:chat.templates,
       businessKey:chat.businessKey,businessVersion:chat.businessVersion,alias:chat.alias,brand:chat.brand,reason:chat.reason, optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
     ai: await sceneStates().then(scenes=>({configured:scenes.reply_draft,scenes})) };
 }
