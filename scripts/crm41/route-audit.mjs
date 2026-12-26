@@ -130,7 +130,33 @@ async function run(b, role, w) {
         .waitFor({ timeout: 6500 })
         .catch(() => {});
       await p.evaluate(() => document.fonts.ready);
-      await p.waitForTimeout(mobile ? 390 : 300);
+      // CSR panels can still be fetching customer data after the shell has
+      // mounted. Changing documents at that point also aborts WebKit's RSC
+      // preloads. Finish network activity and require real content, keeping
+      // the original HTTP, console and heading assertions for every page.
+      await Promise.all([
+        p.waitForTimeout(mobile ? 390 : 300),
+        p.waitForLoadState('networkidle', { timeout: 16000 }),
+      ]);
+      if (!special) {
+        await p.waitForFunction(
+          () => {
+            const main = document.querySelector('#bos-main');
+            return (
+              main &&
+              !/正在读取档案…|正在核对会话与账号权限…|正在核对获客客户与费用…|正在核对日消耗…/.test(main.innerText)
+            );
+          },
+          null,
+          { timeout: 9000 },
+        );
+        if (['customer', 'room', 'deep-old'].includes(id))
+          await p
+            .locator(id === 'customer' ? '.v-person h1' : '.mi-room .mi-message')
+            .first()
+            .waitFor({ timeout: 9000 });
+      }
+      record.settled = Date.now() - start;
       // Font-only reflow stress case, distinct from zoom emulated by the viewport and the device scale ratio.
       if (textScale !== 1)
         await p.evaluate((factor) => {
