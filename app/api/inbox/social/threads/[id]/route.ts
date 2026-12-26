@@ -3,6 +3,8 @@ import { requireUser } from '@/lib/auth';
 import { handle, ok } from '@/lib/http';
 import { socialThread } from '@/services/social-inbox-service';
 export const dynamic = 'force-dynamic';
-export async function GET(req:NextRequest,{params}:{params:Promise<{id:string}>}) {
-  return handle(async()=>ok(await socialThread(await requireUser(),(await params).id,Object.fromEntries(req.nextUrl.searchParams))));
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return handle(async () =>
+    ok(await socialThread(await requireUser(), (await params).id, Object.fromEntries(req.nextUrl.searchParams))),
+  );
 }

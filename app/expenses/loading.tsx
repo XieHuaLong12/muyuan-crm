@@ -1,2 +1,4 @@
 import { Skeleton } from '@/components/ui/bos';
-export default function Loading(){return <Skeleton/>;}
+export default function Loading() {
+  return <Skeleton />;
+}
