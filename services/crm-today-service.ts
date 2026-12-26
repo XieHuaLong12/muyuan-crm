@@ -81,7 +81,7 @@ export async function todayDesk(user: Actor, input: unknown, now = new Date()) {
         owner:c.owner.name, legacy:isLegacyCustomer(c), source:c.source,
         product:c.productModel || c.productInterest, created:c.createdAt.toISOString(),
         work:{...w,since:w.since?.toISOString()},
-        plan:plan ? { title:plan.title, due:plan.dueDate.toISOString(), overdue:dayKey(plan.dueDate,zone)<dayKey(now,zone) } : null,
+        plan:plan ? { title:plan.title, due:plan.dueDate.toISOString(), overdue:plan.dueDate < now } : null,
       }];
     }),
   };

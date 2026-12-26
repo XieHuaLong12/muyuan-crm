@@ -35,6 +35,10 @@ export function DailyWorkspace({admin}:{admin:boolean}) {
   const [busy,setBusy] = useState(false);
   const [tick, refresh] = useState(0);
   const [opened, open] = useState('');
+  const [initialTab, setInitialTab] = useState<'聊天' | '跟进' | '资料'>('聊天');
+  function preview(target:HTMLButtonElement, id:string, tab:typeof initialTab) {
+    focus.current=target; setInitialTab(tab); open(id);
+  }
   const [revision,update] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const focus = useRef<HTMLButtonElement|null>(null);
@@ -45,6 +49,9 @@ export function DailyWorkspace({admin}:{admin:boolean}) {
     p.set('page','1');
     for(const [k,v] of Object.entries(patch)) p.set(k,String(v));
     open(''); setError(''); list.current?.scrollTo({top:0});
+    if (patch.page && window.matchMedia('(max-width: 760px)').matches) {
+      list.current?.closest('.my-day-list')?.scrollIntoView({block:'start'});
+    }
     window.history.replaceState(null,'','/workbench?'+p.toString());
   }
   useEffect(()=>{
@@ -117,7 +124,7 @@ export function DailyWorkspace({admin}:{admin:boolean}) {
             const plan=r.plan;
             const source=w.ad || w.latest || sources[r.source as keyof typeof sources] || '来源待核实';
             return <tr key={r.id} data-open={r.id===opened}>
-              <td><button className="my-day-person" onClick={e=>{focus.current=e.currentTarget;open(r.id);}} aria-label={'查看档案 '+name}>
+              <td><button className="my-day-person" onClick={e=>preview(e.currentTarget,r.id,'资料')} aria-label={'查看档案 '+name}>
                 <i aria-hidden>{initials(name)}</i><span><strong>{name}</strong><small>{[r.country,r.owner,r.legacy?'旧客户':''].filter(Boolean).join(' · ')}</small></span>
               </button></td>
               <td><WorkTags work={w}/><small>{w.fresh&&<em>NEW</em>}{stages[r.stage as keyof typeof stages]||'阶段待确认'}</small></td>
@@ -128,8 +135,10 @@ export function DailyWorkspace({admin}:{admin:boolean}) {
                 {!plan&&!w.timing&&<small>{dateTimeText(r.created,data.zone)} 建档</small>}
               </td>
               <td><span title={r.product||r.company}>{r.product||r.company||'需求待确认'}</span><small title={source}>{source}</small></td>
-              <td><Link href={chat} className="my-day-chat">{w.reply?'去回复':'聊天'}<ChevronRight size={14}/></Link>
-                <button type="button" className="my-day-action" onClick={e=>{focus.current=e.currentTarget;open(r.id);}}>{w.follow?'处理跟进':'查看档案'}</button></td>
+              <td>{w.reply && !w.conversationId
+                  ? <button type="button" className="my-day-chat" onClick={e=>preview(e.currentTarget,r.id,'聊天')}>核对会话<ChevronRight size={14}/></button>
+                  : <Link href={chat} className="my-day-chat">{w.reply?'去回复':'聊天'}<ChevronRight size={14}/></Link>}
+                <button type="button" className="my-day-action" onClick={e=>preview(e.currentTarget,r.id,w.follow?'跟进':'资料')}>{w.follow?'处理跟进':'查看档案'}</button></td>
             </tr>;
           })}</tbody>
         </table>}
@@ -145,7 +154,7 @@ export function DailyWorkspace({admin}:{admin:boolean}) {
       {admin&&<Link href="/analytics/ads">广告分析</Link>}<Link href="/ideas">想法墙</Link>
     </nav>
     {opened&&<aside className="v-drawer" aria-label="客户档案预览">
-      <CrmPanel key={opened} id={opened} tz={data?.zone||'Asia/Shanghai'} admin={admin} revision={revision}
+      <CrmPanel key={opened+':'+initialTab} id={opened} initialTab={initialTab} tz={data?.zone||'Asia/Shanghai'} admin={admin} revision={revision}
         next={dir=>{
           const rows=data?.rows??[];
           if (rows.length) open(rows[(Math.max(0,rows.findIndex(r=>r.id===opened))+dir+rows.length)%rows.length].id);

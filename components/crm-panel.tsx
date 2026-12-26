@@ -28,6 +28,7 @@ type PanelProps = {
   star?: boolean;
   onStar?: () => void;
   conversation?: string;
+  initialTab?: '聊天' | '跟进' | '资料';
 };
 const labels = {
   remarkName: '备注名',
@@ -54,9 +55,10 @@ export function CrmPanel({
   star,
   onStar,
   conversation,
+  initialTab,
 }: PanelProps) {
   const [ai, suggest] = useState<{ id: string; reason: string; confidence: number }[]>([]);
-  const [tab, setTab] = useState(chat ? '概览' : full ? '资料' : '聊天');
+  const [tab, setTab] = useState<string>(initialTab ?? (chat ? '概览' : full ? '资料' : '聊天'));
   const [data, setData] = useState<Profile>(),
     [update, refresh] = useState(0);
   const [busy, pending] = useState(false),
@@ -150,6 +152,8 @@ export function CrmPanel({
   );
   const dest = '/messages?customer=' + encodeURIComponent(c.id);
   const room = conversation || work?.conversationId;
+  const unpinned = !!work?.reply && !work.conversationId;
+  const chooseRoom = unpinned && c.whatsappContacts.reduce((n, item) => n + item.conversations.length, 0) > 1;
   const channelLinks = (kind: string, value: string, normalized = value, disabled = false) => {
     if (!value) return null;
     const digits = normalized.replace(/[\s()-]/g, '');
@@ -304,12 +308,19 @@ export function CrmPanel({
       </div>
       {!form && warning}
       {info && <small role="status">{info}</small>}
+      {unpinned && (chat || tab === '聊天' || tab === '渠道') && (
+        <p className="v-plan" role="note">历史来信缺少会话编号。请先核对客户号码和业务号，再回复。</p>
+      )}
       {tab === '聊天' && (
         <>
-          <Link className="v-open" href={dest + (room ? '&conversation=' + encodeURIComponent(room) : '')}>
-            <ArrowUpRight size={15} />
-            打开独立会话
-          </Link>
+          {chooseRoom ? (
+            <button type="button" className="v-open" onClick={() => setTab('渠道')}>核对号码并选择会话</button>
+          ) : (
+            <Link className="v-open" href={dest + (room ? '&conversation=' + encodeURIComponent(room) : '')}>
+              <ArrowUpRight size={15} />
+              打开独立会话
+            </Link>
+          )}
           {row('最近询盘', last?.need || last?.adName || choiceText(c.productInterest))}
           <h4>WhatsApp · 最近消息</h4>
           {!visibleMessages.length && <p>该会话暂无近期消息</p>}

@@ -58,6 +58,9 @@ test('daily desk persists due plans, only shows authorized customers and separat
   assert.deepEqual(d.rows.map(c=>c.id),[reply.id,old.id,lead.id]);
   assert.equal(d.rows[0].work.follow,2);
   assert.ok(d.rows[0].plan?.overdue);
+  assert.equal(d.rows[1].plan?.overdue,true,'a plan due earlier today is overdue');
+  const atDeadline = await todayDesk(seller,{queue:'follow',group:'legacy'},today);
+  assert.equal(atDeadline.rows[0].plan?.overdue,false,'the exact deadline has not passed');
   assert.equal(d.rows[0].work.historicalIncoming,1);
   assert.equal(d.rows[2].plan,null);
   assert.equal((await todayDesk(seller,{queue:'follow',group:'legacy'},now)).counts.todo,1);
