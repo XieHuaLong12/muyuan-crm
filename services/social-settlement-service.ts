@@ -34,7 +34,9 @@ export async function confirmSocialOutbound(tx:Tx,thread:SocialThread,asset:Soci
   const key=resourceKey(asset.id,fact.externalId,isDm?'DM':'COMMENT');
   const existing=await tx.socialMessage.findUnique({where:{key}});
   if (existing && (existing.threadId!==thread.id || existing.direction!=='OUTBOUND' || existing.deletedAt)) return null;
-  if (existing && !fact.action) return existing;
+  const confirmedHistory=existing?.origin==='HISTORY'&&fact.origin==='NATIVE'&&fact.trusted&&
+    existing.version===1&&existing.text===fact.text&&!existing.countsReply&&!existing.countsContact;
+  if (existing && !fact.action && !confirmedHistory) return existing;
   const customer = await tx.socialVisitor.findUniqueOrThrow({where:{id:thread.visitorId},select:{customerId:true}});
   const snapshot=asRecord(fact.action?.evidence);
   const sameCustomer=!fact.action || snapshot.customerId===customer.customerId;
@@ -45,7 +47,9 @@ export async function confirmSocialOutbound(tx:Tx,thread:SocialThread,asset:Soci
     threadId:thread.id,key,externalId:fact.externalId,direction:'OUTBOUND',origin:fact.origin,text:fact.text,
     human:fact.human===undefined?fact.trusted:fact.human,status:'SENT',sentAt:fact.at,changedAt:fact.at,
     countsContact:contact,countsReply:reply,replyTo:fact.replyTo??null,
-  },update:{countsContact:contact,countsReply:reply,origin:fact.origin}});
+  },update:{countsContact:contact,countsReply:reply,origin:fact.origin,human:fact.human??fact.trusted,
+    ...(confirmedHistory?{sentAt:fact.at,changedAt:fact.at}:{}),
+  }});
   if (reply) {
     // Native proof has an actual timestamp. CRM proof is deliberately bounded by a pre-dispatch local sequence.
     const revisions=Array.isArray(snapshot.revisions)?snapshot.revisions.flatMap(raw=>{

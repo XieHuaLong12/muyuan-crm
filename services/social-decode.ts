@@ -135,7 +135,8 @@ function decodeMessage(asset:SocialAsset,child:SocialChild):Decoded {
   m.text=word(raw.text,15000);
   m.human=person(m.text,raw,v);
   m.metadata=raw.app_id&&String(raw.app_id)!==asset.appId?null:word(raw.metadata,191)||null;
-  m.trustedNative=outbound && (raw.is_echo===true || child.history===true) && !raw.app_id && !raw.metadata && m.human===true;
+  // The history edge does not prove who generated outbound text or whether it was automated.
+  m.trustedNative=!child.history && outbound && raw.is_echo===true && !raw.app_id && !raw.metadata && m.human===true;
   const attachment=asRecord(array(raw.attachments)[0]);
   const payload=asRecord(attachment.payload);
   if (attachment.type || raw.is_unsupported) {
@@ -183,7 +184,7 @@ function decodeFeed(asset:SocialAsset,child:SocialChild):Decoded {
   m.human=person(m.text,v,author);
   m.parent=node(v.parent_id??asRecord(v.parent).id);
   if (m.parent===postId) m.parent=null;
-  m.trustedNative=m.outbound && !v.app_id && !!m.parent && m.human===true;
+  m.trustedNative=!child.history && m.outbound && !v.app_id && !!m.parent && m.human===true;
   m.postTitle=word(post.title??media.caption??v.post_title??post.message);
   m.postText=word(post.message??media.caption,15000);
   m.postAt=date(post.created_time,media.timestamp);
@@ -203,6 +204,7 @@ function decodeFeed(asset:SocialAsset,child:SocialChild):Decoded {
 export function decodeSocial(asset:SocialAsset,child:SocialChild) {
   if (child.receiver!==asset.externalId || (child.object==='instagram'?'INSTAGRAM':'FACEBOOK')!==asset.platform) return mismatch();
   const event = ['messaging','messages','message_echoes'].includes(child.field)?decodeMessage(asset,child):decodeFeed(asset,child);
+  if (child.history&&event.human===true) event.human=null;
   if (+event.at>Date.now()+300_000||+event.sentAt>Date.now()+300_000) return invalid('时间晚于当前服务器，请核对');
   return event;
 }

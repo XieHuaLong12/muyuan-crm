@@ -5,6 +5,9 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import type { SocialAsset } from '@prisma/client';
 import { POST } from '../app/api/leads/webhook/route';
+import { POST as compatibility } from '../app/api/whatsapp/webhook/route';
+import { extractLeadgenEvents } from '../services/meta-lead-source';
+import { socialChildren } from '../services/social-decode';
 import { POST as recover } from '../app/api/cron/social-replay/route';
 import { db } from '../lib/db';
 import { sealSecret } from '../lib/secret';
@@ -13,7 +16,7 @@ import type { Actor } from '../lib/auth';
 import type { SocialActionKind, SocialIdentityInput } from '../lib/social-contract';
 import { deauthorizeSocial, manageSocialAccount, socialAdmin } from '../services/social-accounts-service';
 import { runSocialAction } from '../services/social-actions-service';
-import { enqueueSocialWebhook, processSocialEvents, replaySocialEvents } from '../services/social-events-service';
+import { enqueueSocialChildren, enqueueSocialWebhook, processSocialEvents, replaySocialEvents } from '../services/social-events-service';
 import { reviewSocialIdentity } from '../services/social-identity-service';
 import { finishSocialAuthorization } from '../services/social-oauth-service';
 import { listSocialThreads, scopedSocialThread, socialComments, socialPending, socialPromiseSource, socialThread, socialTimeline } from '../services/social-inbox-service';
@@ -136,10 +139,10 @@ async function identify(user:Actor,threadId:string,kind:SocialIdentityInput['kin
   assert.equal(result.confirmed,true);
   return result;
 }
-function signed(body:unknown,valid=true) {
+function signed(body:unknown,valid=true,path='/api/meta/webhook') {
   const raw=JSON.stringify(body);
   const signature=createHmac('sha256',valid?secret:'invalid-signature').update(raw).digest('hex');
-  return new NextRequest('https://crm.example.test/api/meta/webhook',{method:'POST',headers:{
+  return new NextRequest('https://crm.example.test'+path,{method:'POST',headers:{
     'Content-Type':'application/json','X-Hub-Signature-256':'sha256='+signature,
   },body:raw});
 }
@@ -1051,5 +1054,194 @@ test('V4.1 社交收件箱 · 隔离 MySQL 与本地适配器，不触达 Meta',
     assert.equal(calls.filter(r=>r.method==='POST').length,0);
     assert.ok((await socialThread(admin,thread.id)).pendingSince);
     closeAdapter();
+  });
+  await t.test('X23 · 兼容地址先校验完整签名，混合批次中仅表单必要字段进入旧队列',async()=>{
+    const c=await createAsset(admin,'legacy-split');
+    const key='compat-'+identifier;
+    const legacy=(payload:unknown,valid=true)=>compatibility(signed(payload,valid,'/api/whatsapp/webhook'));
+    const marker='Private content never in SyncJob';
+    const message=dm(c,'peer','legacy-mid',marker);
+    const comment=rootComment('writer','legacy-cid',{message:'Another private marker'});
+    const lead={field:'leadgen',value:{leadgen_id:key,form_id:'testform',page_id:c.externalId,
+      created_time:Math.floor(origin/1000),unused:'should not persist'}};
+    const batch=entry(c,[message],[lead,comment]);
+    const where={jobType:'WEBHOOK_INBOX',detail:{path:'$.payload.entry[0].changes[0].value.leadgen_id',equals:key}};
+    try {
+      assert.equal((await legacy(batch,false)).status,401);
+      assert.equal((await legacy(entry(c,[message]),false)).status,401);
+      assert.equal(await db.socialEvent.count({where:{assetId:c.id}}),0);
+      assert.equal(await db.syncJob.count({where}),0);
+      const response=await legacy(batch);
+      assert.equal(response.status,200);
+      assert.equal(await response.text(),'');
+      const job=await db.syncJob.findFirstOrThrow({where});
+      assert.equal(job.status,'PENDING');
+      assert.equal(job.provider,'META');
+      const detail=JSON.stringify(job.detail);
+      for (const text of [marker,'Another private marker','should not persist','legacy-mid','legacy-cid']) {
+        assert.equal(detail.includes(text),false);
+      }
+      assert.deepEqual(extractLeadgenEvents(asRecord(job.detail).payload),
+        [{leadgenId:key,pageId:c.externalId,formId:'testform',createdTime:Math.floor(origin/1000)}]);
+      const stored=await db.socialEvent.findMany({where:{assetId:c.id}});
+      assert.equal(stored.length,2);
+      assert.ok(stored.every(e=>e.status==='PENDING'&&e.encryptedPayload&&!e.encryptedPayload.includes(marker)));
+      await replaySocialEvents(c.id,true);
+      assert.equal((await legacy(entry(c,[message],[comment]))).status,200);
+      assert.equal(await db.syncJob.count({where}),1);
+      await replaySocialEvents(c.id,true);
+      assert.equal(await db.socialEvent.count({where:{assetId:c.id}}),2);
+      assert.equal(await db.socialMessage.count({where:{thread:{assetId:c.id}}}),2);
+      assert.ok((await getThread(c,'peer','DM')).pendingSince);
+      assert.ok((await getThread(c,'legacy-cid')).pendingSince);
+    } finally {
+      await db.syncJob.deleteMany({where});
+    }
+  });
+  await t.test('X29/X31 · 历史记录不充当人工凭证，签名回调随后补齐同一条私信及评论',async()=>{
+    const c=await createAsset(admin,'history-proof');
+    const uid='client-proof';
+    const history=async()=>{
+      enableLocalAdapter(r=>r.path===c.pageId+'/conversations'?ok({data:[{id:'h',messages:{data:[
+        {id:'hist-in',from:{id:uid},to:{data:[{id:c.externalId}]},created_time:iso(origin),message:'Need price'},
+        {id:'hist-out',from:{id:c.externalId},to:{data:[{id:uid}]},created_time:iso(origin+1000),message:'We are checking'},
+      ]}}]}):matchPath(r.path));
+      try {await manage(admin,c,{action:'HISTORY',kind:'DM'});} finally { closeAdapter(); }
+    };
+    await history();
+    const thread=await getThread(c,uid,'DM');
+    const messages=()=>db.socialMessage.findMany({where:{threadId:thread.id},orderBy:{sentAt:'asc'}});
+    const reviews=()=>db.socialEvent.count({where:{assetId:c.id,status:'REVIEW'}});
+    const before=await messages();
+    assert.equal(before.length,2);
+    assert.ok(before.every(m=>m.origin==='HISTORY'&&m.human===null&&!m.countsReply&&!m.countsContact));
+    assert.ok(thread.pendingSince);
+    assert.equal((await reload(c)).lastCallbackAt,null);
+    assert.equal(await reviews(),1);
+    const signedInbound={...dm(c,uid,'hist-in','Need price',origin,{
+      attachments:[{type:'image',payload:{url:'https://scontent.test.fbcdn.net/proof?sig=secret'}}],reply_to:{mid:'reply-proof'},
+    }),referral:{ad_id:'campaign-source',ad_title:'New entry'}};
+    await deliver(entry(c,[signedInbound]));
+    const enriched=(await messages())[0];
+    assert.equal(enriched.id,before[0].id);
+    assert.equal(enriched.origin,'WEBHOOK');
+    assert.equal(enriched.human,true);
+    assert.ok(enriched.sealedMedia&&!enriched.sealedMedia.includes('sig=secret'));
+    assert.equal(enriched.adId,'campaign-source');
+    assert.equal(enriched.replyTo,'reply-proof');
+    assert.ok((await reload(c)).lastCallbackAt);
+    assert.ok((await getThread(c,uid,'DM')).pendingSince);
+    const signedOutgoing=echo(c,uid,'hist-out','We are checking',origin+1000);
+    for (let i=0;i<2;i++) await deliver(entry(c,[signedOutgoing]));
+    await history();
+    const after=await messages();
+    assert.equal(after.length,2);
+    assert.equal(after[1].id,before[1].id);
+    assert.equal(after[1].origin,'NATIVE');
+    assert.equal(after[1].countsReply,true);
+    assert.equal((await getThread(c,uid,'DM')).pendingSince,null);
+    assert.equal(await reviews(),0);
+    const ask=rootComment('guest','public-ask');
+    const answer=rootComment(c.externalId,'public-response',{parent_id:'public-ask',message:'Official words',created_time:origin+2000});
+    const historical=socialChildren(entry(c,[],[ask,answer])).map(raw=>({...raw,history:true}));
+    await processSocialEvents((await enqueueSocialChildren(historical)).ids);
+    const comment=await getThread(c,'public-ask');
+    assert.ok(comment.pendingSince);
+    assert.equal(await reviews(),1);
+    await deliver(entry(c,[],[answer]));
+    assert.equal((await getThread(c,'public-ask')).pendingSince,null);
+    assert.equal(await db.socialMessage.count({where:{threadId:comment.id}}),2);
+    assert.equal(await reviews(),0);
+    const original=dm(c,uid,'edited-proof','Earlier wording',origin+3000);
+    const old=socialChildren(entry(c,[original])).map(raw=>({...raw,history:true}));
+    await processSocialEvents((await enqueueSocialChildren(old)).ids);
+    await deliver(entry(c,[dm(c,uid,'edited-proof','Corrected wording',origin+4000,{is_edited:true})]));
+    await deliver(entry(c,[original]));
+    const last=(await messages()).find(m=>m.externalId==='edited-proof');
+    assert.equal(last?.text,'Corrected wording');
+    assert.equal(last?.origin,'WEBHOOK');
+    assert.ok((await getThread(c,uid,'DM')).pendingSince);
+    const partial=dm(c,uid,'missing-content','',origin+5000,{is_unsupported:true});
+    const missing=socialChildren(entry(c,[partial])).map(raw=>({...raw,history:true}));
+    await processSocialEvents((await enqueueSocialChildren(missing)).ids);
+    await deliver(entry(c,[dm(c,uid,'missing-content','STOP',origin+5000)]));
+    const supplemented=await socialThread(admin,thread.id);
+    assert.equal(supplemented.messages.filter(m=>m.text==='STOP').length,1);
+    assert.equal((await db.socialVisitor.findUniqueOrThrow({where:{id:thread.visitorId}})).blocked,true);
+  });
+  await t.test('X30 · 单项授权撤回即隔离对应读取、附件、草稿、队列和核账，另一项继续使用',async()=>{
+    for (const platform of ['FACEBOOK','INSTAGRAM']) {
+      const c=await createAsset(admin,'partial-'+platform,platform);
+      await accountManager(c,'WRITE');
+      const uid='partial-reader';
+      const comment=platform==='FACEBOOK'?rootComment(uid,'partial-public'):igComment(uid,'partial-public');
+      await deliver(entry(c,[dm(c,uid,'partial-private','New message',origin,{attachments:[
+        {type:'image',payload:{url:'https://scontent.test.fbcdn.net/partial?sig=private'}},
+      ]})],[comment]));
+      const thread=await getThread(c,uid,'DM'),publicThread=await getThread(c,'partial-public');
+      const msg=await db.socialMessage.findFirstOrThrow({where:{threadId:thread.id}});
+      const key=identityKey(identifier,'draft-before-revocation',c.id);
+      await db.inboxDraft.create({data:{key,userId:admin.id,threadId:thread.id,assetId:c.id,audience:'DM',snapshot:key,
+        ciphertext:sealSecret('private draft')}});
+      await db.socialAsset.update({where:{id:c.id},data:{evidence:{authorizedAt:iso(origin-DAY),
+        restrictions:{LIKE:{reason:'平台拒绝点赞',until:null,category:'PERMISSION'}}}}});
+      const unknown=await db.socialAction.create({data:{
+        assetId:c.id,threadId:thread.id,actorId:admin.id,kind:'DM',status:'UNKNOWN',requestKey:key,text:'Pending confirmation',
+        inputHash:key,version:thread.version,authVersion:c.authVersion,createdAt:new Date(origin),
+      }});
+      const outstanding=async()=>(await socialAdmin(admin)).accounts.find(x=>x.id===c.id)!.unresolved;
+      assert.equal((await outstanding()).length,1);
+      const queued=await enqueueSocialWebhook(entry(c,[dm(c,uid,'pending-private','Not processed')]));
+      await enqueueSocialWebhook(entry(c,[dm(c,uid,'','Invalid private')]));
+      let blockDm=true,blockComments=false;
+      const denied=()=>Response.json({error:{code:200}},{status:403});
+      enableLocalAdapter(r=>{
+        if (r.path==='me') return ok({id:c.pageId,instagram_business_account:{id:c.externalId}});
+        if (r.path===c.pageId+'/subscribed_apps') return ok({data:[{id:appId,subscribed_fields:c.subscriptions}]});
+        if (r.path===c.pageId+'/conversations') return blockDm?denied():ok({data:[]});
+        if (r.path===c.externalId+(platform==='FACEBOOK'?'/feed':'/media')) return blockComments?denied():ok({data:[]});
+        return matchPath(r.path);
+      });
+      try {
+        const before=await reload(c);
+        await manage(admin,c,{action:'PROBE'});
+        const partial=await reload(c);
+        assert.ok(partial.authVersion>before.authVersion);
+        assert.equal(partial.state,'LIMITED');
+        const list=()=>listSocialThreads(sales,{assetId:c.id});
+        assert.equal((await list()).counts.dm,0);
+        assert.equal((await list()).counts.comments,1);
+        await assert.rejects(socialThread(admin,thread.id),/不可用/);
+        await assert.rejects(socialThread(sales,thread.id),/不可用/);
+        assert.ok(msg.sealedMedia);
+        await assert.rejects(socialMedia(admin,msg.id));
+        assert.equal((await db.socialMessage.findUniqueOrThrow({where:{id:msg.id}})).sealedMedia,null);
+        assert.equal((await outstanding()).length,0);
+        await assert.rejects(manage(admin,c,{action:'RECONCILE',operationId:unknown.id,
+          externalId:'pending-remote',confirmed:true}),/读取权限已停用/);
+        await assert.rejects(manage(admin,c,{action:'HISTORY',kind:'DM'}),/不可读取/);
+        assert.equal(await db.inboxDraft.count({where:{key}}),0);
+        assert.equal(await db.socialEvent.count({where:{assetId:c.id,encryptedPayload:{not:null}}}),0);
+        assert.equal(await db.socialEvent.count({where:{id:{in:queued.ids},status:'CANCELLED'}}),1);
+        assert.equal((await enqueueSocialWebhook(entry(c,[dm(c,uid,'suspended','Never store')]))).ids.length,0);
+        assert.equal((await socialThread(admin,publicThread.id)).capabilities.LIKE.reason,'平台拒绝点赞');
+        blockDm=false;blockComments=true;
+        await manage(admin,c,{action:'PROBE'});
+        assert.equal((await list()).counts.dm,1);
+        assert.equal((await list()).counts.comments,0);
+        await assert.rejects(socialThread(admin,publicThread.id),/不可用/);
+        assert.equal((await socialThread(admin,thread.id)).messages.length,1);
+        assert.equal((await outstanding())[0].id,unknown.id);
+        blockComments=false;
+        await manage(admin,c,{action:'PROBE'});
+        assert.equal((await list()).counts.total,2);
+        assert.equal((await socialThread(admin,publicThread.id)).capabilities.LIKE.reason,'平台拒绝点赞');
+        const evidence=asRecord((await reload(c)).evidence);
+        assert.deepEqual(evidence.suspendedPermissions,[]);
+        assert.deepEqual(evidence.readGaps,{});
+        assert.equal(Array.isArray(evidence.gaps)&&evidence.gaps.length,2);
+        assert.equal(calls.filter(r=>r.method!=='GET').length,0);
+      } finally { closeAdapter(); }
+    }
   });
 });

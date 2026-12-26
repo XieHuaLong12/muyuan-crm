@@ -47,9 +47,9 @@ export async function enqueueSocialChildren(children:SocialChild[],expected?:{id
       event=decodeSocial(asset,child);
     } catch (error) {
       if (!(error instanceof SocialDecodeError)) throw error;
-      const canRetry=error.code==='INVALID' && raw.length<1_000_000 &&
-        readAllowed(asset,['messaging','messages','message_echoes'].includes(child.field)?'DM':'COMMENT');
-      rows.push({...diagnostic,...owned,kind:error.code,reason:error.message,
+      const channel=['messaging','messages','message_echoes'].includes(child.field)?'DM':'COMMENT';
+      const canRetry=error.code==='INVALID' && raw.length<1_000_000 && readAllowed(asset,channel);
+      rows.push({...diagnostic,...owned,kind:channel+'_'+error.code,reason:error.message,
         ...(canRetry?{encryptedPayload:sealSecret(raw),status:'FAILED',processedAt:null}:{}),
       });
       continue;
@@ -59,9 +59,10 @@ export async function enqueueSocialChildren(children:SocialChild[],expected?:{id
       continue;
     }
     const kind=codeOf(event),key=resource(asset,event);
-    // Message/post creation is stable across history, webhook retries and variation in entry.time.
+    // Dedupe provider retries independently from history. A signed callback may supply evidence
+    // the limited history API omitted, but both refer to one underlying message key.
     const version=event.op==='CREATE'?'':identityKey(event.at.toISOString(),event.text,...event.statusIds);
-    const fingerprint=identityKey('social-event',asset.id,kind,key,version);
+    const fingerprint=identityKey(event.history?'social-history':'social-event',asset.id,kind,key,version);
     rows.push({fingerprint,resourceKey:key,...owned,kind,occurredAt:event.at,encryptedPayload:sealSecret(raw)});
   }
   const pending=rows.filter(i=>!i.status).map(i=>i.fingerprint);
@@ -69,6 +70,25 @@ export async function enqueueSocialChildren(children:SocialChild[],expected?:{id
   for (let i=0;i<rows.length;i+=100) {
     const part=rows.slice(i,i+100);
     await retryTransaction(()=>db.$transaction(async tx=>{
+      // Keep the insert on the same side of an authorization change as its permission check.
+      // A stale signed callback is retried by the provider against the fresh account snapshot.
+      const protectedRows=part.filter(item=>item.encryptedPayload&&item.assetId);
+      const assets=[...new Set(protectedRows.map(item=>item.assetId!))].sort();
+      if (assets.length) {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM SocialAsset WHERE id IN (${Prisma.join(assets)}) ORDER BY id FOR UPDATE`);
+        const current=await tx.socialAsset.findMany({where:{id:{in:assets}},select:{
+          id:true,authVersion:true,appId:true,workspaceId:true,loginType:true,enabled:true,encryptedToken:true,
+          state:true,tokenExpiresAt:true,permissions:true,platform:true,
+        }});
+        const byId=new Map(current.map(row=>[row.id,row]));
+        for (const row of protectedRows) {
+          const account=byId.get(row.assetId!);
+          if (!account||account.authVersion!==row.authVersion||!activeAsset(account)||
+              !readAllowed(account,row.kind.startsWith('DM_')?'DM':'COMMENT')) {
+            throw new SocialDecodeError('MISMATCH','入队期间授权发生变化，待重新核验');
+          }
+        }
+      }
       await tx.socialEvent.createMany({data:part,skipDuplicates:true});
     }));
   }
@@ -115,13 +135,59 @@ async function postFor(tx:Tx,a:SocialAsset,e:Decoded) {
   }
   return post;
 }
+const declined=(e:Decoded)=>e.type==='DM'&&/^(stop|unsubscribe|cancel subscription|opt[ -]?out|do not contact(?: me)?|退订|不要再联系我)[.!。！ ]*$/i.test(e.text.trim());
+
+// A signed callback can follow a sparse history record. Complete the same message without
+// minting a second visitor, inquiry, notification or reply. Never restore a removed or edited body.
+async function completeHistory(tx:Tx,a:SocialAsset,e:Decoded,id:string) {
+  const prior=await tx.socialMessage.findUniqueOrThrow({where:{id},include:{
+    thread:{include:{visitor:{select:{externalId:true}},post:{select:{externalId:true,deletedAt:true}}}},
+  }});
+  const t=prior.thread;
+  if (e.history || prior.origin!=='HISTORY' || prior.deletedAt || t.deletedAt || t.post?.deletedAt) return;
+  if (prior.direction!=='INBOUND'||t.kind!==e.type||t.assetId!==a.id||t.externalId!==itemId(e)||
+    t.visitor.externalId!==e.peer||(e.post&&t.post&&t.post.externalId!==e.post)||(e.parent&&t.parentId&&e.parent!==t.parentId)) {
+    throw new SocialDecodeError('MISMATCH','签名回调与已补拉消息的账号、对方或楼层不一致');
+  }
+  const post=await postFor(tx,a,e);
+  if (post?.deletedAt) return;
+  const untouched=prior.version===1;
+  const text=untouched&&!prior.text?e.text:prior.text;
+  const inconsistent=!!(prior.adId&&e.adId&&prior.adId!==e.adId);
+  const adId=inconsistent?null:e.adId||prior.adId;
+  const adName=adId?e.adName||prior.adName:null;
+  const source=inconsistent?'UNATTRIBUTED':adId?'AD':e.source!=='UNKNOWN'?e.source:prior.source||'UNKNOWN';
+  const media=untouched&&e.mediaUrl&&!prior.sealedMedia?sealSecret(e.mediaUrl):prior.sealedMedia;
+  const changed=text!==prior.text||media!==prior.sealedMedia;
+  const received=await tx.socialMessage.update({where:{id},data:{
+    origin:'WEBHOOK',source,adId,adName,text,replyTo:e.replyTo||prior.replyTo,reference:e.reference||prior.reference,
+    human:e.human??prior.human,sealedMedia:media,mediaKind:untouched?e.mediaKind||prior.mediaKind:prior.mediaKind,
+    ...(changed?{version:{increment:1}}:{}),
+  }});
+  if (e.name||declined(e)) await tx.socialVisitor.update({where:{id:t.visitorId},data:{
+    ...(e.name?{name:e.name}:{}),...(declined(e)?{blocked:true}:{}),version:{increment:1},
+  }});
+  const current=t.kind==='COMMENT'||(t.lastInboundAt&&+prior.sentAt>=+t.lastInboundAt);
+  await tx.socialThread.update({where:{id:t.id},data:{
+    version:{increment:1},...(changed?{purgePending:true}:{}),
+    ...(current?{adId,adName,source:t.source==='INVITE'?t.source:source,reference:received.reference}:{}),
+    ...(post&&!t.postId?{postId:post.id}:{}),...(e.parent&&!t.parentId?{parentId:e.parent,rootId:e.parent}:{}),
+  }});
+  await matchSocialReturn(tx,a,t,received);
+  await recomputeSocialWaiting(tx,t.id);
+}
+
 async function receiveIn(tx:Tx,a:SocialAsset,e:Decoded) {
   if (e.type==='POST') return;
   const key=resource(a,e);
-  if (await tx.socialMessage.findUnique({where:{key},select:{id:true}})) return;
+  const existing=await tx.socialMessage.findUnique({where:{key},select:{id:true,origin:true}});
+  if (existing) {
+    if (!e.history&&existing.origin==='HISTORY') await completeHistory(tx,a,e,existing.id);
+    return;
+  }
   const post=await postFor(tx,a,e);
   if (post?.deletedAt) return;
-  const blocked=e.type==='DM'&&/^(stop|unsubscribe|cancel subscription|opt[ -]?out|do not contact(?: me)?|退订|不要再联系我)[.!。！ ]*$/i.test(e.text.trim());
+  const blocked=declined(e);
   const visitor=await tx.socialVisitor.upsert({where:{key:visitorKey(a.id,e.peer)},
     create:{assetId:a.id,key:visitorKey(a.id,e.peer),externalId:e.peer,name:e.name,blocked},
     update:{...(blocked?{blocked:true}:{}),...(e.name?{name:e.name}:{}),version:{increment:1}},
@@ -217,11 +283,16 @@ async function receiveOut(tx:Tx,a:SocialAsset,e:Decoded) {
   }
   const open=await tx.socialAction.findFirst({where:{threadId:thread.id,kind:e.type==='COMMENT'?'PUBLIC':'DM',status:{in:['PENDING','UNKNOWN']}}});
   if (open) return 'RETRY';
-  await confirmSocialOutbound(tx,thread,a,{
+  const confirmed=await confirmSocialOutbound(tx,thread,a,{
     externalId:e.id,at:e.sentAt,text:e.text,origin:e.history?'HISTORY':'NATIVE',trusted:e.trustedNative,
     replyTo:e.parent||e.replyTo,human:e.trustedNative?true:null,
   });
-  return e.trustedNative?'DONE':'REVIEW';
+  if (confirmed?.origin==='NATIVE'&&e.trustedNative) {
+    await tx.socialEvent.updateMany({where:{assetId:a.id,resourceKey:resource(a,e),status:'REVIEW'},
+      data:{status:'DONE',reason:'已按后到的原生回调核对'}});
+    return 'DONE';
+  }
+  return confirmed&&confirmed.origin!=='HISTORY'&&e.history?'DONE':'REVIEW';
 }
 async function processChild(tx:Tx,a:SocialAsset,e:Decoded) {
   const resourceKey=resource(a,e);
@@ -276,7 +347,7 @@ export async function processSocialEvents(ids:string[]) {
       if (!item.assetId) continue;
       try {
         await processOne(item.id,item.assetId);
-        if (item.kind.endsWith('_DELETE')||item.kind.endsWith('_EDIT')) assets.add(item.assetId);
+        if (item.kind.endsWith('_DELETE')||item.kind.endsWith('_EDIT')||item.kind.endsWith('_CREATE')) assets.add(item.assetId);
         processed++;
       } catch(error) {
         failed++;

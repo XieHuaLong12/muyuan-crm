@@ -3,7 +3,7 @@ import { type Actor,HttpError,requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { sourceInstant } from '@/lib/contact-identity';
 import { retryTransaction } from '@/lib/transaction-retry';
-import { asRecord, lockAsset, activeAsset } from './social-policy';
+import { asRecord, lockAsset, activeAsset, readAllowed } from './social-policy';
 import { socialGet } from './social-graph-service';
 import { confirmSocialAction } from './social-settlement-service';
 
@@ -16,6 +16,9 @@ export async function reconcileSocialAction(user:Actor,a:SocialAsset,id:string,e
     thread:{deletedAt:null},
   },include:{thread:{include:{visitor:true}}}});
   if (!saved) throw new HttpError(404,'没有可核验的未决发件');
+  if (!readAllowed(a,saved.thread.kind==='DM'?'DM':'COMMENT')||(saved.kind==='INVITE'&&!readAllowed(a,'DM'))) {
+    throw new HttpError(403,'该项读取权限已停用，需先核验后再对账');
+  }
   const ig=a.platform==='INSTAGRAM',comment=saved.kind==='PUBLIC';
   if (['LIKE','HIDE','UNHIDE'].includes(saved.kind)) {
     if (externalId!==saved.thread.externalId||saved.thread.kind!=='COMMENT'||(ig&&saved.kind==='LIKE')) {

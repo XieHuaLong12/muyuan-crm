@@ -50,7 +50,7 @@ async function messages(a:SocialAsset,p:Page,queue:Page[],items:SocialChild[]) {
       const reply=asRecord(m.reply_to);
       items.push({...baseChild(a),at:m.created_time,field:'messaging',value:{
         sender,recipient,timestamp:m.created_time,message:{
-          mid:m.id,text:m.message,is_echo:sender.id===a.externalId,reply_to:{mid:reply.id??reply.mid},is_unsupported:!m.message,
+          mid:m.id,text:m.message,reply_to:{mid:reply.id??reply.mid},is_unsupported:!m.message,
         },
       }});
     }

@@ -100,7 +100,8 @@ function accountView(a:Managed):SocialAccount {
     members:a.grants.filter(g=>!g.revokedAt).map(g=>({userId:g.userId,canWrite:g.canWrite,canReviewVisitors:g.canReviewVisitors})),
     checks,issues:a.events.map(e=>({id:e.id,kind:e.kind,status:e.status,time:e.receivedAt.toISOString(),reason:e.reason})),
     cursors:[historyStatus(a,'DM'),historyStatus(a,'COMMENT')],
-    unresolved:a.actions.map(x=>({id:x.id,kind:x.kind,status:x.status,href:socialHref(x.threadId),time:x.createdAt.toISOString(),reason:x.reason})),
+    unresolved:a.actions.filter(x=>activeAsset(a)&&readAllowed(a,x.kind==='DM'?'DM':'COMMENT')&&
+      (x.kind!=='INVITE'||readAllowed(a,'DM'))).map(x=>({id:x.id,kind:x.kind,status:x.status,href:socialHref(x.threadId),time:x.createdAt.toISOString(),reason:x.reason})),
   };
 }
 export async function socialAdmin(user:Actor):Promise<SocialAdminData> {
@@ -154,8 +155,17 @@ async function subscribe(a:SocialAsset) {
 async function probe(user:Actor,a:SocialAsset,writeSubscription:boolean):Promise<SocialAdminResult> {
   return captureGraph(a,writeSubscription?'SUBSCRIBE':'PROBE',async()=>{
     await verifyAccount(a);
+    // Keep the OAuth grant snapshot separate from current effective grants. A failed read
+    // suspends only its own permission. Only a successful probe of that edge can restore it.
+    const readKey=a.platform==='INSTAGRAM'
+      ?{DM:'instagram_manage_messages',COMMENT:'instagram_manage_comments'}
+      :{DM:'pages_messaging',COMMENT:'pages_read_user_content'};
+    const kinds=['DM','COMMENT'] as const;
+    const previouslyHeld=strings(asRecord(a.evidence).suspendedPermissions)
+      .filter(p=>Object.values(readKey).includes(p));
+    const granted=[...new Set([...strings(a.permissions),...previouslyHeld])];
+    const r=readable({...a,permissions:granted});
     const fields=writeSubscription?await subscribe(a):await subscriptions(a);
-    const r=readable(a);
     const quickRead=async(authorized:boolean,exec:()=>Promise<unknown>)=>{
       if (!authorized) return '无权限';
       try {await exec();return true;}
@@ -168,6 +178,10 @@ async function probe(user:Actor,a:SocialAsset,writeSubscription:boolean):Promise
       platform:a.platform==='INSTAGRAM'?'instagram':'messenger',fields:'id',limit:'1',
     },true)));
     const comments=await quickRead(r.comments,async()=>graphItems(await socialGet(a,a.externalId+(a.platform==='INSTAGRAM'?'/media':'/feed'),{fields:'id',limit:'1'},true)));
+    const suspended=kinds.filter(kind=>kind==='DM'?r.dm&&dm!==true:r.comments&&comments!==true);
+    const suspendedPermissions=suspended.map(kind=>readKey[kind]);
+    const permissions=granted.filter(p=>!suspendedPermissions.includes(p));
+    const changed=kinds.some(kind=>suspended.includes(kind)!==previouslyHeld.includes(readKey[kind]));
     const subscribed=(dm===true&&fields.includes('messages'))||(comments===true&&fields.includes(commentField(a)));
     const partial=(r.dm&&!(fields.includes('messages')&&dm===true))||(r.comments&&!(fields.includes(commentField(a))&&comments===true));
     const evidence={identity:true,subscription:subscribed?true:'缺少匹配订阅',dm,comments};
@@ -178,15 +192,43 @@ async function probe(user:Actor,a:SocialAsset,writeSubscription:boolean):Promise
       const oldFields=strings(current.subscriptions);
       const interrupted=(oldFields.includes('messages')&&!fields.includes('messages'))||
         (oldFields.includes(commentField(a))&&!fields.includes(commentField(a)));
+      const restrictions={...asRecord(before.restrictions)};
+      delete restrictions.PROBE;
+      if (writeSubscription) delete restrictions.SUBSCRIBE;
+      const readGaps={...asRecord(before.readGaps)},gaps=Array.isArray(before.gaps)?[...before.gaps]:[];
+      for (const kind of kinds) {
+        const start=readGaps[kind];
+        if (suspended.includes(kind)) readGaps[kind]=typeof start==='string'?start:now.toISOString();
+        else if (typeof start==='string') {
+          gaps.push({from:start,to:now.toISOString(),kind});
+          delete readGaps[kind];
+        }
+      }
+      const stopped=suspended.filter(kind=>!previouslyHeld.includes(readKey[kind]));
+      if (stopped.length) {
+        await tx.socialThread.updateMany({where:{assetId:a.id,kind:{in:stopped}},
+          data:{purgePending:true,version:{increment:1},invitationEligible:null,inviteCheckedAt:null}});
+        await tx.socialMessage.updateMany({where:{thread:{assetId:a.id,kind:{in:stopped}},sealedMedia:{not:null}},
+          data:{sealedMedia:null}});
+        // A private invitation uses the DM grant even though its source is a public comment.
+        if (stopped.includes('DM')&&!stopped.includes('COMMENT')) {
+          await tx.socialThread.updateMany({where:{assetId:a.id,kind:'COMMENT',inviteCheckedAt:{not:null}},
+            data:{invitationEligible:null,inviteCheckedAt:null,version:{increment:1}}});
+        }
+        await tx.socialEvent.updateMany({where:{assetId:a.id,encryptedPayload:{not:null},
+          OR:stopped.map(kind=>({kind:{startsWith:kind+'_'}})).concat(stopped.includes('COMMENT')?[{kind:{startsWith:'POST_'}}]:[])},
+          data:{status:'CANCELLED',encryptedPayload:null,processedAt:now,reason:'该项读取权限已停用'}});
+      }
       await tx.socialAsset.update({where:{id:a.id},data:{
-        subscriptions:fields,lastVerifiedAt:now,retryAt:null,
-        evidence:{...before,probe:evidence,restrictions:{}} as Prisma.InputJsonValue,
+        subscriptions:fields,lastVerifiedAt:now,retryAt:null,permissions,...(changed?{authVersion:{increment:1}}:{}),
+        evidence:{...before,probe:evidence,restrictions,suspendedPermissions,readGaps,gaps} as Prisma.InputJsonValue,
         state:!current.enabled?'PENDING':!subscribed?'INTERRUPTED':partial?'LIMITED':current.writeEnabled?'ACTIVE':'READ_ONLY',
         reason:reason||(!current.enabled?'身份与读取已核实，可以启用接收':''),
         ...(current.enabled&&interrupted?{gapSince:current.gapSince||current.lastSyncAt||now}:{}),
       }});
       await tx.socialAudit.create({data:{actorId:user.id,assetId:a.id,kind:writeSubscription?'SUBSCRIBE':'PROBE',reason:reason||'核对身份与读取接口',evidence}});
     }));
+    if (changed) await resumeSocialPurge(a.id);
     return {message:reason||'身份、可读接口和订阅已核对，实际回调与发件按动作单独验收'};
   });
 }
