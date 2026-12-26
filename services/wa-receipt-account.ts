@@ -35,6 +35,9 @@ export function gupshupAccount(arrival:WaArrival|undefined,app?:string,appId?:st
   const explicit=canonicalPhone(display,undefined,true);
   const accountId=arrival ? canonicalPhone(arrival.providerAccountId,undefined,true)||explicit : gupshupSource();
   if(!accountId)throw new WaAccountReview('WA_ACCOUNT_MISSING');
+  // Losing the original app configuration is as unsafe as switching apps.
+  if(arrival?.app&&(process.env.GUPSHUP_APP_NAME?.trim()!==arrival.app||(app!==undefined&&app!==arrival.app)))
+    throw new WaAccountReview('WA_APP_CHANGED');
   if(appId!==undefined&&explicit!==accountId)throw new WaAccountReview('WA_NUMBER_CONFLICT');
   return {provider:'gupshup',accountId,display,app:arrival?.app||app,appId};
 }

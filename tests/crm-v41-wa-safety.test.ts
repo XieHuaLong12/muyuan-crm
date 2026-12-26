@@ -126,8 +126,17 @@ test('Gupshup replay pins the arrival number and app, exposes only a safe reason
   const wrongApp=await job(receipt);
   assert.equal(wrongApp.error,'WA_APP_CHANGED');
   assert.equal(await db.whatsAppMessage.count({where:{sourceMessageId:prefix}}),0);
+  delete process.env.GUPSHUP_APP_NAME;
+  await handleIntake(admin,{...claim,version:wrongApp.completedAt!.toISOString()});
+  const lostApp=await job(receipt);
+  assert.equal(lostApp.error,'WA_APP_CHANGED');
+  assert.equal(await db.whatsAppMessage.count({where:{sourceMessageId:prefix}}),0);
   process.env.GUPSHUP_APP_NAME=app;
-  const verified={...claim,version:wrongApp.completedAt!.toISOString()};
+  const mismatched=await receive(v2(app+'-other',peer,prefix+'-wrong-app'));
+  await processWebhookReceipt(mismatched);
+  assert.equal((await job(mismatched)).error,'WA_APP_CHANGED');
+  assert.equal(await db.whatsAppMessage.count({where:{sourceMessageId:prefix+'-wrong-app'}}),0);
+  const verified={...claim,version:lostApp.completedAt!.toISOString()};
   const outcomes=await Promise.allSettled([handleIntake(admin,verified),handleIntake(admin,verified)]);
   assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
   assert.equal((await job(receipt)).status,'OK');

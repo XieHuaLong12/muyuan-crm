@@ -41,7 +41,9 @@ test('AI rechecks current stage and ownership after the model request before per
     };
     await analyzeIncrementalCustomer(one.id,admin);
     assert.equal((await db.customer.findUniqueOrThrow({where:{id:one.id}})).stage,'WON');assert.equal(await db.task.count({where:{customerId:one.id,source:'AI'}}),0);
-    await assert.rejects(analyzeIncrementalCustomer(two.id,{...admin,role:'SALES'}),/权限/);
+    await assert.rejects(analyzeIncrementalCustomer(two.id,{...admin,role:'SALES'}),{
+      status:404,message:/^客户不存在或(?:无权访问|无访问权限)$/,
+    });
     assert.equal(await db.customerIntelligence.count({where:{customerId:two.id}}),0);assert.equal(await db.task.count({where:{customerId:two.id,source:'AI'}}),0);
   }finally{
     globalThis.fetch=original;if(oldKey===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=oldKey;await deleteTestCustomers({where:{id:{in:ids}}});
