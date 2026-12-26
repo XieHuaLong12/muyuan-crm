@@ -6,7 +6,8 @@ import { HttpError, scope, type Actor } from '@/lib/auth';
 import type { MessageScope } from '@/lib/inbox-context';
 import { readAllowed } from './social-policy';
 import { scopedSocialThread } from './social-inbox-service';
-import { allowedWaMessages, allowedWaContacts, withdrawnWa } from './wa-visibility';
+import { allowedWaContacts, withdrawnWa } from './wa-visibility';
+import { readableHistoryMessages } from './wa-metric-visibility';
 import { businessKey, waAccountForRoom } from './wa-business-service';
 
 export const digest = (...values: unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
@@ -50,12 +51,13 @@ export type ContextMessage = {
   type: string;
 };
 export async function archiveSelector(user: Actor, customerId: string, id: string, tx: Tx = db) {
+  const visible = await readableHistoryMessages(tx, [customerId]);
   const anchor = await tx.whatsAppMessage.findFirst({
-    where: { id, customerId, conversationId: null, customer: scope(user) },
+    where: { id, customerId, conversationId: null, customer: scope(user), ...visible },
     select: { source: true, providerAccountId: true, waId: true },
   });
   if (!anchor) throw new HttpError(404, '历史记录不存在或已归并到新的会话');
-  return { customerId, conversationId: null, ...anchor };
+  return { ...visible, customerId, conversationId: null, ...anchor };
 }
 
 /** Only server-owned party, account and conversation IDs participate in storage keys.
@@ -117,7 +119,7 @@ export async function roomContext(user: Actor, input: MessageScope, tx: Tx = db)
     assetId = account?.key || digest('unassigned', customerId);
     authVersion = account?.version || 0;
     threadId = conversationId || digest('first', customerId, assetId);
-    if (conversationId) wa = { customerId, conversationId, ...(await allowedWaMessages(tx)) };
+    if (conversationId) wa = { customerId, conversationId, ...(await readableHistoryMessages(tx, [customerId])) };
     else if (
       await tx.whatsAppConversation.findFirst({
         where: {
@@ -262,7 +264,7 @@ export async function singleMessageScope(
     select: { id: true },
   });
   if (!customer) throw new HttpError(404, '客户不可访问');
-  const visible = await allowedWaMessages();
+  const visible = await readableHistoryMessages(db, [customerId]);
   if (conversationId) {
     if (!user) throw new HttpError(403, '缺少会话授权');
     await waAccountForRoom(user, customerId, conversationId);

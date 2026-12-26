@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { revokedWaMessages } from './wa-visibility';
+import { revokedWaMessages, withdrawnWa } from './wa-visibility';
 
 type Tx = Prisma.TransactionClient;
 
@@ -32,17 +32,19 @@ async function detached(ids: string[] | undefined, tx: Tx): Promise<{ id: string
   `);
 }
 
-export async function blockedHistoryMessages(tx: Tx = db, ids?: string[]): Promise<Prisma.WhatsAppMessageWhereInput> {
+/** A chat transcript may keep a sanitized withdrawal marker. It must never
+ * keep messages attached to a different customer or a disconnected business. */
+export async function inaccessibleWaRows(tx: Tx = db, ids?: string[]): Promise<Prisma.WhatsAppMessageWhereInput[]> {
   const [blocked, stale] = await Promise.all([revokedWaMessages(tx), detached(ids, tx)]);
-  // A deletion marker can replace a message body after AI summaries and notes were
-  // saved. Neither the tombstone nor the previously captured text is a valid source.
-  const denied: Prisma.WhatsAppMessageWhereInput[] = [
-    { messageType: { in: ['DELETED', 'REVOKED'] } },
-    { status: { in: ['DELETED', 'REVOKED'] } },
-  ];
+  const denied: Prisma.WhatsAppMessageWhereInput[] = [];
   if (blocked) denied.push(blocked);
   if (stale.length) denied.push({ id: { in: [...new Set(stale.map((r) => r.id))] } });
-  return { OR: denied };
+  return denied;
+}
+
+export async function blockedHistoryMessages(tx: Tx = db, ids?: string[]): Promise<Prisma.WhatsAppMessageWhereInput> {
+  // A cached summary, translated copy or search match must not reveal tombstones or control events.
+  return { OR: [withdrawnWa, ...(await inaccessibleWaRows(tx, ids))] };
 }
 export async function readableHistoryMessages(tx: Tx = db, ids?: string[]): Promise<Prisma.WhatsAppMessageWhereInput> {
   return { NOT: await blockedHistoryMessages(tx, ids) };

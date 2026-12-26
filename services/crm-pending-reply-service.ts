@@ -43,8 +43,11 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
   // Only request message aggregates for the scoped customer IDs. Never retrieve chat text.
   for (let offset = 0; offset < candidates.length; offset += 500) {
     const ids = candidates.slice(offset, offset + 500).map((c) => c.id);
+    // The ledger can restrict older imported rows, but it cannot turn an
+    // unbound import into a sendable conversation. Use the same grouping and
+    // owner checks as the inbox, including after a contact moves customers.
     const rooms = await db.$queryRaw<RoomRecord[]>`
-      SELECT wi.customerId, COALESCE(ci.conversationId, wi.conversationId) AS conversationId,
+      SELECT wi.customerId, wi.conversationId AS conversationId,
              MIN(COALESCE(ci.receivedAt, wi.sentAt)) AS firstAt, MIN(wi.providerAccountId) AS account, MIN(wi.id) AS archive,
              COUNT(*) AS incoming, COUNT(*) - COUNT(ci.messageId) AS historical
       FROM WhatsAppMessage wi
@@ -57,6 +60,9 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
          OR (blockWa.provider=peer.provider AND blockWa.accountId=peer.accountId)
         ))
         AND wi.customerId IN (${Prisma.join(ids)}) AND wi.direction = 'INBOUND'
+        AND (ci.messageId IS NULL OR wi.conversationId IS NULL OR ci.conversationId=wi.conversationId)
+        AND ((wi.conversationId IS NULL AND ci.messageId IS NULL)
+             OR (peer.customerId=wi.customerId AND peer.status IN ('MATCHED','MANUAL')))
         AND wi.messageType NOT IN ('DELETED','REVOKED','EDIT','REVOKE') AND wi.status NOT IN ('DELETED','REVOKED')
         AND (
           (ci.messageId IS NOT NULL AND ci.customerId = wi.customerId AND ci.answeredBy IS NULL)
@@ -73,11 +79,11 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
               )
           ))
         )
-      GROUP BY wi.customerId, COALESCE(ci.conversationId, wi.conversationId),
-        IF(COALESCE(ci.conversationId, wi.conversationId) IS NULL, wi.source, NULL),
-        IF(COALESCE(ci.conversationId, wi.conversationId) IS NULL, wi.providerAccountId, NULL),
-        IF(COALESCE(ci.conversationId, wi.conversationId) IS NULL, wi.waId, NULL)
-      ORDER BY firstAt ASC, wi.customerId ASC, COALESCE(ci.conversationId, wi.conversationId) ASC
+      GROUP BY wi.customerId, wi.conversationId,
+        IF(wi.conversationId IS NULL, wi.source, NULL),
+        IF(wi.conversationId IS NULL, wi.providerAccountId, NULL),
+        IF(wi.conversationId IS NULL, wi.waId, NULL)
+      ORDER BY firstAt ASC, wi.customerId ASC, wi.conversationId ASC
     `;
     for (const row of rooms) {
       const list = result.get(row.customerId) ?? [];

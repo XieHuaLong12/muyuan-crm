@@ -254,6 +254,60 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
   await policy(good, 'READ_ONLY');
   await policy(bad, 'REVOKED');
 
+  await t.test('V4.1 X02 X29 · 搜索、计数、旧通知和只读归档对撤权与撤回共享同一边界', async () => {
+    const { pendingReplies } = await import('../services/crm-pending-reply-service');
+    const { ownUnread, ownMessages, unifiedRooms } = await import('../services/inbox-rooms-service');
+    const { archiveSelector, roomContext, roomMessages } = await import('../services/inbox-context-service');
+    const hiddenText = 'oldnote' + sentinel;
+    const archive = await add(mixed.id, null, good, visible + ' approved', 'INBOUND', 6);
+    const fallback = await add(mixed.id, null, good, forbidden + ' indirect', 'INBOUND', 2);
+    const recalled = await add(mixed.id, active.id, good, hiddenText, 'INBOUND', 1);
+    try {
+      await db.crmInbound.create({
+        data: {
+          messageId: fallback.id,
+          customerId: mixed.id,
+          conversationId: revoked.id,
+          receivedAt: fallback.sentAt,
+        },
+      });
+      await db.whatsAppMessage.update({ where: { id: recalled.id }, data: { status: 'REVOKED' } });
+      const matches = (q: string) => unifiedRooms(actor, { q, platform: 'WHATSAPP' });
+      await policy(bad, 'READ_ONLY');
+      const pendingImports = async () =>
+        (await pendingReplies({ id: mixed.id })).get(mixed.id)?.filter((r) => r.archive === archive.id);
+      assert.deepEqual((await pendingImports())?.map((r) => r.incoming), [2]);
+      const before = (await ownUnread(actor)).filter((r) => r.customerId === mixed.id && r.anchor === archive.id);
+      assert.equal(before.length, 1);
+      assert.ok(before[0].newest?.endsWith(fallback.id));
+      await policy(bad, 'REVOKED');
+      const after = (await ownUnread(actor)).filter((r) => r.customerId === mixed.id && !r.conversationId);
+      assert.equal(after.length, 1);
+      assert.deepEqual((await pendingImports())?.map((r) => r.incoming), [1]);
+      assert.equal(Number(after[0].unread), 1, '撤权后只有原导入行可读');
+      assert.ok(after[0].newest?.endsWith(archive.id));
+      assert.deepEqual(await ownMessages(actor, when(8), before), [], '已取到的旧提醒也要重新鉴权');
+      assert.equal((await matches(hiddenText)).counts.total, 0);
+      assert.equal((await matches(forbidden + ' indirect')).counts.total, 0);
+      assert.equal((await matches(visible + ' approved')).counts.total, 1);
+      await assert.rejects(archiveSelector(actor, mixed.id, fallback.id), { status: 404 });
+      const ctx = await roomContext(actor, {
+        platform: 'WHATSAPP',
+        customerId: mixed.id,
+        archive: archive.id,
+        audience: 'DM',
+      });
+      assert.equal(ctx.latest, archive.id);
+      const rows = await roomMessages(ctx, { take: 10 });
+      assert.deepEqual(
+        rows.map((r) => r.id),
+        [archive.id],
+      );
+    } finally {
+      await policy(bad, 'REVOKED');
+      await db.whatsAppMessage.deleteMany({ where: { id: { in: [archive.id, fallback.id, recalled.id] } } });
+    }
+  });
   await t.test('沟通档案的计数、预览、时间、游标与附件使用同一范围', async () => {
     const result = await communicationHistory(actor, { customer: mixed.id, q: marker });
     clean(result);
@@ -322,6 +376,8 @@ test('旧版入口按 WhatsApp 原记录和会话双方撤权，保留获授权�
       assert.equal(await db.customer.count({ where: { id: old.id, AND: [await visibleWaHistory()] } }), 0);
       const rows = await db.whatsAppMessage.findMany({ where: await legacyWaRows(old.id, actor), select: { id: true } });
       assert.deepEqual(rows, [{ id: allowed.id }]);
+      const { pendingReplies } = await import('../services/crm-pending-reply-service');
+      assert.deepEqual((await pendingReplies({ id: old.id })).get(old.id)?.map((r) => r.archive), [allowed.id]);
       const archive = await communicationHistory(actor, { customer: old.id, q: old.name });
       clean(archive);
       assert.deepEqual(

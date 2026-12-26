@@ -1,6 +1,7 @@
 import {isWithdrawnWa} from './wa-visibility';
+import {inaccessibleWaRows, readableHistoryMessages} from './wa-metric-visibility';
 import {waRoomRevision} from './wa-message-events';
-import { assertExplicitBusiness,assertWaMediaReadable,revokedWaMessages,assertWaSend, businessKey, gupshupUsable, waAccountForRoom } from './wa-business-service';
+import { assertExplicitBusiness,assertWaMediaReadable,assertWaSend, businessKey, gupshupUsable, waAccountForRoom } from './wa-business-service';
 import { templateHoles } from '@/lib/inbox-guard';
 import { canonicalPhone } from '@/lib/contact-identity';
 import { lockIdentity, resolveActiveContact } from './contact-identity-service';
@@ -11,7 +12,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError } from '@/lib/auth';
 import { accessible } from '@/services/customer-service';
-import {allowedWaContacts,allowedWaMessages} from './wa-visibility';
+import {allowedWaContacts} from './wa-visibility';
 import { signedMediaUrl,mediaKind,messageMediaHref } from './whatsapp-media-service';
 import { bindSend } from './crm-reply-service';
 import { normalizeWhatsApp } from '@/lib/whatsapp';
@@ -57,7 +58,7 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
     if(choices.length>1)throw new HttpError(409,'请先指定会话和业务号');
     conversationId=choices[0]?.id;
     if(!conversationId){
-      const peers=await db.whatsAppMessage.findMany({where:{customerId,conversationId:null,...await allowedWaMessages(),
+      const peers=await db.whatsAppMessage.findMany({where:{customerId,conversationId:null,...await readableHistoryMessages(db,[customerId]),
           ...(requested?{source:requested.provider,providerAccountId:requested.accountId}:{})},
         distinct:['source','providerAccountId','waId'],select:{source:true,providerAccountId:true,waId:true},take:2});
       if(peers.length>1)throw new HttpError(409,'历史消息属于多个号码，请从会话列表选择');
@@ -67,8 +68,13 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
   const room=conversationId?await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{customerId,status:{in:['MATCHED','MANUAL']}}},include:{contact:true}}):null;
   if(conversationId&&!room)throw new HttpError(404,'会话不可用');
   const requested=await waAccountForRoom(user,customerId,conversationId,requestedKey);
-  const revoked=await revokedWaMessages();
-  const filter:Prisma.WhatsAppMessageWhereInput={...(archive||{conversationId,...(first?{id:{in:[] as string[]}}:{})}),...(revoked?{NOT:revoked}:{})};
+  const denied = await inaccessibleWaRows(db, [customerId]);
+  const filter: Prisma.WhatsAppMessageWhereInput = {
+    AND: [
+      archive ?? {conversationId,...(first ? {id:{in:[] as string[]}} : {})},
+      ...(denied.length ? [{NOT:{OR:denied}}] : []),
+    ],
+  };
   const cursor = before ? await db.whatsAppMessage.findFirst({ where: { customerId,...filter, id: before } }) : null;
   if (before && !cursor) throw new HttpError(400, '无效的聊天分页位置');
   const messages = await db.whatsAppMessage.findMany({ where: { customerId,...filter }, select: messageSelect,

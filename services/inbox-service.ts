@@ -18,7 +18,8 @@ import { lockIdentity, resolveActiveContact } from './contact-identity-service';
 import { createInboundCustomer } from './whatsapp-webhook-service';
 import { retryTransaction } from '@/lib/transaction-retry';
 import {restrictedWaHistory} from './wa-metric-visibility';
-import {allowedUnmatched,allowedWaContacts,allowedWaMessages} from './wa-visibility';
+import {allowedUnmatched,allowedWaContacts} from './wa-visibility';
+import {readableHistoryMessages} from './wa-metric-visibility';
 import { waBusinesses, businessKey } from './wa-business-service';
 import { archiveSelector } from './inbox-context-service';
 import { queueFilters, workPriority } from './bos-sales-service';
@@ -200,7 +201,7 @@ export async function inboxConversations(user: Actor, input: unknown): Promise<I
   const [customers, live, tags] = await Promise.all([
     ids.length ? db.customer.findMany({ where: { AND: [scope(user), { id: { in: ids } }] }, select: { id: true, name: true, companyName: true, country: true, countryCode: true, stage: true, leadGrade: true, leadGradeReason: true,
       firstContactDueAt: true, firstContactAt: true, inquiryAt: true, createdAt: true, owner: { select: { id: true, name: true } },
-      whatsappMessages: { where:await allowedWaMessages(),orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1, select: { content: true, direction: true, messageType: true, status: true, fileName: true } } } }) : [],
+      whatsappMessages: { where:await readableHistoryMessages(db,ids),orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 1, select: { content: true, direction: true, messageType: true, status: true, fileName: true } } } }) : [],
     windows(ids),
     tagsOf(ids),
   ]);
@@ -324,7 +325,7 @@ export async function inboxThread(user: Actor, input: unknown) {
       const waiting=rooms.length>1?(await pendingReplies({...scope(user),id:customerId})).get(customerId):undefined;
       conversationId=waiting?.find(w=>rooms.some(r=>r.id===w.conversationId))?.conversationId||rooms[0].id;
     }else if(!account){
-      const peers=await db.whatsAppMessage.findMany({where:{customerId,conversationId:null,...await allowedWaMessages()},
+      const peers=await db.whatsAppMessage.findMany({where:{customerId,conversationId:null,...await readableHistoryMessages(db,[customerId])},
         distinct:['source','providerAccountId','waId'],orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true},take:2});
       if(!focus&&peers.length>1)throw new HttpError(409,'客户关联多个历史号码，请从列表选择具体会话');
       archive=peers[0]?.id;
