@@ -170,4 +170,3 @@ ALTER TABLE `ExpenseMatch` ADD CONSTRAINT `ExpenseMatch_expenseId_fkey` FOREIGN 
 
 -- AddForeignKey
 ALTER TABLE `ExpenseReceipt` ADD CONSTRAINT `ExpenseReceipt_expenseId_fkey` FOREIGN KEY (`expenseId`) REFERENCES `ExpenseEntry`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-

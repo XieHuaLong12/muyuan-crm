@@ -321,4 +321,3 @@ ALTER TABLE `SocialAction` ADD CONSTRAINT `SocialAction_assetId_fkey` FOREIGN KE
 
 -- AddForeignKey
 ALTER TABLE `SocialAction` ADD CONSTRAINT `SocialAction_threadId_fkey` FOREIGN KEY (`threadId`) REFERENCES `SocialThread`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-
