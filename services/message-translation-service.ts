@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { Actor, HttpError } from '@/lib/auth';
+import {allowedWaMessages} from './wa-visibility';
+import { Actor, HttpError, scope } from '@/lib/auth';
 import { TRANSLATE_BATCH, needsTranslation } from '@/lib/message-translation';
 import { accessible } from './customer-service';
 
@@ -10,13 +11,32 @@ import { accessible } from './customer-service';
  * Chinese before 译成客户语言 is stored with the message they sent (ORIGINAL).
  */
 
+/** The legacy routes can receive arbitrary IDs, including old cached results. Check
+ * owner and business again after every external wait, before storing or returning. */
+async function assertVisible(user:Actor,customerId:string,messageIds:string[]){
+  const ids=[...new Set(messageIds)];
+  if(!ids.length)return;
+  const rows=await db.whatsAppMessage.findMany({where:{...await allowedWaMessages(),customerId,
+    customer:scope(user),id:{in:ids},OR:[{conversationId:null},{conversation:{contact:{customerId,status:{in:['MATCHED','MANUAL']}}}}]},
+    select:{conversationId:true,source:true,providerAccountId:true,waId:true}});
+  if(rows.length!==ids.length)throw new HttpError(403,'消息不可用或业务号已停用');
+  if(new Set(rows.map(m=>m.conversationId??JSON.stringify([m.source,m.providerAccountId,m.waId]))).size!==1)
+    throw new HttpError(409,'请按一个会话分别翻译');
+}
+
 /** Chinese through the translation service set up for lead imports, then DeepSeek; null when neither works. */
 async function toChinese(text:string,user:Actor,customerId:string,id:string,queuedAt?:Date) {
   const { translator } = await import('./meta-translation-service');
-  const result = await (await translator()).translate(text.slice(0, 4000));
+  if(process.env.CRM_BLOCK_EXTERNAL==='1')throw new HttpError(409,'隔离体验版不调用外部翻译服务');
+  const service=await translator();
+  await assertVisible(user,customerId,[id]);
+  const result=await service.translate(text.slice(0,4000));
+  await assertVisible(user,customerId,[id]);
   if (!result.pending && result.text.trim()) return result.text;
   const { translateToChinese } = await import('./sales-copilot-service');
-  return translateToChinese(text,user,customerId,id,queuedAt).catch(() => null);
+  const translated=await translateToChinese(text,user,customerId,id,queuedAt).catch(() => null);
+  await assertVisible(user,customerId,[id]);
+  return translated;
 }
 
 const translationSelect = { kind: true, text: true } as const;
@@ -38,11 +58,13 @@ export async function translateMessage(user: Actor, input: unknown) {
   const message = await db.whatsAppMessage.findUnique({ where: { id: messageId }, select: { customerId: true, content: true, translation: { select: translationSelect } } });
   if (!message) throw new HttpError(404, '消息不存在');
   await accessible(message.customerId, user);
+  await assertVisible(user,message.customerId,[messageId]);
   if (message.translation) return { text: message.translation.text, kind: message.translation.kind };
   if (!message.content.trim() || /^\[[^\]]*\]$/.test(message.content.trim())) throw new HttpError(400, '这条消息没有可翻译的文字');
   const text = await toChinese(message.content,user,message.customerId,messageId);
   if (!text) throw new HttpError(503, '翻译暂不可用：请检查 AI 场景，或在线索导入的「翻译服务配置」中设置翻译服务');
   const saved = await store(messageId, 'MACHINE', text);
+  await assertVisible(user,message.customerId,[messageId]);
   return { text: saved.text, kind: saved.kind };
 }
 
@@ -56,6 +78,7 @@ const batchInput = z.object({ customerId: z.string().trim().min(1).max(191), mes
 export async function translateBatch(user: Actor, input: unknown) {
   const v = batchInput.parse(input);
   await accessible(v.customerId, user);
+  await assertVisible(user,v.customerId,v.messageIds);
   const customer = await db.customer.findUniqueOrThrow({ where: { id: v.customerId }, select: { autoTranslate: true } });
   if (!customer.autoTranslate) throw new HttpError(409, '这位客户关掉了自动翻译');
   const messages = await db.whatsAppMessage.findMany({ where: { id: { in: v.messageIds }, customerId: v.customerId, translation: null },
@@ -67,6 +90,7 @@ export async function translateBatch(user: Actor, input: unknown) {
     if (text) translations[message.id] = await store(message.id, 'MACHINE', text);
     else failed++;
   }
+  await assertVisible(user,v.customerId,v.messageIds);
   return { translations, unavailable: failed > 0 && !Object.keys(translations).length };
 }
 

@@ -1,3 +1,4 @@
+import {allowedUnmatched} from './wa-visibility';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor,requireAdmin } from '@/lib/auth';
@@ -17,7 +18,7 @@ export async function gupshupIntegrationStatus(input:unknown,user:Actor) {
     db.whatsAppMessage.findFirst({where:{...account,direction:'OUTBOUND'},select:{sentAt:true,status:true},orderBy:{createdAt:'desc'}}),
     source?db.syncJob.findFirst({where:{provider:'GUPSHUP',jobType:'WEBHOOK',detail:{path:'$.providerAccountId',equals:source}},select:{startedAt:true,completedAt:true,status:true,error:true},orderBy:{startedAt:'desc'}}):Promise.resolve(null),
     db.whatsAppMessage.count({where:{...account,status:'FAILED'}}),
-    db.whatsAppUnmatchedMessage.count({where:{provider:'gupshup',status:'PENDING'}}),
+    db.whatsAppUnmatchedMessage.count({where:{...await allowedUnmatched(),provider:'gupshup',status:'PENDING'}}),
     db.customer.count({where:{deletedAt:null,whatsappOptInStatus:'UNKNOWN'}}),
     db.whatsAppConversation.findFirst({where:{contact:{provider:'gupshup',accountId:source||'NOT_CONNECTED'},lastCustomerMessageAt:{not:null}},orderBy:{lastCustomerMessageAt:'desc'},select:{lastCustomerMessageAt:true}}),
   ]);

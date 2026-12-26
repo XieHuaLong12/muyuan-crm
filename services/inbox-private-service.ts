@@ -1,3 +1,4 @@
+import {allowedWaFiles} from './wa-visibility';
 import {db} from '@/lib/db';
 
 /** Withdrawn content and revoked assets must also disappear from secondary materializations.
@@ -14,11 +15,11 @@ export async function purgeInboxPrivate(where:{assetId:string;threadId?:string})
 
 import type {Prisma} from '@prisma/client';
 import {z} from 'zod';
-import {HttpError, type Actor} from '@/lib/auth';
+import {HttpError, scope as authorizedCustomer, type Actor} from '@/lib/auth';
 import {languageHint} from '@/lib/inbox-guard';
 import {sealSecret,openSecret} from '@/lib/secret';
 import {emptyDraft,languageInput,messageScope,rowId,signature,type PrivateRoom,type RoomSearch} from '@/lib/inbox-context';
-import {digest,roomContext,roomMessages,scopedMessage,staleContext,type RoomContext} from './inbox-context-service';
+import {digest,roomContext,roomMessages,singleMessageScope,scopedMessage,staleContext,type RoomContext} from './inbox-context-service';
 import {readTranslations} from './inbox-translation-service';
 
 const version=z.number().int().min(0);
@@ -54,9 +55,10 @@ async function loadRoom(user:Actor,ctx:RoomContext,ids:string[]):Promise<Private
     db.inboxAnnotation.findMany({where:{userId:user.id,threadId,assetId,key:{in:messages.map(m=>noteId(ctx,m.id))}},
       select:{messageId:true,note:true,starred:true,version:true}}),
     readTranslations(ctx,messages),
-    draft.attachments.length&&ctx.party?db.mediaAsset.findMany({where:{customerId:ctx.party.id,id:{in:draft.attachments}},
+    draft.attachments.length&&ctx.party?db.mediaAsset.findMany({where:{customerId:ctx.party.id,AND:[await allowedWaFiles(ctx.party.id)],id:{in:draft.attachments}},
       select:{id:true,fileName:true,mimeType:true,size:true}}):[],
   ]);
+  if(attachments.length!==draft.attachments.length)draft.attachments=draft.attachments.filter(id=>attachments.some(a=>a.id===id));
   const hint=languageHint(recent.filter(m=>m.direction==='INBOUND').map(m=>m.text).slice(0,3));
   const suggested=hint||ctx.party?.preferredLanguage||ctx.party?.language||'';
   const source=hint?'当前会话':suggested?'客户档案':'识别不确定，请手选';
@@ -89,6 +91,11 @@ export async function writeRoom<T>(user:Actor,scope:RoomContext['input'],write:(
       if(scope.businessKey)await tx.$queryRaw`SELECT \`key\` FROM InboxBusinessPolicy WHERE \`key\`=${scope.businessKey} FOR UPDATE`;
     }
     const ctx=await roomContext(user,scope,tx);
+    if(scope.platform==='WHATSAPP'&&!scope.businessKey){
+      await tx.$queryRaw`SELECT \`key\` FROM InboxBusinessPolicy WHERE \`key\`=${ctx.assetId} FOR UPDATE`;
+      const policy=await tx.inboxBusinessPolicy.findUnique({where:{key:ctx.assetId}});
+      if(policy?.mode==='REVOKED'||(policy?.version??0)!==ctx.authVersion)throw staleContext();
+    }
     return write(tx,ctx);
   },{isolationLevel:'ReadCommitted'}).catch(e=>{if(e?.code==='P2002')throw conflict();throw e;});
 }
@@ -103,7 +110,7 @@ export async function inboxPrivate(user:Actor,raw:unknown){
     const owner={userId:user.id,assetId,threadId};
     if(a.op==='save'){
       if(a.draft.attachments.length){
-        if(!ctx.wa||!ctx.party||await tx.mediaAsset.count({where:{id:{in:a.draft.attachments},customerId:ctx.party.id}})!==a.draft.attachments.length)
+        if(!ctx.wa||!ctx.party||await tx.mediaAsset.count({where:{id:{in:a.draft.attachments},customerId:ctx.party.id,AND:[await allowedWaFiles(ctx.party.id,tx)]}})!==a.draft.attachments.length)
           throw new HttpError(409,'附件不在当前客户，或当前会话不支持附件');
       }
       const data={snapshot:a.snapshot,ciphertext:a.draft.text||a.draft.attachments.length?sealSecret(JSON.stringify(a.draft)):''};
@@ -139,4 +146,25 @@ export async function inboxPrivate(user:Actor,raw:unknown){
     await tx.inboxPreference.upsert({where:{key},create:{...owner,key,...pref},update:pref});
     return {saved:true};
   });
+}
+
+const legacyRead=z.object({
+  customerId:rowId,conversationId:rowId.optional(),readAt:z.string().datetime({offset:true}),
+}).strict();
+
+/** Older clients send only a timestamp. Resolve it to a real, authorized inbound and
+ * then use the current room's monotonic cursor. Never create a new customer-wide read. */
+export async function readLegacyWa(user:Actor,raw:unknown){
+  const {customerId,conversationId,readAt}=legacyRead.parse(raw);
+  const customer=authorizedCustomer(user);
+  if(!await db.customer.count({where:{...customer,id:customerId}}))throw new HttpError(404,'客户不可访问');
+  const visible=await singleMessageScope(customerId,user,conversationId);
+  const message=await db.whatsAppMessage.findFirst({
+    where:{...visible,customerId,customer,direction:'INBOUND',sentAt:{lte:new Date(Math.min(+new Date(readAt),Date.now()))}},
+    select:{id:true,conversationId:true},orderBy:[{sentAt:'desc'},{id:'desc'}],
+  });
+  if(!message)throw new HttpError(409,'指定时间之前没有可读的来信，请核对会话');
+  const scope={platform:'WHATSAPP',audience:'DM',customerId,
+    ...(message.conversationId?{conversationId:message.conversationId}:{archive:message.id})};
+  return inboxPrivate(user,{actorId:user.id,scope,action:{op:'read',through:message.id}});
 }

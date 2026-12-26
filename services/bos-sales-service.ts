@@ -1,3 +1,4 @@
+import {restrictedWaHistory} from './wa-metric-visibility';
 import type { ReplySnapshot } from './crm-pending-reply-service';
 import { authorizedReplies } from './crm-queue-service';
 import { Prisma } from '@prisma/client';
@@ -111,7 +112,8 @@ export async function salesQueue(user:Actor,input:unknown={},now=new Date()){
   lastInboundAt:replies.get(c.id)?.[0].since??c.lastInboundAt,lastOutboundAt:replies.has(c.id)?null:c.lastOutboundAt,lastFollowUpAt:replies.has(c.id)?null:c.lastFollowUpAt,lastContactAt:c.lastContactAt,staleQuoteSentAt:c.quotations[0]?.sentAt??null},now)}));
  // Work queues are worked top-down: the highest priority first, the earliest deadline breaking ties.
  const ordered=urgent?ranked.sort((a,b)=>b.score-a.score||(deadlineOf(a.c)?.getTime()??Infinity)-(deadlineOf(b.c)?.getTime()??Infinity)||a.c.id.localeCompare(b.c.id)).slice(skip,skip+pageSize):ranked;
- return {query,total,pageSize,counts,customers:ordered.map(({c,score,reasons})=>({...c,priority:score,reasons,quotations:undefined,lastOutboundAt:c.lastOutboundAt?.toISOString()||null,lastFollowUpAt:c.lastFollowUpAt?.toISOString()||null,estimatedOrderValue:String(c.estimatedOrderValue),estimatedValue:String(c.estimatedOrderValue),leadScore:c.aiScore,opportunityStage:opportunityStage(c.stage),
+ const hidden=await restrictedWaHistory(ordered.map(({c})=>c.id));
+ return {query,total,pageSize,counts,customers:ordered.map(({c,score,reasons})=>({...c,...(hidden.has(c.id)?{aiNextAction:''}:{}),priority:score,reasons,quotations:undefined,lastOutboundAt:c.lastOutboundAt?.toISOString()||null,lastFollowUpAt:c.lastFollowUpAt?.toISOString()||null,estimatedOrderValue:String(c.estimatedOrderValue),estimatedValue:String(c.estimatedOrderValue),leadScore:c.aiScore,opportunityStage:opportunityStage(c.stage),
   lastContactAt:c.lastContactAt?.toISOString()||null,nextFollowUpAt:c.nextFollowUpAt?.toISOString()||null,firstContactDueAt:c.firstContactDueAt?.toISOString()||null,firstContactAt:c.firstContactAt?.toISOString()||null,
   lastInboundAt:c.lastInboundAt?.toISOString()||null,updatedAt:c.updatedAt.toISOString(),
   // Other things due today for this customer (quote follow-up, payment, a manual to-do…), shown under the deadline.

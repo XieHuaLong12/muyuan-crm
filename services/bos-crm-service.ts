@@ -1,3 +1,4 @@
+import {restrictedWaHistory} from './wa-metric-visibility';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -17,8 +18,9 @@ export async function crmBoard(user:Actor){
   Promise.all(KANBAN_STAGES.map(column=>db.customer.findMany({where:{...where,stage:column.key},select:cardSelect,orderBy:[{nextFollowUpAt:{sort:'asc',nulls:'last'}},{updatedAt:'desc'}],take:KANBAN_COLUMN_LIMIT}))),
   db.customer.groupBy({by:['stage'],where,_count:{_all:true}}),
  ]);
+ const hidden=await restrictedWaHistory(columns.flat().map(c=>c.id));
  const total=counts.reduce((sum,row)=>sum+row._count._all,0);
- return {total,limit:KANBAN_COLUMN_LIMIT,counts:Object.fromEntries(counts.map(c=>[c.stage,c._count._all])),customers:columns.flat().map(c=>({...c,estimatedOrderValue:c.estimatedOrderValue.toFixed(2),lastContactAt:c.lastContactAt?.toISOString()??null,nextFollowUpAt:c.nextFollowUpAt?.toISOString()??null}))};
+ return {total,limit:KANBAN_COLUMN_LIMIT,counts:Object.fromEntries(counts.map(c=>[c.stage,c._count._all])),customers:columns.flat().map(c=>({...c,...(hidden.has(c.id)?{aiSummary:'',aiNextAction:''}:{}),estimatedOrderValue:c.estimatedOrderValue.toFixed(2),lastContactAt:c.lastContactAt?.toISOString()??null,nextFollowUpAt:c.nextFollowUpAt?.toISOString()??null}))};
 }
 export type CrmBoard=Awaited<ReturnType<typeof crmBoard>>;
 

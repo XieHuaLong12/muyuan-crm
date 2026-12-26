@@ -1,3 +1,5 @@
+import {visibleLegacyTaskSource} from './wa-legacy-visibility';
+import {allowedWaMessages} from './wa-visibility';
 import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -22,7 +24,7 @@ const ACTIVE: Prisma.CustomerWhereInput = { stage: { notIn: [...TERMINAL_STAGES]
  * 待处理 in the database: the same five rules as lib/todo.ts todoReasons (which words each one), so the chip count
  * and the list agree. The first-contact and waiting rules reuse the work queues' own definitions.
  */
-export function todoWhere(now: Date, endOfToday: Date, replies?: ReplySnapshot): Prisma.CustomerWhereInput {
+export function todoWhere(now: Date, endOfToday: Date, replies?: ReplySnapshot, taskSource:Prisma.TaskWhereInput={}): Prisma.CustomerWhereInput {
   const queues = queueFilters(endOfToday, replies);
   return { OR: [
     { AND: [queues.new, { leadGrade: { in: [...GOOD_GRADES] }, firstContactDueAt: { lt: now } }] },
@@ -31,7 +33,7 @@ export function todoWhere(now: Date, endOfToday: Date, replies?: ReplySnapshot):
       { nextFollowUpAt: { lt: endOfToday } },
       // Tasks the system creates (reply reminders, script follow-ups) only restate rules 1–2 for everyone; a task a
       // person set up is a promise.
-      { tasks: { some: { deletedAt: null, status: { not: 'DONE' }, automationKey: null, dueDate: { lt: endOfToday } } } },
+      { tasks: { some: { AND:taskSource, deletedAt: null, status: { not: 'DONE' }, automationKey: null, dueDate: { lt: endOfToday } } } },
       { quotations: { some: staleQuotes(now, {}) } },
     ] }] },
     { pendingMark: { dueAt: { lte: now } } },
@@ -62,10 +64,12 @@ export async function todoCustomers(user: Actor, scopeWhere: Prisma.CustomerWher
   const { end } = bosDateRange(now, settings.timezone);
   const config = readConfig(settings.outreachConfig);
   const replies = snapshot ?? await pendingReplies(scopeWhere);
-  const where: Prisma.CustomerWhereInput = { AND: [scopeWhere, todoWhere(now, end, replies)] };
+  const taskSource=await visibleLegacyTaskSource();
+  const where: Prisma.CustomerWhereInput = { AND: [scopeWhere, todoWhere(now, end, replies, taskSource)] };
   const rows = await db.customer.findMany({ where, take: TODO_LIMIT, select: {
     ...select,
-    tasks: { where: { deletedAt: null, status: { not: 'DONE' }, automationKey: null, dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, take: 1, select: { title: true, dueDate: true } },
+    whatsappMessages:{...select.whatsappMessages,where:await allowedWaMessages()},
+    tasks: { where: { AND:taskSource, deletedAt: null, status: { not: 'DONE' }, automationKey: null, dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, take: 1, select: { title: true, dueDate: true } },
     quotations: { where: { status: 'SENT', sentAt: { lt: new Date(now.getTime() - STALE_QUOTE_MS) } }, orderBy: { sentAt: 'asc' }, take: 1, select: { sentAt: true } },
   } });
   const ranked = rows.map(c => {
@@ -95,7 +99,7 @@ export async function todoCustomers(user: Actor, scopeWhere: Prisma.CustomerWher
 /** The chip's number: same rules, counted in the database. */
 export async function todoCount(scopeWhere: Prisma.CustomerWhereInput, now = new Date(), snapshot?: ReplySnapshot) {
   const { timezone } = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true } });
-  return db.customer.count({ where: { AND: [scopeWhere, todoWhere(now, bosDateRange(now, timezone).end, snapshot ?? await pendingReplies(scopeWhere))] } });
+  return db.customer.count({ where: { AND: [scopeWhere, todoWhere(now, bosDateRange(now, timezone).end, snapshot ?? await pendingReplies(scopeWhere), await visibleLegacyTaskSource())] } });
 }
 
 const markInput = z.object({

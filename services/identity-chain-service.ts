@@ -1,3 +1,5 @@
+import {visibleWaHistory} from './wa-metric-visibility';
+import {visibleLegacyFollowUps,legacyWaRows} from './wa-legacy-visibility';
 import {allowedUnmatched,allowedWaMessages,allowedWaContacts} from './wa-visibility';
 import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
 import {socialEvidence} from './crm-touch-service';
@@ -61,7 +63,7 @@ export async function identityChain(input: unknown, user: Actor) {
   if (order && order.customerId !== customerId) throw new HttpError(404, '客户与订单不一致');
   const customer = await db.customer.findFirst({ where: { id: customerId, ...scope(user) }, select: { id: true, name: true, phone: true, whatsapp: true, phoneE164: true, inquiryAt: true, contactedAt: true, firstReplyAt: true, quotedAt: true, stage: true, stageSource: true } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
-  const visibleMessages=await allowedWaMessages();
+  const visibleMessages=await legacyWaRows(customerId,user);
   const cursor=query.cursor?await db.whatsAppMessage.findFirst({where:{...visibleMessages,id:query.cursor,customerId},select:{id:true,sentAt:true}}):null;
   if(query.cursor&&!cursor)throw new HttpError(400,'聊天分页位置不合法');
   const before = query.before ? { lt: new Date(query.before) } : undefined;
@@ -70,13 +72,13 @@ export async function identityChain(input: unknown, user: Actor) {
     db.contactIdentity.findMany({ where: { customerId,...evidence.contacts }, orderBy: { createdAt: 'asc' }, take: 100 }),
     db.customerLeadAttribution.findMany({ where: { customerId,...evidence.leads }, orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }], take: 100 }),
     db.whatsAppConversation.findMany({ where: { contact: { customerId,...await allowedWaContacts() }, ...(user.role==='ADMIN'?{}:{id:{in:[]}}) }, include: { contact: true }, orderBy: { lastMessageAt: 'desc' }, take: 50 }),
-    db.whatsAppMessage.findMany({ where: { ...visibleMessages,customerId, ...(user.role==='ADMIN'?{}:{id:{in:[]}}), ...(cursor?{OR:[{sentAt:{lt:cursor.sentAt}},{sentAt:cursor.sentAt,id:{lt:cursor.id}}]}:before ? { sentAt: before } : {}) }, select: { id: true, conversationId: true, source: true, direction: true, messageType: true, content: true, sentAt: true, status: true }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51 }),
+    db.whatsAppMessage.findMany({ where: { AND:[visibleMessages],customerId, ...(user.role==='ADMIN'?{}:{id:{in:[]}}), ...(cursor?{OR:[{sentAt:{lt:cursor.sentAt}},{sentAt:cursor.sentAt,id:{lt:cursor.id}}]}:before ? { sentAt: before } : {}) }, select: { id: true, conversationId: true, source: true, direction: true, messageType: true, content: true, sentAt: true, status: true }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51 }),
     db.quotation.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, take: 50 }),
     db.order.findMany({ where: { customerId }, include: { attribution: true, deal: true }, orderBy: { orderDate: 'desc' }, take: 50 }),
     db.workflowEvent.findMany({ where: { customerId }, orderBy: { happenedAt: 'desc' }, take: 50 }),
     db.quotation.aggregate({where:{customerId,status:'SENT',sentAt:{not:null}},_min:{sentAt:true}}),
-    db.customerIntelligence.findUnique({where:{customerId},select:{updatedAt:true,aiAnalysis:true,humanOverrides:true,summary:true,suggestedStage:true,nextFollowUpAt:true,analysisPending:true,analysisError:true}}),
-    db.followUp.findMany({where:{customerId},select:{id:true,followUpAt:true,type:true,content:true},orderBy:{followUpAt:'desc'},take:50}),
+    db.customerIntelligence.findFirst({where:{customerId,customer:{AND:[scope(user),await visibleWaHistory()]}},select:{updatedAt:true,aiAnalysis:true,humanOverrides:true,summary:true,suggestedStage:true,nextFollowUpAt:true,analysisPending:true,analysisError:true}}),
+    db.followUp.findMany({where:{customerId,AND:await visibleLegacyFollowUps(user)},select:{id:true,followUpAt:true,type:true,content:true},orderBy:{followUpAt:'desc'},take:50}),
   ]);
   const timeline=[...leads.filter(l=>l.occurredAt).map(l=>({kind:l.source==='CTWA'?'CTWA_REFERRAL':'LEAD_SUBMISSION',id:l.id,at:l.occurredAt!,source:l.source})),...messages.slice(0,50).map(m=>({kind:m.direction==='INBOUND'?'INBOUND_MESSAGE':'OUTBOUND_MESSAGE',id:m.id,at:m.sentAt,source:m.source})),...quotations.filter(q=>q.status==='SENT'&&q.sentAt).map(q=>({kind:'QUOTE_SENT',id:q.id,at:q.sentAt!,source:'HUMAN'})),...orders.map(o=>({kind:'ORDER_REGISTERED',id:o.id,at:o.deal?.dealDate||o.orderDate,source:'SYSTEM'})),...events.map(e=>({kind:e.kind,id:e.id,at:e.happenedAt,source:'HUMAN'})),...followUps.map(f=>({kind:'FOLLOW_UP',id:f.id,at:f.followUpAt,source:'HUMAN'}))].sort((a,b)=>a.at.getTime()-b.at.getTime());
   for (const lead of leads) hideClickId(lead.answers);

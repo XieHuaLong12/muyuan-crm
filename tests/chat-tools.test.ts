@@ -13,8 +13,8 @@ import { inboxConversations, inboxThread } from '../services/inbox-service';
 import { decideGrade } from '../services/outreach-review-service';
 import { keepOriginal, setAutoTranslate, translateBatch, translateMessage } from '../services/message-translation-service';
 import { countReplyUse, createQuickReply, deleteQuickReply, quickReplyList, updateQuickReply } from '../services/quick-reply-service';
-import { attachMaterials, deleteMaterial, listMaterials, materialPicker, replaceMaterialFile, uploadMaterial } from '../services/sales-material-service';
-import { storeMedia } from '../services/whatsapp-media-service';
+import { attachMaterials, materialFile, deleteMaterial, listMaterials, materialPicker, replaceMaterialFile, uploadMaterial } from '../services/sales-material-service';
+import { storeMedia, readMedia } from '../services/whatsapp-media-service';
 import { deleteTestCustomers } from './identity-test-cleanup';
 
 const status = (code: number) => (e: unknown) => e instanceof HttpError && e.status === code;
@@ -225,6 +225,14 @@ test('产品资料: the 资料库, the customer\'s language first, files copied 
     // 换新版 keeps the entry; deleting takes it out of the library.
     const replaced = await replaceMaterialFile(actor, french.id, pdf('catalog-fr-2027.pdf', '%PDF-1.4 new'));
     assert.equal(replaced.fileName, 'catalog-fr-2027.pdf');
+    const attachVersion=(version:Date)=>attachMaterials(sales,{customerId:customer.id,items:[{kind:'MATERIAL',id:french.id,version:version.toISOString()}]});
+    await assert.rejects(materialFile(french.id,french.updatedAt.toISOString()),status(409));
+    await assert.rejects(attachVersion(french.updatedAt),status(409));
+    assert.equal(await db.mediaAsset.count({where:{customerId:customer.id}}),2);
+    const fresh=await attachVersion(replaced.updatedAt);
+    assert.equal((await readMedia(fresh.assets[0].id)).buffer.toString(),'%PDF-1.4 new');
+    assert.equal((await readMedia(assets[0].id)).buffer.toString(),'%PDF-1.4 test','旧会话资料副本不因资料库升级被覆盖');
+    await assert.rejects(attachMaterials({...sales,id:admin.id},{customerId:customer.id,items:[{kind:'MATERIAL',id:french.id}]}),status(404));
     await deleteMaterial(actor, english.id);
     assert.equal((await listMaterials()).some(m => m.id === english.id), false);
     await assert.rejects(attachMaterials(sales, { customerId: customer.id, items: [{ kind: 'MATERIAL', id: english.id }] }), status(404));

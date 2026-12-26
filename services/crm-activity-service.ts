@@ -1,3 +1,4 @@
+import {visibleLegacyTaskSource,visibleLegacyFollowUps} from './wa-legacy-visibility';
 import {socialEvidence} from './crm-touch-service';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -5,7 +6,8 @@ import { type Actor, HttpError, scope } from '@/lib/auth';
 import { choiceText } from '@/lib/lead-presentation';
 import { stages } from '@/lib/constants';
 import { quotationAmount } from '@/lib/quotation-amount';
-import { socialHref,socialThreadScope } from './social-policy';
+import {allowedWaMessages} from './wa-visibility';
+import { requiredPermissions,socialHref,socialThreadScope } from './social-policy';
 import { quoteResults } from './crm-quote-result-service';
 
 const id=z.string().trim().min(1).max(191);
@@ -48,6 +50,8 @@ export async function salesActivity(user:Actor,input:unknown){
     rows.push({source,id,at:at.toISOString(),title,text,href,...(detail?{detail}:{})});
   };
   const base={customerId,customer:scope(user)};
+  const waVisible=await allowedWaMessages();
+  const privateAssets=['FACEBOOK','INSTAGRAM'].map(platform=>({platform,AND:requiredPermissions(platform,'DM').map(p=>({permissions:{array_contains:p}}))}));
   const thread={AND:[socialThreadScope(user),{visitor:{customerId}}]};
   const customerHref='/customers/'+encodeURIComponent(customerId);
   const roomHref=(m:{id:string;conversationId:string|null})=>'/messages?'+new URLSearchParams({
@@ -78,11 +82,11 @@ export async function salesActivity(user:Actor,input:unknown){
     })(),
     active('chat')&&(async()=>{
       const [wa,messages,invites]=await Promise.all([
-        db.whatsAppMessage.findMany({where:{...base,...bound('wa','sentAt')},take,
+        db.whatsAppMessage.findMany({where:{...base,...waVisible,...bound('wa','sentAt')},take,
           orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true,conversationId:true,direction:true,content:true,status:true,sentAt:true,messageType:true}}),
         db.socialMessage.findMany({where:{thread,deletedAt:null,...bound('social','sentAt')},take,orderBy:[{sentAt:'desc'},{id:'desc'}],
           select:{id:true,text:true,sentAt:true,direction:true,status:true,thread:{select:{id:true,kind:true,asset:{select:{name:true,platform:true}}}}}}),
-        db.socialAction.findMany({where:{thread,kind:'INVITE',status:'SENT',sentAt:{not:null},...bound('invite','sentAt')},
+        db.socialAction.findMany({where:{thread,asset:{OR:privateAssets},kind:'INVITE',status:'SENT',sentAt:{not:null},...bound('invite','sentAt')},
           take,orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true,sentAt:true,text:true,threadId:true}}),
       ]);
       for(const m of wa)add('wa',m.id,m.sentAt,'WhatsApp · '+(m.direction==='INBOUND'?'收到':m.status),m.content||m.messageType,roomHref(m));
@@ -93,8 +97,8 @@ export async function salesActivity(user:Actor,input:unknown){
     })(),
     active('work')&&(async()=>{
       const [follows,tasks,history,samples]=await Promise.all([
-        db.followUp.findMany({where:{...base,...bound('note','followUpAt')},take,orderBy:[{followUpAt:'desc'},{id:'desc'}]}),
-        db.task.findMany({where:{...base,type:{in:['FOLLOW_UP','SAMPLE']},...bound('task','createdAt')},take,orderBy:[{createdAt:'desc'},{id:'desc'}]}),
+        db.followUp.findMany({where:{...base,AND:await visibleLegacyFollowUps(user),...bound('note','followUpAt')},take,orderBy:[{followUpAt:'desc'},{id:'desc'}]}),
+        db.task.findMany({where:{...base,AND:await visibleLegacyTaskSource(),type:{in:['FOLLOW_UP','SAMPLE']},...bound('task','createdAt')},take,orderBy:[{createdAt:'desc'},{id:'desc'}]}),
         db.stageHistory.findMany({where:{...base,...bound('stage','changedAt')},take,orderBy:[{changedAt:'desc'},{id:'desc'}]}),
         db.workflowEvent.findMany({where:{...base,kind:'SAMPLE_SENT',...bound('sample','happenedAt')},take,
           orderBy:[{happenedAt:'desc'},{id:'desc'}],select:{id:true,happenedAt:true,description:true}}),
@@ -111,7 +115,7 @@ export async function salesActivity(user:Actor,input:unknown){
       }));
       const ids=(source:string)=>[...byTask.values()].filter(m=>m.source===source).map(m=>m.messageId);
       const [wa,social]=await Promise.all([
-        refs.length?db.whatsAppMessage.findMany({where:{...base,id:{in:ids('whatsapp')}},select:{id:true,conversationId:true}}):[],
+        refs.length?db.whatsAppMessage.findMany({where:{...base,...waVisible,id:{in:ids('whatsapp')}},select:{id:true,conversationId:true}}):[],
         refs.length?db.socialMessage.findMany({where:{thread,deletedAt:null,id:{in:ids('social')}},select:{id:true,threadId:true}}):[],
       ]);
       for(const t of tasks){

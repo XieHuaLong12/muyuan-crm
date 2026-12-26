@@ -1,3 +1,5 @@
+import {visibleLegacyTaskSource,visibleLegacyFollowUps} from './wa-legacy-visibility';
+import {allowedWaMessages} from './wa-visibility';
 import { z } from 'zod';
 import { scope,type Actor } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -21,9 +23,9 @@ export async function dayReview(user:Actor,input:unknown,now=new Date()) {
   const [unfulfilled,finished,failures,translationErrors,metaErrors,channels]=await Promise.all([
     db.task.findMany({where:{...followWhere,customer,source:'PROMISE',dueDate:{lt:now}},orderBy:{dueDate:'asc'},take:limit+1,
       select:{id:true,title:true,dueDate:true,customer:{select:customerSelect}}}),
-    db.task.findMany({where:{...followWhere,customer,status:'DONE',completedAt:period},orderBy:{completedAt:'desc'},take:limit+1,
-      select:{id:true,title:true,completedAt:true,customer:{select:{...customerSelect,followUps:{orderBy:{followUpAt:'desc'},take:1,select:{followUpAt:true}}}}}}),
-    db.whatsAppMessage.findMany({where:{customer,direction:'OUTBOUND',status:{in:['FAILED','UNKNOWN','UNCERTAIN']},updatedAt:period},
+    db.task.findMany({where:{...followWhere,AND:await visibleLegacyTaskSource(),customer,status:'DONE',completedAt:period},orderBy:{completedAt:'desc'},take:limit+1,
+      select:{id:true,title:true,completedAt:true,customer:{select:{...customerSelect,followUps:{where:await visibleLegacyFollowUps(user),orderBy:{followUpAt:'desc'},take:1,select:{followUpAt:true}}}}}}),
+    db.whatsAppMessage.findMany({where:{...await allowedWaMessages(),customer,direction:'OUTBOUND',status:{in:['FAILED','UNKNOWN','UNCERTAIN']},updatedAt:period},
       orderBy:{updatedAt:'desc'},take:limit+1,select:{id:true,status:true,updatedAt:true,conversationId:true,customer:{select:customerSelect}}}),
     db.aiUsageLog.count({where:{actorId:user.id,createdAt:period,status:'FAILED',scene:{in:['translate_in','translate_out','quick_reply_translate']}}}),
     user.role==='ADMIN' ? db.metaLeadEvent.count({where:{OR:[{status:'FAILED',createdAt:period},{status:'RECEIVED',createdAt:{lt:new Date(+now-30*60000)}}]}}) : 0,

@@ -49,7 +49,14 @@ export async function pendingReplies(base: Prisma.CustomerWhereInput): Promise<R
              COUNT(*) AS incoming, COUNT(*) - COUNT(ci.messageId) AS historical
       FROM WhatsAppMessage wi
       LEFT JOIN CrmInbound ci ON ci.messageId = wi.id
-      WHERE wi.customerId IN (${Prisma.join(ids)}) AND wi.direction = 'INBOUND'
+      LEFT JOIN WhatsAppConversation room ON room.id=COALESCE(ci.conversationId,wi.conversationId)
+      LEFT JOIN WhatsAppContact peer ON peer.id=room.contactId
+      WHERE NOT EXISTS (SELECT 1 FROM InboxBusinessPolicy blockWa
+        WHERE blockWa.mode='REVOKED' AND (
+         (blockWa.provider=wi.source AND blockWa.accountId=wi.providerAccountId)
+         OR (blockWa.provider=peer.provider AND blockWa.accountId=peer.accountId)
+        ))
+        AND wi.customerId IN (${Prisma.join(ids)}) AND wi.direction = 'INBOUND'
         AND (
           (ci.messageId IS NOT NULL AND ci.customerId = wi.customerId AND ci.answeredBy IS NULL)
           OR (ci.messageId IS NULL AND NOT EXISTS (

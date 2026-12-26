@@ -4,6 +4,7 @@ import {HttpError,scope,type Actor} from '@/lib/auth';
 import {sceneName,type SceneId} from '@/lib/ai-scenes';
 import {compareTerms,languageHint,unsafePublicText,templateHoles} from '@/lib/inbox-guard';
 import {languageInput,messageScope,rowId,signature,type AssistResult,type SceneHealth} from '@/lib/inbox-context';
+import {visibleDemandFields} from './wa-legacy-visibility';
 import {formAnswers} from '@/lib/lead-grade';
 import {safeEqual} from '@/lib/secret';
 import {digest,recheck,roomContext,roomMessages,staleContext,type RoomContext} from './inbox-context-service';
@@ -65,19 +66,28 @@ async function safeRecords(user:Actor,c:RoomContext,first:boolean){
   if(c.audience!=='DM')return c.post?[{id:c.post.id,kind:'公开帖子',title:c.post.title.slice(0,160),body:c.post.text.slice(0,1800)}]:[];
   if(!c.party)return [];
   const customerId=c.party.id;
-  const [facts,customer]=await Promise.all([
+  const [candidates,customer]=await Promise.all([
     db.customerDemandField.findMany({where:{customerId,status:'CONFIRMED',field:{not:'budget'}},
-      orderBy:{field:'asc'},select:{id:true,field:true,value:true}}),
+      orderBy:{field:'asc'}}),
     db.customer.findFirst({where:{id:customerId,...scope(user)},select:{id:true,address:true,productInterest:true,quantity:true,
       country:true,productModel:true,submissions:{take:1,orderBy:{ordinal:'desc'},select:{id:true,raw:true}}}}),
   ]);
   if(!customer)throw new HttpError(404,'无权读取客户');
+  const facts=await visibleDemandFields(customerId,db,candidates);
   const form=customer.submissions[0];
+  const answers=form?formAnswers(form.raw):[];
+  const zip=/(?:post\s*(?:al\s*)?code|zip(?:\s*code)?|邮政?编码?|郵遞區號)/iu;
+  const hasPostcode=/\b\d{4,6}\b/.test(customer.address||'')||answers.some(a=>zip.test(a.question)&&/\d{2}/u.test(a.answer));
+  // Only the presence of a delivery code is required. Exclude private fields even on non-standard CSV forms.
+  const safeAnswers=answers.filter(a=>!zip.test(a.question)&&
+    !/cost|price|budget|note|address|contact|passport|private|地址|备注|底价|预算|报价|联系|微信|证件/i.test(a.question)&&
+    !/[\w.+-]+@[\w.-]+\.\w+|(?:\+?\d[\s().-]*){9,}|https?:\/\/|(?:\b\d+\s+[^,\n]{1,60}\s+(?:lane|road|street|avenue)\b)/iu.test(a.answer))
+    .slice(0,12);
   return [
-    ...facts.map(r=>({kind:'人工确认',...r})),
-    {id:customer.id,kind:'客户档案',hasPostcode:/\b\d{4,6}\b/.test(customer.address||''),...(first?{country:customer.country,
+    ...facts.map(({id,field,value})=>({kind:'已确认需求',id,field,value})),
+    {id:customer.id,kind:'客户档案',hasPostcode,...(first?{country:customer.country,
       interest:customer.productInterest,model:customer.productModel,quantity:customer.quantity}:{})},
-    ...(first&&form?[{id:form.id,kind:'原始表单',answers:formAnswers(form.raw).filter(a=>!/cost|price|note|地址|备注|底价/i.test(a.question)).slice(0,12)}]:[]),
+    ...(first&&form?[{id:form.id,kind:'原始表单',answers:safeAnswers}]:[]),
   ];
 }
 const unsafeOffer=/(?:\b(?:in stock|free shipping|ready to ship|guarantee[ds]?|discount of)\b|[$£€¥₹]\s*\d|\b(?:USD|RMB|AUD|EUR|CNY|GBP)\s*\d|\d\s*(?:USD|RMB|AUD|EUR|CNY|GBP|days?|weeks?|元|美元|美金|天内)|(?:price|freight|shipping|delivery|discount)\s+(?:is|will be|costs?|within)\s*\d|保证|包邮|现货|折扣为|运费[为是]\s*\d)/iu;
@@ -96,6 +106,10 @@ export function parseAssistant(mode:z.infer<typeof modes>,raw:unknown,scope:{mes
     if(data.sourceMessageIds.some(id=>!sources.has(id))||data.sourceRecordIds.some(id=>!records.has(id))||
       (sources.size?!data.sourceMessageIds.length:!data.sourceRecordIds.length))throw rejected('建议引用的消息或表单未经核实');
     check(data.draft);
+    if(scope.records.some(r=>'hasPostcode' in r&&r.hasPostcode===true)&&
+      /(?:post\s*(?:al\s*)?code|zip(?:\s*code)?|邮政?编码?|郵遞區號)/iu.test(data.draft)&&
+      /[?？]|(?:share|provide|need|request|send|confirm|告知|提供|请问)/iu.test(data.draft))
+      throw rejected('档案已留邮编，请勿重复索取');
     const facts=JSON.stringify([scope.messages.map(m=>m.text),scope.records.map(({id,...r})=>{void id;return r;})]);
     if(compareTerms(facts,data.draft).added.some(t=>/\d/.test(t)))throw rejected('建议含有缺少依据的数字，请核实后手动填写');
     return {...r,...data};
@@ -135,21 +149,28 @@ export async function inboxAssist(user:Actor,raw:unknown):Promise<AssistResult>{
   const records=mode==='suggest'?await safeRecords(user,c,!messages.length):[];
   if(mode==='suggest'&&!messages.length&&!records.length)throw new HttpError(409,'缺少可用表单或消息，无法生成首联建议');
   const ctx={outputLanguage:language,platform:c.platform,audience:c.audience,messages,records,selection,
-    ...(mode==='suggest'?{tone:v.tone,previous:v.previous}:{})};
+    ...(mode==='suggest'?{tone:v.tone,...(c.audience==='PUBLIC'?{}:{previous:v.previous})}:{})};
   const marker={userId:user.id,assetId:c.assetId,threadId:c.threadId,audience:c.audience,snapshot:c.snapshot,reference:requestId};
   const key=digest('assist',user.id,requestId);
   try{await db.inboxOperation.create({data:{key,...marker,action:'REQUEST'}});}
   catch(e){if((e as {code?:string}).code==='P2002')throw new HttpError(409,'同一请求已受理，请勿重复调用');throw e;}
+  // The shared gateway records rejected answers as invalid model output. Return only
+  // this service's human-readable validation error to the editor, never provider text.
+  let validation:HttpError|undefined;
   try{
     const {data,meta}=await runAi({scene,actorId:user.id,operationId:key,systemPrompt:globalPrompt+'\n'+prompts[mode],context:ctx,
       before:async()=>{await recheck(user,c);},
-      parse:r=>parseAssistant(mode,r,{messages,records,selection,public:c.audience==='PUBLIC'})});
+      parse:r=>{
+        try{return parseAssistant(mode,r,{messages,records,selection,public:c.audience==='PUBLIC'});}
+        catch(error){if(error instanceof HttpError&&error.status===422)validation=error;throw error;}
+      }});
     await recheck(user,c);
     const proof=data.summary.length?hash([marker,data.summary]):undefined;
     await db.inboxOperation.update({where:{key},data:{action:'GENERATE'}});
     return {...data,proof,scene,requestId,snapshot:c.snapshot,basedOnMessageId:c.latest,model:meta.model,provider:meta.provider};
   }catch(error){
     await db.inboxOperation.updateMany({where:{key},data:{action:'GENERATION_FAILED'}});
+    if(validation)throw validation;
     if(error instanceof HttpError&&[400,401,403,404,409,422].includes(error.status))throw error;
     const code=serviceError(error);
     throw new HttpError(503,explainCode(code),{code});

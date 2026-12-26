@@ -1,3 +1,5 @@
+import {translateMessage,translateBatch,keepOriginal} from '../services/message-translation-service';
+import {pendingReplies} from '../services/crm-pending-reply-service';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -5,14 +7,14 @@ import {db} from '../lib/db';
 import type {Actor} from '../lib/auth';
 import {emptyDraft,type MessageScope,type PrivateRoom,type RoomSearch} from '../lib/inbox-context';
 import {compareTerms,templateHoles,unsafePublicText} from '../lib/inbox-guard';
-import {inboxPrivate,purgeInboxPrivate} from '../services/inbox-private-service';
+import {inboxPrivate,purgeInboxPrivate,readLegacyWa} from '../services/inbox-private-service';
 import {unifiedRooms} from '../services/inbox-rooms-service';
-import {inboxThread,unreadMessagesSince} from '../services/inbox-service';
+import {inboxConversations,inboxThread,unreadMessagesSince} from '../services/inbox-service';
 import {translateInRoom} from '../services/inbox-translation-service';
 import {confirmHandover,inboxAssist,inboxHealth,parseAssistant} from '../services/inbox-assist-service';
 import {assertWaMediaReadable} from '../services/wa-business-service';
 import {listWhatsAppMessages,sendWhatsAppMessage} from '../services/whatsapp-message-service';
-import {changeWaBusiness} from '../services/wa-business-service';
+import {changeWaBusiness,waBusinesses} from '../services/wa-business-service';
 import {singleMessageScope} from '../services/inbox-context-service';
 import {acceptWaTest,seedInboxFixture} from './support/inbox-fixture';
 import {deleteTestCustomers} from './identity-test-cleanup';
@@ -84,8 +86,20 @@ test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果',
     assert.equal((await unifiedRooms(sales,{assetId:keys[0],status:'PENDING,UNREAD'})).counts.total,1);
     assert.equal((await inboxThread(sales,{customerId,conversationId:rooms[0].id})).messages.length,3);
     await assert.rejects(singleMessageScope(customerId,sales),status(409));
+    await assert.rejects(inboxThread(sales,{customerId}),status(409));
+    await assert.rejects(listWhatsAppMessages(customerId,sales),status(409));
+    assert.equal((await inboxThread(sales,{customerId,businessKey:keys[0]})).messages.length,3);
+    assert.deepEqual((await listWhatsAppMessages(customerId,sales,undefined,undefined,keys[1])).messages.map(m=>m.id),[other]);
+    await assert.rejects(listWhatsAppMessages(customerId,sales,other,undefined,keys[0]),status(400));
+    await assert.rejects(translateBatch(sales,{customerId,messageIds:[other,id]}),status(409));
     const unread=async()=>(await unreadMessagesSince(sales,new Date(Date.now()-86400000))).filter(x=>x.customerId===customerId);
     assert.equal((await unread()).length,2);
+    const readAt=new Date().toISOString();
+    await assert.rejects(readLegacyWa(sales,{customerId,readAt}),status(409));
+    await assert.rejects(readLegacyWa({...sales,id:admin.id},{customerId,readAt}),status(404));
+    await readLegacyWa(sales,{customerId,readAt,conversationId:rooms[0].id});
+    assert.deepEqual((await unread()).map(row=>row.conversationId),[rooms[1].id]);
+    assert.equal(await db.whatsAppReadState.count({where:{customerId,userId:sales.id}}),0);
     await write(sales,a,{op:'read',through:id});
     assert.deepEqual((await unread()).map(x=>x.conversationId),[rooms[1].id]);
     assert.equal((await unifiedRooms(sales,{q:customer.companyName,status:'PENDING'})).counts.total,4);
@@ -127,6 +141,43 @@ test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果',
     await assert.rejects(sendWhatsAppMessage({customerId,content:'Hi',requestId:randomUUID(),conversationId:rooms[0].id,businessKey:keys[1]},sales),status(409));
     await assert.rejects(sendWhatsAppMessage({customerId,content:'Hi',requestId:randomUUID(),conversationId:rooms[1].id,businessKey:keys[1]},sales),status(409));
     assert.equal(await db.whatsAppMessage.count({where:{customerId,direction:'OUTBOUND'}}),0);
+  });
+  await t.test('M06 X11 · 表单首联仅取必要事实，禁止追问已有邮编，新增询盘使旧建议失效',async()=>{
+    const c=await db.customer.create({data:{name:'表单首联 '+tag,ownerId:sales.id,inquiryAt:new Date(),country:'Australia',notes:'不向模型透露的备注'}});
+    const form=async(ordinal:number)=>db.leadSubmission.create({data:{
+      customerId:c.id,ordinal,occurredAt:new Date(),eventKey:randomUUID(),values:'{}',filename:'QA.csv',fileHash:randomUUID(),
+      translationPending:'',raw:JSON.stringify({field_data:[
+        ['which_models','Queen / M-801'],['quantity','50'],['phone_number','+61409123456'],['postcode','2189'],
+        ['full_address','10 Private Place'],['supplier_cost','USD 81'],['comment','private@example.test']
+      ].map(([name,value])=>({name,values:[value]}))})}});
+    const requestId=randomUUID(),late=randomUUID(),repeat=randomUUID();
+    try{
+      const lead=await form(1);
+      const scope:MessageScope={platform:'WHATSAPP',customerId:c.id,audience:'DM'};
+      const {snapshot}=await read(sales,scope);
+      const val={actorId:sales.id,scope,snapshot,requestId,mode:'suggest',language:'英语'};
+      const answer={draft:'Thank you for asking about 50 Queen mattresses. Is delivery to a warehouse or store?',
+        meaningZh:'感谢询问，送货到仓库还是门店？',reason:'客户已留数量和尺寸',nextAction:'核实送货场所',riskFlags:[],
+        missingFacts:['送货场所'],sourceMessageIds:[],sourceRecordIds:[lead.id]};
+      let modelInput='';
+      globalThis.fetch=async(_url,init)=>{modelInput=String(init?.body);return reply(answer);};
+      const data=await inboxAssist(sales,val);
+      assert.deepEqual(data.sourceRecordIds,[lead.id]);assert.equal(data.basedOnMessageId,null);
+      for(const relevant of ['M-801','Queen','50','hasPostcode',lead.id])assert.ok(modelInput.includes(relevant),relevant);
+      for(const privateValue of ['不向模型透露','61409123456','\\"2189\\"','Private Place','USD 81','private@example.test'])assert.ok(!modelInput.includes(privateValue),privateValue);
+      globalThis.fetch=async()=>reply({...answer,draft:'Could you share your postcode?'});
+      await assert.rejects(inboxAssist(sales,{...val,requestId:repeat}),status(422));
+      globalThis.fetch=async()=>{await form(2);return reply(answer);};
+      await assert.rejects(inboxAssist(sales,{...val,requestId:late}),status(409));
+      assert.notEqual((await read(sales,scope)).snapshot,snapshot);
+      await assert.rejects(read({...sales,id:admin.id},scope),status(404));
+      assert.equal(await db.whatsAppMessage.count({where:{customerId:c.id}}),0);
+      const after=await db.customer.findUniqueOrThrow({where:{id:c.id}});
+      assert.equal(after.firstContactAt,null);assert.equal(after.contactedAt,null);assert.equal(after.stage,c.stage);
+    }finally{
+      await db.inboxOperation.deleteMany({where:{reference:{in:[requestId,late,repeat]}}});
+      await deleteTestCustomers({where:{id:c.id}});
+    }
   });
   await t.test('X11 · 建议和插入只记操作，润色只看选区，逐项确认交接后写入一次',async()=>{
     const req={actorId:sales.id,scope:a,snapshot:first.snapshot,requestId:randomUUID(),mode:'suggest'};
@@ -170,7 +221,7 @@ test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果',
     await assert.rejects(read(sales,{...pub,audience:'DM'}),status(409));
     let context='';
     globalThis.fetch=async(_url,init)=>{context=String(init?.body);return reply({draft:'Please message us privately.',meaningZh:'请私信',reason:'上下文',riskFlags:[],missingFacts:[],nextAction:'等私信',sourceRecordIds:[],sourceMessageIds:[p.latest]});};
-    await inboxAssist(sales,{actorId:sales.id,scope:pub,snapshot:p.snapshot,mode:'suggest',requestId:randomUUID(),language:'英语'});
+    await inboxAssist(sales,{actorId:sales.id,scope:pub,snapshot:p.snapshot,mode:'suggest',previous:'Secret invitation',requestId:randomUUID(),language:'英语'});
     for(const text of ['Sydney','Secret invitation','内部底价','Bonjour','size chart'])assert.ok(!context.includes(text),text);
     assert.ok(context.includes('container'));
     await db.socialGrant.updateMany({where:{userId:sales.id,assetId:social.facebookId},data:{revokedAt:new Date()}});
@@ -179,12 +230,23 @@ test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果',
     assert.equal(await db.inboxDraft.count({where:{threadId:social.commentId}}),0);
     await db.whatsAppMessage.update({where:{id:other},data:{mediaUrl:'/api/whatsapp/media/'+other}});
     await assertWaMediaReadable(other);
+    await keepOriginal(other,'已缓存的内部内容');
     await changeWaBusiness(admin,{key:keys[1],version:1,brand:'测试',alias:'只读',mode:'REVOKED',confirmed:true});
     await assert.rejects(read(sales,b),status(403));
+    assert.equal((await waBusinesses(sales)).some(b=>b.key===keys[1]),false);
+    assert.equal((await waBusinesses(admin)).find(b=>b.key===keys[1])?.mode,'REVOKED');
+    assert.equal((await unifiedRooms(sales,{})).businesses.some(b=>b.key===keys[1]),false);
+    await assert.rejects(readLegacyWa(sales,{customerId,conversationId:rooms[1].id,readAt:new Date().toISOString()}),status(403));
     assert.equal((await unifiedRooms(sales,{assetId:keys[1]})).counts.total,0);
     await assert.rejects(assertWaMediaReadable(other),status(403));
     await assert.rejects(assertWaMediaReadable(other,'message'),status(403));
     await assert.rejects(listWhatsAppMessages(customerId,sales,undefined,rooms[1].id),status(403));
+    await assert.rejects(translateMessage(sales,{messageId:other}),status(403));
+    await assert.rejects(translateBatch(sales,{customerId,messageIds:[other]}),status(403));
+    const legacyPage=await inboxConversations(sales,{q:customer.companyName});
+    assert.ok(!legacyPage.conversations.some(row=>row.lastMessage?.preview.includes('Bonjour')));
+    const pending=(await pendingReplies({id:customerId})).get(customerId)||[];
+    assert.equal(pending.length,1);assert.equal(pending[0].conversationId,rooms[0].id);
     const legacy=await listWhatsAppMessages(customerId,sales);
     assert.ok(legacy.messages.some(m=>m.id===id));
     assert.ok(!legacy.messages.some(m=>m.id===other));

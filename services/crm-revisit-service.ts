@@ -1,3 +1,5 @@
+import {visibleLegacyTaskSource} from './wa-legacy-visibility';
+import {allowedWaMessages} from './wa-visibility';
 import type { Prisma } from '@prisma/client';
 import { scope,type Actor } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -30,13 +32,14 @@ const rejects={name:{in:['禁联','拒绝联系','拒绝','退订','不要联系
 /** Only actual evidence is eligible. A reminder is never created simply by listing people.
  * Examine a bounded batch per query. Source/feedback details are only used for owned records. */
 export async function revisitCandidates(user:Actor,base:Prisma.CustomerWhereInput,zone:string,now=new Date()){
+  const visible=await allowedWaMessages();
   const quoteCutoff=new Date(+now-days(STALE_QUOTE_DAYS));
   const repeatCutoff=new Date(+now-days(REPEAT_DAYS));
   const where:Prisma.CustomerWhereInput={AND:[scope(user),base,{
     stage:{notIn:['LOST','INVALID']},outreachState:{not:'STOPPED'},bestReplyQuality:{not:'REJECT'},
     whatsappOptInStatus:{not:'OPTED_OUT'},whatsappOptOutAt:null,
     crmChannels:{none:{blocked:true}},tagLinks:{none:{tag:rejects}},
-    tasks:{none:{deletedAt:null,status:{not:'DONE'},type:{in:['FOLLOW_UP','SAMPLE']}}},
+    tasks:{none:{AND:await visibleLegacyTaskSource(),deletedAt:null,status:{not:'DONE'},type:{in:['FOLLOW_UP','SAMPLE']}}},
     OR:[
       {tagLinks:{some:{tag:stock}}},
       {quotations:{some:{status:'SENT',sentAt:{lte:quoteCutoff}}}},
@@ -59,7 +62,7 @@ export async function revisitCandidates(user:Actor,base:Prisma.CustomerWhereInpu
         workflowEvents:{where:{kind:'SAMPLE_SENT'},orderBy:{happenedAt:'desc'},take:1,select:{expectedAt:true,happenedAt:true}},
         orders:{where:{status:{not:'CANCELLED'}},orderBy:{orderDate:'desc'},take:1,select:{orderDate:true}},
         deals:{orderBy:{dealDate:'desc'},take:1,select:{dealDate:true}},
-        whatsappMessages:{where:{direction:'INBOUND'},orderBy:{sentAt:'desc'},take:1,select:{sentAt:true}},
+        whatsappMessages:{where:{...visible,direction:'INBOUND'},orderBy:{sentAt:'desc'},take:1,select:{sentAt:true}},
       },
     });
     if(!rows.length)break;

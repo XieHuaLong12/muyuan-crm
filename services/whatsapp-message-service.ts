@@ -9,7 +9,8 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { Actor, HttpError } from '@/lib/auth';
 import { accessible } from '@/services/customer-service';
-import { signedMediaUrl,mediaKind } from './whatsapp-media-service';
+import {allowedWaContacts,allowedWaMessages} from './wa-visibility';
+import { signedMediaUrl,mediaKind,messageMediaHref } from './whatsapp-media-service';
 import { bindSend } from './crm-reply-service';
 import { normalizeWhatsApp } from '@/lib/whatsapp';
 import { decryptWhatsAppAccessToken } from './whatsapp-connect-service';
@@ -29,8 +30,38 @@ export const messageSelect = { id: true, customerId: true, waMessageId: true, so
 
 export const gupshupReady=gupshupUsable;
 
+// Legacy imports may include platform data. Only filename and kind are used in the UI.
+function attachmentLabels(raw:string|null){
+  if(!raw)return null;
+  try{
+    const files=JSON.parse(raw);
+    if(!Array.isArray(files))return null;
+    return JSON.stringify(files.slice(0,20).map(f=>({
+      fileName:typeof f?.fileName==='string'?f.fileName.slice(0,180):'',
+      kind:typeof f?.kind==='string'?f.kind.slice(0,32):'',
+    })));
+  }catch{return null;}
+}
+
 export async function listWhatsAppMessages(customerId: string, user: Actor, before?: string,conversationId?:string,requestedKey?:string,archive?:Prisma.WhatsAppMessageWhereInput,first=false) {
   const customer = await accessible(customerId, user);
+  // The retained v3 endpoint can omit a room. Resolve one safe scope, never
+  // combine histories and then show the resulting thread under a default sender.
+  if(!conversationId&&!archive&&!first){
+    const requested=await waAccountForRoom(user,customerId,undefined,requestedKey);
+    const choices=await db.whatsAppConversation.findMany({where:{contact:{customerId,status:{in:['MATCHED','MANUAL']},
+      ...(requested?{provider:requested.provider,accountId:requested.accountId}:{}),...await allowedWaContacts()}},
+      select:{id:true},take:2});
+    if(choices.length>1)throw new HttpError(409,'请先指定会话和业务号');
+    conversationId=choices[0]?.id;
+    if(!conversationId){
+      const peers=await db.whatsAppMessage.findMany({where:{customerId,conversationId:null,...await allowedWaMessages(),
+          ...(requested?{source:requested.provider,providerAccountId:requested.accountId}:{})},
+        distinct:['source','providerAccountId','waId'],select:{source:true,providerAccountId:true,waId:true},take:2});
+      if(peers.length>1)throw new HttpError(409,'历史消息属于多个号码，请从会话列表选择');
+      if(peers[0])archive={conversationId:null,...peers[0]};else first=true;
+    }
+  }
   const room=conversationId?await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{customerId,status:{in:['MATCHED','MANUAL']}}},include:{contact:true}}):null;
   if(conversationId&&!room)throw new HttpError(404,'会话不可用');
   const requested=await waAccountForRoom(user,customerId,conversationId,requestedKey);
@@ -50,8 +81,8 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
     :await customerServiceWindow(customerId,user,account);
   const blocked=room?.contact.phoneE164?await db.crmChannel.findFirst({where:{customerId,normalized:room.contact.phoneE164,OR:[{blocked:true},{valid:false},{available:false}]},select:{id:true}}):null;
   const reason=archive?'历史消息没有可核实的会话归属，仅供查看':blocked?'该号码已禁联或不可用':business?.reason||(!business?'请先选择已连接的业务号':'');
-  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:page.reverse(),nextCursor:hasMore?page[0].id:null,stage:customer.stage,
-    lastInboundAt:customer.lastInboundAt,configured:!reason&&!!business?.canSend,businessKey:business?.key??null,
+  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:page.reverse().map(m=>({...m,mediaUrl:messageMediaHref(m),attachmentMetadata:attachmentLabels(m.attachmentMetadata)})),nextCursor:hasMore?page[0].id:null,stage:customer.stage,
+    lastInboundAt:window.lastCustomerMessageAt,configured:!reason&&!!business?.canSend,businessKey:business?.key??null,
     businessVersion:business?.version??0,alias:business?.alias||'',brand:business?.brand||'',reason,
     templates:!!business?.templates&&!reason,...window};
 }

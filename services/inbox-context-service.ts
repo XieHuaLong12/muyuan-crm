@@ -5,14 +5,15 @@ import {HttpError, scope, type Actor} from '@/lib/auth';
 import type {MessageScope} from '@/lib/inbox-context';
 import {readAllowed} from './social-policy';
 import {scopedSocialThread} from './social-inbox-service';
-import {allowedWaMessages} from './wa-visibility';
+import {allowedWaMessages,allowedWaContacts} from './wa-visibility';
 import {businessKey,waAccountForRoom} from './wa-business-service';
 
 export const digest = (...values:unknown[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex');
 export const staleContext=()=>new HttpError(409,'会话内容或权限已经变化，请重新核对。原稿仍可保留。',{code:'STALE_CONTEXT'});
 export type WaScope=Extract<MessageScope,{platform:'WHATSAPP'}>;
 type Tx=Prisma.TransactionClient;
-const partySelect={id:true,ownerId:true,language:true,preferredLanguage:true,autoTranslate:true,whatsappOptInStatus:true} as const;
+const partySelect={id:true,ownerId:true,language:true,preferredLanguage:true,autoTranslate:true,whatsappOptInStatus:true,
+  submissions:{take:1,orderBy:{ordinal:'desc'},select:{id:true}}} as const;
 type Party=Prisma.CustomerGetPayload<{select:typeof partySelect}>;
 export type RoomContext={
   input:MessageScope;assetId:string;threadId:string;audience:MessageScope['audience'];snapshot:string;
@@ -72,7 +73,7 @@ export async function roomContext(user:Actor,input:MessageScope,tx:Tx=db):Promis
   const last=wa?await tx.whatsAppMessage.findFirst({where:wa,orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true,content:true,source:true,providerAccountId:true}}):null;
   const key=digest(user.id,'WHATSAPP',assetId,threadId,customerId);
   return {input,assetId,threadId,audience,party,post:null,platform:'WHATSAPP',wa,key,authVersion,latest:last?.id??null,
-    snapshot:digest(key,audience,authVersion,party.ownerId,party.whatsappOptInStatus,last)};
+    snapshot:digest(key,audience,authVersion,party.ownerId,party.whatsappOptInStatus,last,!last?party.submissions[0]?.id:null)};
 }
 
 export async function recheck(user:Actor,context:RoomContext,tx:Tx=db) {
@@ -120,23 +121,26 @@ export async function scopedMessage(ctx:RoomContext,id:string,tx:Tx=db){
 export async function singleMessageScope(customerId:string,user?:Actor,conversationId?:string):Promise<Prisma.WhatsAppMessageWhereInput>{
   const customer=await db.customer.findFirst({where:{id:customerId,...(user?scope(user):{deletedAt:null})},select:{id:true}});
   if(!customer)throw new HttpError(404,'客户不可访问');
+  const visible=await allowedWaMessages();
   if(conversationId){
     if(!user)throw new HttpError(403,'缺少会话授权');
     await waAccountForRoom(user,customerId,conversationId);
-    return {conversationId};
+    return {conversationId,...visible};
   }
-  const groups=await db.whatsAppMessage.groupBy({by:['conversationId','providerAccountId','source','waId'],where:{customerId},_count:true});
+  const groups=await db.whatsAppMessage.groupBy({by:['conversationId','providerAccountId','source','waId'],where:{...visible,customerId},_count:true});
   const rooms=new Set(groups.map(r=>r.conversationId||digest(r.source,r.providerAccountId,r.waId)));
   if(rooms.size>1)throw new HttpError(409,'存在多个会话，请先选择具体业务号');
   const first=groups[0];
-  if(!first)return {conversationId:null};
+  if(!first)return {conversationId:null,...visible};
   if(first.conversationId){
     if(user)await waAccountForRoom(user,customerId,first.conversationId);
-    return {conversationId:first.conversationId};
+    else if(!await db.whatsAppConversation.findFirst({where:{id:first.conversationId,contact:{customerId,...await allowedWaContacts(),status:{in:['MANUAL','MATCHED']}}},select:{id:true}}))
+      throw new HttpError(403,'会话已停用或归属发生变化');
+    return {conversationId:first.conversationId,...visible};
   }
   if(first.providerAccountId){
     const policy=await db.inboxBusinessPolicy.findUnique({where:{key:businessKey(first.source,first.providerAccountId)}});
     if(policy?.mode==='REVOKED')throw new HttpError(403,'业务号已停用');
   }
-  return {conversationId:null,source:first.source,providerAccountId:first.providerAccountId,waId:first.waId};
+  return {...visible,conversationId:null,source:first.source,providerAccountId:first.providerAccountId,waId:first.waId};
 }

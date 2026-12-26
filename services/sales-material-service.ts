@@ -8,6 +8,7 @@ import { FIRST_TOUCH_PRODUCT_LINES } from '@/lib/constants';
 import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { MATERIAL_CATEGORIES, MATERIAL_LANGUAGES, languageRank } from '@/lib/sales-materials';
+import {allowedWaMessages} from './wa-visibility';
 import {assertWaMediaReadable,revokedWaMessages} from './wa-business-service';
 import { accessible } from './customer-service';
 import { MEDIA_TYPES_ALLOWED, mediaStorageDir, storeMedia } from './whatsapp-media-service';
@@ -126,7 +127,7 @@ export async function materialPicker(user: Actor, input: unknown) {
       select: { id: true, model: true, nameCn: true, nameEn: true,
         media: { where: { storageKey: { startsWith: PRODUCT_IMAGE.prefix } }, orderBy: [{ role: 'desc' }, { sort: 'asc' }], take: 8, select: { id: true, role: true, storageKey: true, fileName: true } } } }),
     recentFiles(user, v.customerId, v.q),
-    db.whatsAppMessage.groupBy({by:['fileName'],where:{customerId:v.customerId,customer:scope(user),direction:'OUTBOUND',
+    db.whatsAppMessage.groupBy({by:['fileName'],where:{...await allowedWaMessages(),customerId:v.customerId,customer:scope(user),direction:'OUTBOUND',
       status:{in:['SENT','DELIVERED','READ']},fileName:{not:null},sentAt:{gte:new Date(Date.now()-60*86400000)}},_max:{sentAt:true}}),
   ]);
   files.sort((a, b) => languageRank(a.language, language) - languageRank(b.language, language) || a.category.localeCompare(b.category) || a.sort - b.sort || b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -177,7 +178,7 @@ export async function attachMaterials(user: Actor, input: unknown) {
     } else {
       // A personal send history is no longer readable after the business number was revoked.
       await assertWaMediaReadable(item.id);
-      const sent = await db.whatsAppMessage.findFirst({ where: { customer:scope(user),status:{in:['SENT','DELIVERED','READ']},sentById: user.id, mediaUrl: `/api/whatsapp/media/${item.id}` }, select: { id: true } });
+      const sent = await db.whatsAppMessage.findFirst({ where: { ...await allowedWaMessages(),customer:scope(user),status:{in:['SENT','DELIVERED','READ']},sentById: user.id, mediaUrl: `/api/whatsapp/media/${item.id}` }, select: { id: true } });
       const asset = sent ? await db.mediaAsset.findFirst({ where: { id: item.id,customer:scope(user) } }) : null;
       if (!asset) throw new HttpError(404, '文件不存在');
       const buffer = await readFile(path.join(mediaStorageDir(), asset.storageKey)).catch(() => { throw new HttpError(404, '文件已不可用'); });

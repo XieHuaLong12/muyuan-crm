@@ -1,3 +1,4 @@
+import {allowedWaMessages} from './wa-visibility';
 import type {Prisma} from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -39,7 +40,7 @@ type Origin = z.infer<typeof reference>;
 async function sourceMessage(user: Actor, ref: Origin, tx:Prisma.TransactionClient=db) {
   if (ref.source === 'social') return socialPromiseSource(user, ref.customerId, ref.messageId,tx);
   const message = await tx.whatsAppMessage.findFirst({
-    where:{id:ref.messageId, customerId:ref.customerId, customer:scope(user)},
+    where:{...await allowedWaMessages(tx),id:ref.messageId, customerId:ref.customerId, customer:scope(user)},
     select:{content:true, sentAt:true, conversationId:true},
   });
   if (!message?.content.trim()) throw new HttpError(404,'原消息不可用，请核对客户与会话');

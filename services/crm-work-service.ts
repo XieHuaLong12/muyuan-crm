@@ -1,3 +1,7 @@
+import {visibleLegacyTaskSource,visibleLegacyFollowUps} from './wa-legacy-visibility';
+import {restrictedWaHistory} from './wa-metric-visibility';
+import {allowedWaFiles,allowedWaContacts} from './wa-visibility';
+import {maskAccount} from './wa-business-service';
 import {socialEvidence} from './crm-touch-service';
 import { pendingReplies, type ReplySnapshot } from './crm-pending-reply-service';
 import { authorizedReplies,describeRoom,roomHref } from './crm-queue-service';
@@ -131,7 +135,7 @@ export async function workFilters(
     id: { notIn: ids },
     AND: [currentCustomers],
   };
-  const follow: Prisma.CustomerWhereInput = { tasks: { some: { ...followWhere, dueDate: { lt: end } } } };
+  const follow: Prisma.CustomerWhereInput = { tasks: { some: { ...followWhere, AND:await visibleLegacyTaskSource(), dueDate: { lt: end } } } };
   return {
     all: {},
     today: { historyState: null, createdAt: { gte: start, lt: end } },
@@ -208,7 +212,7 @@ export async function workRows(
         contactedAt: true,
         historyState: true,
         stage: true,
-        tasks: { where: { ...followWhere, dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, select: selection },
+        tasks: { where: { ...followWhere, AND:await visibleLegacyTaskSource(), dueDate: { lt: end } }, orderBy: { dueDate: 'asc' }, select: selection },
         leadAttributions: {
           where:evidence.leads,
           orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }],
@@ -295,7 +299,7 @@ export async function workCommand(user: Actor, input: unknown) {
             await createTaskInTx(tx, { customerId: c.id, title: v.title, dueDate: v.due }, user);
           if (v.action === 'adjust') {
             const task = await tx.task.findFirst({
-              where: { ...followWhere, customerId: c.id, id: v.taskId, updatedAt: new Date(v.updatedAt) },
+              where: { ...followWhere, AND:await visibleLegacyTaskSource(tx), customerId: c.id, id: v.taskId, updatedAt: new Date(v.updatedAt) },
             });
             if (!task) throw new HttpError(409, '计划已变化，请刷新');
             if (v.cancel) {
@@ -448,7 +452,7 @@ function domain(text: string) {
 }
 export async function readProfile(user: Actor, input: unknown) {
   const { customerId, q } = z.object({ customerId: id, q: words.default('') }).parse(input);
-  const evidence=await socialEvidence(user,[customerId]);
+  const [taskSource,followScope,evidence,mediaScope,contactsScope]=await Promise.all([visibleLegacyTaskSource(),visibleLegacyFollowUps(user),socialEvidence(user,[customerId]),allowedWaFiles(customerId),allowedWaContacts()]);
   const c = await db.customer.findFirst({
     where: { id: customerId, ...scope(user) },
     include: {
@@ -458,7 +462,7 @@ export async function readProfile(user: Actor, input: unknown) {
       owner: { select: { name: true } },
       stageHistory: {orderBy:[{changedAt:'desc'},{id:'desc'}],take:1,select:{changedBy:true,changedAt:true,toStage:true}},
       tagLinks:{select:{tag:{select:{id:true,name:true,color:true}}}},
-      tasks: { where: followWhere, orderBy: { dueDate: 'asc' }, select: selection },
+      tasks: { where: {...followWhere,AND:taskSource}, orderBy: { dueDate: 'asc' }, select: selection },
       leadAttributions: {
         where:evidence.leads,
         orderBy: [{ occurredAt: 'asc' }, { leadKey: 'asc' }],
@@ -475,9 +479,10 @@ export async function readProfile(user: Actor, input: unknown) {
         },
       },
       submissions: { orderBy: { occurredAt: 'asc' }, select: { eventKey: true, values: true } },
-      followUps: { orderBy: { followUpAt: 'desc' }, take: 12 },
-      mediaAssets: { select: { id: true, mimeType: true, fileName: true }, take: 50 },
+      followUps: { where:followScope, orderBy: { followUpAt: 'desc' }, take: 12 },
+      mediaAssets: { where:mediaScope,select: { id: true, mimeType: true, fileName: true }, take: 50 },
       whatsappContacts: {
+        where:contactsScope,
         select: {
           provider: true,
           status:true,
@@ -487,7 +492,7 @@ export async function readProfile(user: Actor, input: unknown) {
         },
       },
 
-      _count: { select: { quotations: true, deals: true, orders: true, followUps: true, mediaAssets: true } },
+      _count: { select: { quotations: true, deals: true, orders: true, followUps: {where:followScope}, mediaAssets:{where:mediaScope} } },
     },
   });
   if (!c) throw new HttpError(404, '客户不可用');
@@ -510,7 +515,7 @@ export async function readProfile(user: Actor, input: unknown) {
   const totals = company
     ? await Promise.all([
         db.customerLeadAttribution.count({ where: { customer: company,...(await socialEvidence(user,contacts.map(c=>c.id))).leads } }),
-        db.task.count({ where: { customer: company, deletedAt: null } }),
+        db.task.count({ where: { customer: company, AND:taskSource, deletedAt: null } }),
         db.order.count({ where: { customer: company, status: { not: 'CANCELLED' } } }),
       ])
     : [];
@@ -531,6 +536,10 @@ export async function readProfile(user: Actor, input: unknown) {
         })
       : [];
   const { submissions, leadAttributions, ...customer } = c;
+  if((await restrictedWaHistory([customerId])).has(customerId)){
+    customer.aiSummary='';customer.aiNextAction='';customer.aiLastAnalyzedAt=null;
+  }
+  customer.whatsappContacts=customer.whatsappContacts.map(contact=>({...contact,accountId:maskAccount(contact.accountId)}));
   const lastActor=c.stageHistory[0]?.changedBy;
   const changedBy=lastActor?(await db.user.findUnique({where:{id:lastActor},select:{name:true}}))?.name||'系统':'';
 

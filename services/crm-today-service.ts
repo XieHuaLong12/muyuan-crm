@@ -1,4 +1,6 @@
 import type { Prisma } from '@prisma/client';
+import {restrictedWaHistory} from './wa-metric-visibility';
+import {visibleDemandFields} from './wa-legacy-visibility';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { scope, type Actor } from '@/lib/auth';
@@ -99,11 +101,15 @@ export async function todayDesk(user: Actor, input: unknown, now = new Date()) {
         id:true,name:true,remarkName:true,companyName:true,source:true,...criteria,
         createdAt:true,inquiryAt:true,productInterest:true,productModel:true,owner:{select:{name:true}},
         tasks:{where:due,select:{title:true,dueDate:true,source:true},orderBy:[{dueDate:'asc'},{id:'asc'}],take:1},
-        demandFields:{where:{status:'CONFIRMED',field:{in:['category','quantity','size']}},select:{value:true,field:true},orderBy:{field:'asc'}},
+        demandFields:{where:{status:'CONFIRMED',field:{in:['category','quantity','size']}},orderBy:{field:'asc'}},
       },
     }),
     workRows(base,customerIds,now,settings,replies,user),
   ]);
+  const restricted=await restrictedWaHistory(customerIds);
+  await Promise.all(rows.filter(c=>restricted.has(c.id)).map(async c=>{
+    c.demandFields=await visibleDemandFields(c.id,db,c.demandFields);
+  }));
   const index=new Map(rows.map(c=>[c.id,c]));
   const rule=policyFor(settings).reply;
   const rooms=[...[...replies.values()].flat(),...[...visitors.values()].flatMap(v=>v.rooms)];

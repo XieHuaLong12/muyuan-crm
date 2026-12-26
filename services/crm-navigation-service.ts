@@ -1,3 +1,4 @@
+import {allowedWaContacts,allowedWaMessages} from './wa-visibility';
 import {z} from 'zod';
 import {scope,type Actor} from '@/lib/auth';
 import {db} from '@/lib/db';
@@ -17,6 +18,7 @@ export async function approvedReturns(user:Actor,input:unknown){
   const {customerId,items}=request.parse(input);
   const customer={...scope(user),id:customerId};
   if(!await db.customer.findFirst({where:customer,select:{id:true}}))return [];
+  const [contacts,messages]=await Promise.all([allowedWaContacts(),allowedWaMessages()]);
   const approved:SalesLocation[]=[];
   for(const item of items){
     const row=validatedLocation(item);
@@ -40,9 +42,9 @@ export async function approvedReturns(user:Actor,input:unknown){
         if(message&&!await db.socialMessage.findFirst({where:{thread,id:message,deletedAt:null},select:{id:true}}))continue;
       }else{
         if(q.get('customer')!==customerId||room&&archive)continue;
-        if(room&&!await db.whatsAppConversation.findFirst({where:{id:room,contact:{customerId,status:{in:['MATCHED','MANUAL']}}},select:{id:true}}))continue;
-        if(archive&&!await db.whatsAppMessage.findFirst({where:{id:archive,customerId,conversationId:null},select:{id:true}}))continue;
-        if(message&&!await db.whatsAppMessage.findFirst({where:{id:message,customerId,...(room?{conversationId:room}:{})},select:{id:true}}))continue;
+        if(room&&!await db.whatsAppConversation.findFirst({where:{id:room,contact:{...contacts,customerId,status:{in:['MATCHED','MANUAL']}}},select:{id:true}}))continue;
+        if(archive&&!await db.whatsAppMessage.findFirst({where:{...messages,id:archive,customerId,conversationId:null},select:{id:true}}))continue;
+        if(message&&!await db.whatsAppMessage.findFirst({where:{...messages,id:message,customerId,...(room?{conversationId:room}:{})},select:{id:true}}))continue;
       }
       approved.push(row);
     }

@@ -9,6 +9,7 @@ import {inboxQuery} from './inbox-service';
 import {listSocialThreads,socialListConditions,socialHealth} from './social-inbox-service';
 import {pendingReplies} from './crm-pending-reply-service';
 import {businessKey,waBusinesses,waProjection,maskAccount} from './wa-business-service';
+import {allowedWaMessages,allowedUnmatched} from './wa-visibility';
 import {tagsOf} from './customer-tag-service';
 
 const id=rowId.optional();
@@ -31,7 +32,10 @@ const partition=Prisma.sql`m.customerId,m.conversationId,IF(m.conversationId IS 
  * Live ledgers clear only the messages covered by an acknowledged reply. A failed or
  * still queued message is never evidence. This same projection feeds notifications. */
 export async function waStats(user:Actor,filters:Prisma.Sql=Prisma.empty){
-  return db.$queryRaw<RoomStat[]>(Prisma.sql`
+  return db.$queryRaw<RoomStat[]>(waStatsSql(user,filters));
+}
+export function waStatsSql(user:Actor,filters:Prisma.Sql){
+  return Prisma.sql`
     WITH activity AS (
       SELECT m.customerId,m.id,m.conversationId,m.sentAt,m.direction,m.source,
         COALESCE(ct.provider,m.source) AS provider,COALESCE(ct.accountId,m.providerAccountId) AS accountId,
@@ -49,7 +53,9 @@ export async function waStats(user:Actor,filters:Prisma.Sql=Prisma.empty){
       LEFT JOIN InboxBusinessPolicy pol ON pol.provider=COALESCE(ct.provider,m.source) AND pol.accountId=COALESCE(ct.accountId,m.providerAccountId)
       WHERE c.deletedAt IS NULL ${user.role==='ADMIN'?Prisma.empty:Prisma.sql`AND c.ownerId=${user.id}`}
         AND (m.conversationId IS NULL OR (ct.customerId=c.id AND ct.status IN ('MATCHED','MANUAL')))
-        AND (pol.mode IS NULL OR pol.mode<>'REVOKED') ${filters}
+        AND (pol.mode IS NULL OR pol.mode<>'REVOKED')
+        AND NOT EXISTS (SELECT 1 FROM InboxBusinessPolicy rawPolicy WHERE rawPolicy.mode='REVOKED'
+          AND rawPolicy.provider=m.source AND rawPolicy.accountId=m.providerAccountId) ${filters}
     ), marked AS (
       SELECT a.*,CASE WHEN a.direction='INBOUND' AND a.source IN ('cloud_api','gupshup')
         AND a.sentAt>GREATEST(COALESCE(a.legacyRead,TIMESTAMP('1970-01-01 00:00:00')),COALESCE(p.seen,TIMESTAMP('1970-01-01 00:00:00')))
@@ -63,7 +69,7 @@ export async function waStats(user:Actor,filters:Prisma.Sql=Prisma.empty){
       MAX(sentAt) AS lastAt,MAX(inboundAt) AS inboundAt,MAX(provider) AS provider,MAX(accountId) AS accountId,
       SUM(unseen) AS unread,
       MAX(CASE WHEN unseen=1 THEN CONCAT(DATE_FORMAT(sentAt,'%Y%m%d%H%i%s%f'),'|',id) END) AS newest
-    FROM marked GROUP BY customerId,conversationId,anchor`);
+    FROM marked GROUP BY customerId,conversationId,anchor`;
 }
 
 export async function ownUnread(user:Actor){
@@ -85,6 +91,8 @@ function constraints(user:Actor,q:Query){
     OR EXISTS (SELECT 1 FROM CustomerTagLink tl JOIN CustomerTag tag ON tag.id=tl.tagId WHERE tl.customerId=c.id AND tag.name LIKE ${like})
     OR EXISTS (SELECT 1 FROM WhatsAppMessage w WHERE w.customerId=m.customerId AND w.conversationId <=> m.conversationId
       AND (m.conversationId IS NOT NULL OR (w.source=m.source AND w.providerAccountId <=> m.providerAccountId AND w.waId=m.waId))
+      AND NOT EXISTS(SELECT 1 FROM InboxBusinessPolicy blocked WHERE blocked.mode='REVOKED'
+        AND blocked.provider=w.source AND blocked.accountId=w.providerAccountId)
       AND w.\`text\` LIKE ${like}))`:Prisma.empty;
   const grades=q.grades.split(',').filter(Boolean);
   return Prisma.sql`${text}
@@ -118,7 +126,7 @@ export async function unifiedRooms(user:Actor,input:unknown){
     wantsWa?pendingReplies(scope(user)):new Map<string,import('./crm-pending-reply-service').WaitingRoom[]>(),
     wantsSocial?listSocialThreads(user,socialQuery):socialHealth(user).then(assets=>({assets,items:[] as SocialThreadRow[],nextCursor:null,counts:emptyCounts})),
     user.role==='ADMIN'?db.user.findMany({where:{isActive:true},select:{id:true,name:true,role:true},orderBy:{name:'asc'}}):[],
-    user.role==='ADMIN'?db.whatsAppUnmatchedMessage.count({where:{status:'PENDING',provider:{in:['gupshup','cloud_api']}}}):0,
+    user.role==='ADMIN'?db.whatsAppUnmatchedMessage.count({where:{...await allowedUnmatched(),status:'PENDING',provider:{in:['gupshup','cloud_api']}}}):0,
   ]);
   const names=new Map(assets.map(a=>[a.key,a]));
   // A legacy waiting group may start after an older, settled message. Match both anchor
@@ -162,7 +170,7 @@ export async function unifiedRooms(user:Actor,input:unknown){
   const [details,latest,tags]=await Promise.all([
     db.customer.findMany({where:{...scope(user),id:{in:portion.map(r=>r.customerId)}},
       select:{id:true,name:true,remarkName:true,companyName:true,country:true,leadGrade:true,stage:true,owner:{select:{name:true}}}}),
-    db.whatsAppMessage.findMany({where:{id:{in:portion.map(r=>r.messageId)},customer:scope(user)},
+    db.whatsAppMessage.findMany({where:{...await allowedWaMessages(),id:{in:portion.map(r=>r.messageId)},customer:scope(user)},
       select:{id:true,customerId:true,content:true,messageType:true,fileName:true,direction:true,status:true}}),
     tagsOf(portion.map(r=>r.customerId)),
   ]);

@@ -45,7 +45,7 @@ const LIVE_SOURCES=new Set(['gupshup','cloud_api']);
 const MEDIA_MAX_BYTES=32*1024*1024;
 // Only the providers' own media hosts are fetched; a webhook can never make the server request an arbitrary address.
 const TRUSTED_MEDIA_HOSTS=[/(^|\.)gupshup\.io$/i,/(^|\.)fbsbx\.com$/i,/(^|\.)fbcdn\.net$/i,/(^|\.)whatsapp\.net$/i,/(^|\.)facebook\.com$/i];
-const archived=(mediaUrl:string|null)=>!!mediaUrl&&mediaUrl.startsWith('/api/whatsapp/media/');
+const archived=(mediaUrl:string|null)=>!!mediaUrl&&/^\/api\/whatsapp\/media\/[A-Za-z0-9_-]{1,191}$/.test(mediaUrl);
 const extensions:Record<string,string>={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/3gpp':'3gp',
   'audio/ogg':'ogg','audio/mpeg':'mp3','audio/mp4':'m4a','audio/aac':'aac','audio/amr':'amr','application/pdf':'pdf'};
 

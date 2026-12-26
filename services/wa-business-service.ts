@@ -1,3 +1,5 @@
+import {allowedWaMessages,revokedWaMessages} from './wa-visibility';
+export {revokedWaMessages} from './wa-visibility';
 import type {Prisma} from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -16,21 +18,25 @@ export type WaBusiness={
 /** Only already-authorized customer histories are visible. Policies can restrict a number to reading,
  * or revoke it. A disconnected historical room can never borrow a token from another account. */
 export async function waBusinesses(user:Actor,tx:Prisma.TransactionClient=db,lookupOnly=false):Promise<WaBusiness[]>{
-  const [policies,allCloud,histories]=await Promise.all([
+  const [policies,allCloud,histories,archives]=await Promise.all([
     tx.inboxBusinessPolicy.findMany(),
     tx.whatsAppIntegration.findMany({select:{id:true,status:true,phoneNumberId:true,verifiedName:true,displayPhoneNumber:true,tokenExpiresAt:true,lastVerifiedAt:true,encryptedAccessToken:true}}),
     tx.whatsAppContact.findMany({where:{customer:scope(user),status:{in:['MANUAL','MATCHED']}},
       distinct:['provider','accountId'],select:{provider:true,accountId:true}}),
+    lookupOnly?[]:tx.whatsAppMessage.groupBy({by:['source','providerAccountId'],where:{
+      customer:scope(user),conversationId:null,providerAccountId:{not:null},source:{in:['gupshup','cloud_api']}}}),
   ]);
   const numbers=new Map<string,{provider:string;accountId:string}>();
   function add(provider:string,accountId:string){
     if(accountId)numbers.set(businessKey(provider,accountId),{provider,accountId});
   }
   histories.forEach(r=>add(r.provider,r.accountId));
+  archives.forEach(r=>add(r.source,r.providerAccountId||''));
+  if(user.role==='ADMIN')policies.forEach(p=>add(p.provider,p.accountId));
   const gs=gupshupSource();
   if(gs)add('gupshup',gs);
   for(const c of allCloud)if(c.phoneNumberId&&(user.role==='ADMIN'||c.status==='CONNECTED'))add('cloud_api',c.phoneNumberId);
-  const activity=lookupOnly?[]:await tx.whatsAppMessage.groupBy({by:['source','providerAccountId'],where:{customer:scope(user),direction:'INBOUND'},_max:{sentAt:true}});
+  const activity=lookupOnly?[]:await tx.whatsAppMessage.groupBy({by:['source','providerAccountId'],where:{...await allowedWaMessages(tx),customer:scope(user),direction:'INBOUND'},_max:{sentAt:true}});
   return [...numbers].map(([key,{provider,accountId}])=>{
     const policy=policies.find(p=>p.key===key);
     const cloud=provider==='cloud_api'?allCloud.find(c=>c.phoneNumberId===accountId):null;
@@ -45,7 +51,7 @@ export async function waBusinesses(user:Actor,tx:Prisma.TransactionClient=db,loo
       provider,accountId,display,mode,version:policy?.version??0,reason,connected,canSend:!reason,
       templates:!reason&&isGs&&!!process.env.GUPSHUP_APP_ID?.trim(),lastVerifiedAt:cloud?.lastVerifiedAt?.toISOString()||null,
       lastEventAt:activity.find(a=>a.source===provider&&a.providerAccountId===accountId)?._max.sentAt?.toISOString()||null};
-  });
+  }).filter(a=>user.role==='ADMIN'||a.mode!=='REVOKED');
 }
 export const waProjection=(data:WaBusiness[])=>data.map(({accountId,...rest})=>{void accountId;return rest;});
 
@@ -98,15 +104,6 @@ export async function waAccountForRoom(user:Actor,customerId:string,conversation
   return selected;
 }
 
-/** Re-check legacy routes and previously issued media links against current policy.
- * Old inbound rows may have only a contact, only providerAccountId, or both. */
-export async function revokedWaMessages(tx:Prisma.TransactionClient=db):Promise<Prisma.WhatsAppMessageWhereInput|null>{
-  const keys=await tx.inboxBusinessPolicy.findMany({where:{mode:'REVOKED'},select:{provider:true,accountId:true}});
-  return keys.length?{OR:[
-    ...keys.map(k=>({source:k.provider,providerAccountId:k.accountId})),
-    {conversation:{contact:{OR:keys}}},
-  ]}:null;
-}
 export async function assertWaMediaReadable(id:string,by:'asset'|'message'='asset'){
   const revoked=await revokedWaMessages();
   if(revoked&&await db.whatsAppMessage.findFirst({where:{
