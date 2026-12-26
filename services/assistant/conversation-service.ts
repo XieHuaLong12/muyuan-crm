@@ -354,6 +354,11 @@ export async function dispatch(user:Actor,area:'threads'|'turns'|'results',param
   requireAssistant();
   const [id,operation]=pathSchema.parse(params).path||[];
   if(method!=='GET')noFields.parse(query);
+  if(area==='turns'&&!id&&method==='POST'){
+    // A report question is never passed to the general planner or its action tools.
+    const { answerReport }=await import('../report-ai-questions');
+    return answerReport(user,body);
+  }
   if(area==='threads'){
     if(!id&&method==='GET')return threadList(user,query);
     if(!id&&method==='POST')return createThread(user,body);

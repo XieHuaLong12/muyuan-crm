@@ -9,6 +9,8 @@ import type { Bootstrap } from '@/lib/types';
 import { READ_TOOLS,type AssistantTurnView,type ThreadSummary,type CanvasPlan } from '@/lib/assistant';
 import { CHANGED_EVENT,useLiveContext } from './context';
 import { QueryForm,ResultCard,type Target } from './results';
+import type { ReportAssistantContext } from './report-context';
+import { viewLabels } from '@/lib/report-contract';
 
 const Canvas=dynamic(()=>import('./canvas/canvas-workspace').then(m=>m.CanvasWorkspace),{loading:()=> <Skeleton/>});
 const Actions=dynamic(()=>import('./action-panel').then(m=>m.ActionPanel),{loading:()=> <Skeleton/>});
@@ -34,10 +36,11 @@ const tabs={chat:'对话',canvas:'画布',actions:'操作'} as const;
 type Scope='current'|'checked'|'page'|'result'|'none';
 type Tool=keyof typeof READ_TOOLS;
 
-export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>void}){
+export function AssistantHost({boot,onDismiss,report}:{boot:Bootstrap;onDismiss?:()=>void;report?:ReportAssistantContext}){
   const router=useRouter(),url=useSearchParams(),{context,path,name}=useLiveContext();
   const key='bos-assistant:'+boot.user.id,direct=path==='/assistant';
   const [ui,set]=useState<State>(()=>{
+    if(report)return {...initial,mode:'side'};
     const cached=restore(key),thread=url.get('thread')||undefined,artifact=url.get('artifact')||undefined;
     if(direct&&thread)return {...initial,thread,artifact,mode:'full',tab:artifact?'canvas':'chat'};
     return direct?{...cached,mode:'full'}:onDismiss?{...cached,mode:'side',tab:'chat'}:cached;
@@ -51,10 +54,14 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
   const pageSelection=context.ids?.join(',');
   const bottom=useRef(ui.receipt?.id),shell=useRef<HTMLElement>(null),feed=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null);
   const trigger=useRef<HTMLButtonElement>(null),active=mode!=='hidden';
-  const rows=details?.thread.id===thread?details?.turns:undefined;
+  // The report is an ephemeral, read-only scope. Never restore a regular thread or
+  // store a question, answer or draft from this scope in the normal assistant.
+  const [reportRows,setReportRows]=useState<AssistantTurnView[]>([]);
+  const rows=report?reportRows:details?.thread.id===thread?details?.turns:undefined;
   const pending=rows?.find(ongoing);
   const refresh=()=>bump(i=>i+1);
   const close=()=>{
+    if(report){onDismiss?.();return;}
     if(direct){remember(key,{...ui,mode:'hidden'});router.push('/customers');return;}
     if(onDismiss){remember(key,{...ui,mode:'hidden'});onDismiss();return;}
     patch({mode:'hidden'});toggle(false);query(undefined);
@@ -64,7 +71,7 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
     window.dispatchEvent(new Event('bos:assistant-open'));
     patch({mode:to});toggle(false);
   };
-  useEffect(()=>{remember(key,ui);},[ui,key]);
+  useEffect(()=>{if(!report)remember(key,ui);},[ui,key,report]);
   useEffect(()=>{
     setScope(undefined);clear(false);select('');
   },[path,context.customerId,context.messageId,pageSelection]);
@@ -89,7 +96,7 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
     return ()=>{window.visualViewport?.removeEventListener('resize',resize);parent?.style.removeProperty('--ma-width');};
   },[active,mode,ui.width]);
   useEffect(()=>{
-    if(!active)return;
+    if(!active||report)return;
     let obsolete=false;
     api<Listing>(base).then(result=>{
       if(obsolete)return;
@@ -97,7 +104,7 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
       if(!thread&&result.rows.length)patch({thread:result.rows[0].id});
     }).catch(e=>{if(!obsolete)fail(errorText(e));});
     return ()=>{obsolete=true;};
-  },[active,version,thread]);
+  },[active,version,thread,report]);
   useEffect(()=>{
     if(!active||!thread){show(undefined);return;}
     let obsolete=false,timeout=0;
@@ -161,6 +168,23 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
   const currentNode=current==='result'?node:undefined;
   const submit=(text:string,tool?:Tool,parameters?:Record<string,unknown>)=>run(async()=>{
     if(!text.trim()||pending)return;
+    if(report){
+      try{
+        const result=await api<{reportId:string;turn:AssistantTurnView}>('assistant/turns','POST',{
+          mode:'report',reportId:report.reportId,asOf:report.asOf,query:report.query,text:text.trim(),
+          focus:reportRows.at(-1)?.cards.flatMap(c=>c.id?[c.id]:[]),
+        });
+        if(result.reportId!==report.reportId)throw Error('报告已更新，请重新打开追问');
+        setReportRows(prev=>[...prev,result.turn]);
+        patch({draft:''});
+      }catch(e){
+        setReportRows([]);
+        throw e;
+      }finally{
+        requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
+      }
+      return;
+    }
     if(ambiguous)throw Error('请选择继续上批结果，或使用当前页面的客户。');
     const id=await ensure();
     const checked=chosen.customerIds&&!chosen.selectionRef&&!currentNode&&current==='result';
@@ -230,7 +254,7 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
       const link=(e.target as Element).closest<HTMLAnchorElement>('a[href^="/"]');
       if(link&&link.target!=='_blank'&&!e.metaKey&&!e.ctrlKey){
         const next={...ui,mode:'hidden' as const};
-        remember(key,next);set(next);
+        if(!report)remember(key,next);set(next);
       }
     }}
     className={'ma-host ma-'+mode+' ma-show-'+tab+(embedded?' ma-embedded mu-full':'')} style={{'--ma-width':ui.width+'px'} as CSSProperties} onKeyDown={e=>{
@@ -249,9 +273,10 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
       onKeyDown={e=>{if(['ArrowLeft','ArrowRight'].includes(e.key))patch({width:Math.min(650,Math.max(380,ui.width+(e.key==='ArrowLeft'?20:-20)))});}}
       onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))patch({width:Math.max(380,Math.min(650,window.innerWidth-e.clientX))});}}/>}
     <header className="ma-top">
+      {report?<div className="ma-title"><Sparkles size={16}/><span>追问经营报告</span></div>:<>
       <Button variant="ghost" aria-label="会话历史" aria-expanded={menu} disabled={busy} onClick={()=>toggle(!menu)}><History size={18}/></Button>
       <button type="button" className="ma-title" disabled={busy} onClick={()=>toggle(!menu)}><span>{details?.thread.title==='新对话'?'木远智能助手':details?.thread.title||'木远智能助手'}</span><ChevronDown size={14}/></button>
-      <Button variant="ghost" aria-label="新建对话" disabled={busy} onClick={start}><Plus size={18}/></Button>
+      <Button variant="ghost" aria-label="新建对话" disabled={busy} onClick={start}><Plus size={18}/></Button></>}
       {!embedded&&<Button variant="ghost" className="ma-desktop" aria-label={mode==='side'?'收为小窗':'侧边协作'} onClick={()=>{display(mode==='side'?'quick':'side');patch({tab:'chat'});}}>{mode==='side'?<Minimize2 size={17}/>:<PanelRightOpen size={17}/>}</Button>}
       {mode!=='full'&&<Button variant="ghost" className="ma-desktop" aria-label="全屏工作台" onClick={()=>display('full')}><Maximize2 size={17}/></Button>}
       <Button variant="ghost" aria-label="关闭智能助手" onClick={close}><X size={19}/></Button>
@@ -267,9 +292,10 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
       {listing?.nextCursor&&<Button onClick={()=>run(async()=>{const next=await api<Listing>(base+'?cursor='+listing.nextCursor);list({...next,rows:listing.rows.concat(next.rows)});})}>更多会话</Button>}
       {!listing?.rows.length&&<p>输入第一条问题后会自动保存。</p>}
     </div>}
+    {report?<div className="ma-tabs"><span className="ma-meta" style={{padding:'6px 10px'}}>{report.label} · {viewLabels[report.query.view]} · {report.query.currency}</span></div>:
     <nav className="ma-tabs" aria-label="工作模式">{(Object.keys(tabs) as State['tab'][]).map(t=>t==='canvas'&&!canvas?null:
-      <Button key={t} variant="ghost" aria-pressed={tab===t} onClick={()=>go(t)}>{tabs[t]}</Button>)}</nav>
-    {error&&<div className="ma-alert" role="alert">{error}<Button onClick={()=>{fail('');refresh();}}>重新加载</Button></div>}
+      <Button key={t} variant="ghost" aria-pressed={tab===t} onClick={()=>go(t)}>{tabs[t]}</Button>)}</nav>}
+    {error&&<div className="ma-alert" role="alert">{error}{report?<Button onClick={close}>返回报告</Button>:<Button onClick={()=>{fail('');refresh();}}>重新加载</Button>}</div>}
     <div className="ma-split">
     <div className="ma-chat">
       <div ref={feed} className="ma-feed" onScroll={e=>{const scroll=e.currentTarget.scrollTop;set(prev=>prev.scroll===scroll?prev:{...prev,scroll});}}>
@@ -278,7 +304,15 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
           const before=await api<Details>(base+'/'+thread+'?cursor='+details.nextCursor);
           show({...before,turns:before.turns.concat(details.turns)});
         })}>更早的消息</Button>}
-        {!rows?.length&&!form&&(!thread||rows)&&<div className="ma-intro">
+        {report&&!reportRows.length&&!error&&<div className="ma-intro">
+          <ChartColumn size={24}/><h2>想进一步核对什么？</h2>
+          <small>仅使用本期报告证据。关闭后清除本次问答。</small>
+          <div className="ma-start">
+            {['成交来自哪些客户？','有效获客成本怎么算？','哪些市场值得关注？','有哪些变化要核实？'].map(q=>
+              <Button key={q} disabled={busy} style={{whiteSpace:'normal'}} onClick={()=>submit(q)}>{q}</Button>)}
+          </div>
+        </div>}
+        {!report&&!rows?.length&&!form&&(!thread||rows)&&<div className="ma-intro">
           <Sparkles size={24}/><h2>今天想处理什么？</h2>
           <small>{boot.aiScenes?.assistant_plan?'AI 协作 · 业务修改需确认':'本地规则与业务工具 · 智能理解未启用'}</small>
           <div className="ma-start">
@@ -301,6 +335,7 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
       </div>
       {form&&<QueryForm initial={form} submit={submit} admin={admin} owners={boot.users} close={()=>query(undefined)}/>}
       {!form&&<div className="ma-editor">
+        {report?<small className="ma-meta" style={{marginBottom:6}}>只读追问 · 不修改业务数据，不额外调用模型</small>:<>
         <div className="ma-tools">
           <Button onClick={()=>query('search_customers')}>业务工具</Button>
           <select aria-label="本次范围" value={ambiguous?'choose':current} onChange={e=>setScope(e.target.value as Scope)}>
@@ -314,9 +349,9 @@ export function AssistantHost({boot,onDismiss}:{boot:Bootstrap;onDismiss?:()=>vo
           <Button variant="ghost" onClick={()=>{clear(!ignore);select('');setScope('none');}}>{ignore?'恢复来源':'清除来源'}</Button>
         </div>
         {!!selected&&<small>选中内容 · {selected.slice(0,45)}</small>}
-        {!ignore&&Object.keys(context.filters||{}).some(k=>k!=='group')&&<details><summary>页面条件</summary>{Object.values(context.filters||{}).join(' · ')}</details>}
+        {!ignore&&Object.keys(context.filters||{}).some(k=>k!=='group')&&<details><summary>页面条件</summary>{Object.values(context.filters||{}).join(' · ')}</details>}</>}
         <div className="ma-entry">
-          <textarea aria-label="向木远助手提问" placeholder="输入问题或工作指令…" ref={input} disabled={busy} rows={2} maxLength={3000} value={ui.draft} onChange={e=>patch({draft:e.target.value})}
+          <textarea aria-label="向木远助手提问" placeholder={report?"询问本期指标、依据或核实建议…":"输入问题或工作指令…"} ref={input} disabled={busy} rows={2} maxLength={3000} value={ui.draft} onChange={e=>patch({draft:e.target.value})}
             onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void submit(ui.draft);}}}/>
           {busy&&!pending&&<small role="status">处理中</small>}
           {pending?<Button aria-label="停止生成" onClick={()=>run(async()=>{await api('assistant/turns/'+pending.id+'/cancel','POST',{});refresh();})}><Square size={16}/></Button>:

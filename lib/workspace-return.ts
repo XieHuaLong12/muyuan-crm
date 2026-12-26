@@ -3,7 +3,7 @@ const allowed = new Set(
   (
     'customer customerId conversation message businessKey archive social assetId ownerId platform brand postId group filter kind category status grades tagId highIntent ' +
     'page sort order direction board period year month from to range view tab account accountId adId currency model reply new section ' +
-    'queue mine legacy queueId thread artifact submission stage salesId source language waAfter socialAfter startDate endDate preset grain cohort dimension groupBy attribution currencyCode experiment'
+    'queue mine legacy queueId thread artifact submission stage salesId source language waAfter socialAfter startDate endDate preset grain cohort window compare dimension groupBy attribution currencyCode experiment'
   ).split(' '),
 );
 

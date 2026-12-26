@@ -1,75 +1,575 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, CircleAlert, Sparkles, TrendingUp } from 'lucide-react';
-import { CountUp } from '@/components/ui/count-up';
-import type { BusinessCockpit } from '@/services/business-cockpit-service';
-import { greeting } from '@/lib/bos';
+import {
+  ArrowUpRight,
+  ChartNoAxesCombined,
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  FileText,
+  MessageCircleMore,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
+import type { Bootstrap } from '@/lib/types';
+import type { AdminReport } from '@/services/admin-report-service';
+import type { ReportAi } from '@/services/report-ai';
+import { BOSShell } from '@/components/bos/BOSShell';
 import { PeriodPicker } from '@/components/period-picker';
-import { Header } from '@/components/ui/bos';
-import type { DailyBrief } from '@/services/boss-brief-service';
-import { DailyBriefCard } from './DailyBriefCard';
+import { Button, EmptyState } from '@/components/ui/bos';
+import { openReportAssistant } from '@/components/assistant/report-context';
+import {
+  metricValue,
+  metricNames,
+  metricIds,
+  compareRate,
+  sameAge,
+  comparableMetric,
+  signed,
+  percent,
+  windowLabel,
+  type Metric,
+  type MarketDimension,
+} from '@/lib/report-values';
+import { reportParams, reportRanges, viewLabels, type ReportQuery } from '@/lib/report-contract';
+import { loginHref } from '@/lib/workspace-return';
+import { ReportSkeleton } from './report-skeleton';
+import {
+  Popover,
+  reportSummary,
+  rangeText,
+  reportTime,
+  type Panel,
+  type SwitchQuery,
+  type OpenPanel,
+} from './report-controls';
+import { Insights, Progress, Trend, Sparkline } from './report-charts';
+import { ReportDrawer } from './report-drawer';
+import './admin-report.css';
 
-const money = (value: number, currency: string) => new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value);
-const number = (value: number) => new Intl.NumberFormat('zh-CN').format(value);
-const percent = (value: number | null) => value === null ? '—' : `${value}%`;
-function SectionHead({ title, detail, href, action }: { title: string; detail?: string; href?: string; action?: string }) {
- return <div className="cockpit-section-head"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{href && <Link href={href}>{action || '查看详情'} <ArrowUpRight size={14}/></Link>}</div>;
+type State = { search: string; data?: AdminReport; error?: string };
+function useSnapshot(actor: string) {
+  const params = useSearchParams();
+  const search = params.toString();
+  const [state, set] = useState<State>();
+  const [nonce, retry] = useState(0);
+  const [refreshing, busy] = useState(false);
+  useEffect(() => {
+    let gone = false,
+      active: AbortController | undefined,
+      timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      if (document.hidden) return;
+      active?.abort();
+      clearTimeout(timer);
+      const controller = new AbortController();
+      active = controller;
+      busy(true);
+      try {
+        const res = await fetch('/api/bos/report?' + search, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const body = await res
+          .json()
+          .catch(() => ({ success: false, error: '报告服务暂不可用，请稍后重试' }));
+        if (gone || controller.signal.aborted) return;
+        if (res.status === 401) {
+          set(undefined);
+          location.replace(loginHref(location.pathname + location.search));
+          return;
+        }
+        if (res.status === 403 || (body.success && body.data.viewerId !== actor)) {
+          set(undefined);
+          location.replace('/');
+          return;
+        }
+        if (!body.success) throw Error(body.error || '数据读取失败');
+        const data = body.data as AdminReport;
+        set({ data, search });
+        const until = Date.parse(data.midnight) - Date.parse(data.asOf);
+        timer = setTimeout(refresh, Math.min(300000, Math.max(1000, until + 250)));
+      } catch (e) {
+        if (!gone && !controller.signal.aborted) {
+          set({ search, error: e instanceof Error ? e.message : '报告暂时无法加载' });
+          timer = setTimeout(refresh, 60000);
+        }
+      } finally {
+        if (!gone && !controller.signal.aborted) busy(false);
+      }
+    }
+    function clear() {
+      set(undefined);
+      active?.abort();
+      clearTimeout(timer);
+    }
+    const visible = () => {
+      if (!document.hidden) void refresh();
+    };
+    const restored = (e: PageTransitionEvent) => {
+      if (e.persisted) visible();
+    };
+    void refresh();
+    document.addEventListener('visibilitychange', visible);
+    window.addEventListener('crm:work-changed', visible);
+    window.addEventListener('crm:signed-out', clear);
+    window.addEventListener('pagehide', clear);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      gone = true;
+      active?.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('crm:work-changed', visible);
+      window.removeEventListener('crm:signed-out', clear);
+      window.removeEventListener('pagehide', clear);
+      window.removeEventListener('pageshow', restored);
+    };
+  }, [actor, search, nonce]);
+  const range = reportRanges.find((r) => r === params.get('range')) ?? 'month';
+  const pending =
+    state?.data && state.search !== search
+      ? {
+          today: state.data.today,
+          query: { ...state.data.query, range },
+          current: {
+            startKey: params.get('startDate') || state.data.today,
+            endKey: params.get('endDate') || state.data.today,
+          },
+        }
+      : null;
+  return {
+    pending,
+    state: state?.search === search ? state : undefined,
+    refreshing,
+    refresh: () => retry((n) => n + 1),
+  };
 }
 
-function TrendChart({ trend, currency }: { trend: BusinessCockpit['trend']; currency: string }) {
- const width = 760, height = 236, left = 46, right = 24, top = 20, bottom = 35;
- const plotW = width - left - right, plotH = height - top - bottom;
- const maxRevenue = Math.max(1, ...trend.points.map(point => point.revenue));
- const maxOrders = Math.max(1, ...trend.points.map(point => point.orders));
- const position = (index: number, value: number, max: number) => ({ x: left + (trend.points.length === 1 ? plotW / 2 : index * plotW / (trend.points.length - 1)), y: top + plotH - (value / max) * plotH });
- const path = (field: 'revenue' | 'orders', max: number) => trend.points.map((point, index) => { const { x, y } = position(index, point[field], max); return `${index === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`; }).join(' ');
- const labelIndices = [...new Set([0, Math.floor((trend.points.length - 1) / 4), Math.floor((trend.points.length - 1) / 2), Math.floor((trend.points.length - 1) * 3 / 4), trend.points.length - 1])];
- return <div className="cockpit-chart-wrap"><svg className="cockpit-line-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="销售额和订单数量趋势折线图">
-  {[0, .5, 1].map(fraction => <g key={fraction}><line x1={left} x2={width - right} y1={top + plotH * fraction} y2={top + plotH * fraction} className="cockpit-grid-line"/><text x={left - 10} y={top + plotH * fraction + 4} textAnchor="end" className="cockpit-axis-text">{number(Math.round(maxRevenue * (1 - fraction)))}</text></g>)}
-  <path d={path('revenue', maxRevenue)} className="cockpit-revenue-line"/><path d={path('orders', maxOrders)} className="cockpit-orders-line"/>
-  {trend.points.map((point, index) => { const revenue = position(index, point.revenue, maxRevenue); return <circle key={index} cx={revenue.x} cy={revenue.y} r="3" className="cockpit-chart-dot"><title>{`${point.label}：销售额 ${money(point.revenue, currency)}，订单 ${point.orders} 笔`}</title></circle>; })}
-  {labelIndices.map(index => <text key={index} x={position(index, 0, 1).x} y={height - 5} textAnchor="middle" className="cockpit-axis-text">{trend.points[index]?.label}</text>)}
- </svg><div className="cockpit-chart-legend"><span><i className="is-revenue"/>销售额 · {currency}</span><span><i className="is-orders"/>订单数 · 独立比例</span></div><details className="cockpit-chart-data"><summary>查看图表数据</summary><table><thead><tr><th>期间</th><th>销售额</th><th>订单数</th></tr></thead><tbody>{trend.points.map(point => <tr key={point.label}><td>{point.label}</td><td>{money(point.revenue, currency)}</td><td>{point.orders}</td></tr>)}</tbody></table></details></div>;
+export function Dashboard({ boot }: { boot: Bootstrap }) {
+  const { pending, state, refresh, refreshing } = useSnapshot(boot.user.id);
+  const data = state?.data;
+  return (
+    <BOSShell boot={boot} reportDates={data?.current}>
+      {state?.error ? (
+        <EmptyState
+          title="经营报告加载失败"
+          description={state.error}
+          action={
+            <>
+              <Button onClick={refresh}>重试</Button> <Link href="/command-center">查看本月至今</Link>
+            </>
+          }
+        />
+      ) : data ? (
+        <Board key={data.id} data={data} boot={boot} refresh={refresh} refreshing={refreshing} />
+      ) : (
+        <ReportSkeleton
+          tools={
+            pending ? (
+              <header className="rp-tools">
+                <span>正在核对所选时段…</span>
+                <div className="rp-actions">
+                  <PeriodPicker
+                    report={{
+                      data: pending,
+                      change: (patch) => {
+                        const next = new URLSearchParams(location.search);
+                        for (const [key, v] of Object.entries(patch)) {
+                          if (v == null) next.delete(key);
+                          else next.set(key, String(v));
+                        }
+                        history.pushState(null, '', '/command-center?' + next);
+                      },
+                    }}
+                  />
+                </div>
+              </header>
+            ) : undefined
+          }
+        />
+      )}
+    </BOSShell>
+  );
 }
 
-export function Dashboard({ data, name, brief }: { data: BusinessCockpit; name: string; brief?: DailyBrief | null }) {
- const { kpis, goal, selected, currency } = data;
- const goalAvailable = goal.periodGoal !== null;
- const actionFirst = selected.range === 'today' || selected.range === 'week';
- const compare = '较前一等长区间';
- const cards = [
-  { label: `${selected.label}成交额`, value: kpis.periodRevenue, unit: currency, detail: '同币种已成交', trend: data.kpiTrends.periodRevenue, compare, href: '/orders', tone: 'primary' },
-  { label: `${selected.label}报价额`, value: kpis.quotedAmount, unit: currency, detail: '已发送报价', trend: data.kpiTrends.quotedAmount, compare, href: '/sales', tone: '' },
-  { label: `${selected.label}毛利润`, value: kpis.grossProfit, unit: currency, detail: kpis.grossProfit === null ? '仅管理员可查看' : '成交毛利', trend: data.kpiTrends.grossProfit, compare, href: kpis.grossProfit === null ? '/sales' : '/orders', tone: '' },
-  { label: `${selected.label}订单`, value: kpis.periodOrders, unit: '笔', detail: '非取消订单', trend: data.kpiTrends.periodOrders, compare, href: '/orders', tone: '' },
-  { label: `${selected.label}新增客户`, value: kpis.newCustomers, unit: '位', detail: '按询盘日期统计 · 每位客户计一次', trend: data.kpiTrends.newCustomers, compare, href: '/crm', tone: '' },
-  goalAvailable ? { label: `${selected.label}目标完成率`, value: kpis.completion, unit: '%', detail: `目标 ${money(goal.periodGoal!, currency)}`, trend: null, compare: '', href: '/targets', tone: 'goal' } : { label: `${selected.label}任务完成率`, value: data.execution.completion, unit: '%', detail: data.execution.dueTasks ? `${data.execution.doneTasks} / ${data.execution.dueTasks} 项到期任务` : '本期无到期任务', trend: null, compare: '', href: '/tasks', tone: 'goal' },
- ];
- const totalChannels = data.channels.reduce((sum, channel) => sum + channel.customers, 0);
- const hues = ['#6155ce', '#318b85', '#497abb', '#c58732', '#9587d8'];
- let position = 0;
- const stops = data.channels.map((channel, index) => { const start = position; position += totalChannels ? channel.customers / totalChannels * 100 : 0; return `${hues[index]} ${start}% ${position}%`; }).join(', ');
- const ringStyle = { background: totalChannels ? `conic-gradient(${stops})` : 'var(--mu-line)' };
- const maxChannelRevenue = Math.max(1, ...data.channels.map(channel => channel.revenue));
- const funnelSection = <section className="cockpit-card cockpit-funnel"><SectionHead title="销售漏斗" detail={`${selected.label}询盘客户的当前推进阶段`} href="/crm" action="打开客户中心"/><div className="cockpit-funnel-list">{data.funnel.map((stage, index) => <div className="cockpit-funnel-row" key={stage.label}><span className="cockpit-funnel-index">0{index + 1}</span><div><strong>{stage.label}</strong><div className="cockpit-funnel-track"><span style={{ width: `${data.funnel[0].count ? stage.count / data.funnel[0].count * 100 : 0}%` }}/></div></div><strong>{number(stage.count)}</strong><small>{stage.conversion === null ? '基数' : `${stage.conversion}% 转化`}</small></div>)}</div><div className="cockpit-diagnosis"><CircleAlert size={17}/><span>{data.funnelLoss ? `最大流失：${data.funnelLoss.from} → ${data.funnelLoss.to}，${data.funnelLoss.loss} 位客户` : '当前没有可识别的阶段流失'}</span></div><p className="cockpit-note">各阶段转化率均以本期询盘客户总数为分母；历史阶段变更可能未完整记录。</p></section>;
- const operationSection = <section className="cockpit-card cockpit-operation"><SectionHead title="执行情况" detail="到期任务与内容运营" href="/tasks" action="查看待办"/><div className="cockpit-execution"><div><span>本期到期任务</span><strong>{number(data.execution.dueTasks)} <small>项</small></strong></div><div><span>已完成</span><strong>{number(data.execution.doneTasks)} <small>项</small></strong></div><div><span>执行率</span><strong>{percent(data.execution.completion)}</strong></div></div><div className="cockpit-content-empty"><span className="cockpit-empty-label">内容运营 · 待接入</span><h3>内容发布与效果数据</h3><p>当前系统尚无内容发布、月目标、播放量和询盘归因的数据源；以下位置会在接入内容记录后显示真实数据。</p><div className="cockpit-platforms"><span>TikTok</span><span>Instagram</span><span>Facebook</span></div><div className="cockpit-content-placeholders"><span>{selected.label}发布 <b>—</b></span><span>{selected.label}目标 <b>—</b></span><span>完成率 <b>—</b></span></div><div className="cockpit-content-future"><div><strong>内容增长</strong><span>过去 30 天发布趋势 · 待接入</span></div><div><strong>热门内容</strong><span>播放 / 询盘 / 转化 · 待接入</span></div></div></div></section>;
- const channelSection = <section className="cockpit-card cockpit-channel"><SectionHead title="渠道表现" detail={`${selected.label}各渠道的客户与成交`} href="/command-center/customers" action="查看全部来源"/><div className="cockpit-channel-layout"><div className="cockpit-donut" style={ringStyle} role="group" aria-label="客户来源占比"><div><strong>{number(totalChannels)}</strong><span>渠道客户</span></div></div><div className="cockpit-channel-list">{data.channels.map((channel, index) => <div className="cockpit-channel-row" key={channel.id}><div className="cockpit-channel-title"><span><i style={{ background: hues[index] }}/>{channel.name}</span><strong>{channel.customers} 位</strong></div><div className="cockpit-channel-bar"><span style={{ width: `${channel.revenue / maxChannelRevenue * 100}%`, background: hues[index] }}/></div><div className="cockpit-channel-data"><span>投入 {channel.spend.length ? channel.spend.map(item => money(item.amount, item.currency)).join(' · ') : '—'}</span><span>成交 {money(channel.revenue, currency)}</span><span>ROI {channel.roi === null ? '—' : `${channel.roi}%`}</span></div></div>)}</div></div><p className="cockpit-note">{data.attributionNote}“—”表示无可比数据。</p></section>;
- const assistantSection = <section className="cockpit-card cockpit-assistant"><SectionHead title="经营提醒" detail="根据现有业务数据，提示现在最该处理的事"/><div className="cockpit-assistant-greeting"><Sparkles size={19}/><span>{greeting(new Date(data.generatedAt), data.timezone)}，{name}</span></div><div className="cockpit-suggestions">{data.suggestions.map((suggestion, index) => <Link href={suggestion.href} key={`${suggestion.title}-${index}`}><span className={suggestion.kind === 'warning' ? 'is-warning' : 'is-insight'}>{suggestion.kind === 'warning' ? <CircleAlert size={17}/> : <TrendingUp size={17}/>}</span><div><strong>{suggestion.title}</strong><p>{suggestion.detail}</p></div><ArrowRight size={16}/></Link>)}</div><p className="cockpit-note">逾期任务与报价跟进按当前时点提醒；漏斗和渠道分析按所选区间统计。建议来自规则，尚未调用生成式 AI。</p></section>;
- return <div className="business-cockpit">
-  <Header title="经营总览" description={`${data.scope}视图 · 统计区间 ${selected.startKey} — ${selected.endKey}，截至当前`} actions={<PeriodPicker basePath="/command-center" selected={selected}/>}/>
-  {brief && <DailyBriefCard brief={brief}/>}
-  <section className="cockpit-kpis" aria-label="核心经营指标">{cards.map(card => <Link href={card.href} key={card.label} className={`cockpit-kpi ${card.tone ? `is-${card.tone}` : ''}`}><span className="cockpit-kpi-label">{card.label}<ArrowUpRight size={15}/></span><strong>{card.value === null ? '—' : <CountUp value={card.value} duration={750} decimals={card.value % 1 ? 1 : 0}/>}<small>{card.value === null ? '' : card.unit}</small></strong><span className="cockpit-kpi-detail">{card.trend === null ? card.detail : <><em className={card.trend >= 0 ? 'is-up' : 'is-down'}>{card.trend >= 0 ? '↑' : '↓'}{Math.abs(card.trend)}%</em> {card.compare}</>}</span></Link>)}</section>
-  {data.excludedCurrencies.length > 0 && <p className="cockpit-currency-note">金额仅展示 {currency}；本期另有 {data.excludedCurrencies.join('、')} 成交或报价记录，未混合换算。</p>}
-  <div className="cockpit-primary-grid">
-   <section className="cockpit-card cockpit-goal"><SectionHead title={goalAvailable ? `${selected.label}目标` : `${selected.label}成交`} detail={goalAvailable ? '本期目标与执行进度' : '本期结果与前一等长区间对比'}/><div className="cockpit-goal-values"><div><span>本期成交</span><strong>{money(goal.periodRevenue, currency)}</strong></div><div><span>{goalAvailable ? '本期目标' : '前一等长区间'}</span><strong>{goalAvailable ? money(goal.periodGoal!, currency) : money(goal.previousRevenue, currency)}</strong></div></div>{goalAvailable ? <><div className="cockpit-progress" role="progressbar" aria-label={`${selected.label}目标完成率`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, goal.completion ?? 0)}><span style={{ width: `${Math.min(100, goal.completion ?? 0)}%` }}/></div><div className="cockpit-goal-remaining"><strong>{percent(goal.completion)}</strong><span>距离目标 {money(goal.remaining ?? 0, currency)}</span></div></> : <p className="cockpit-goal-unset">{data.scope === '个人' ? '团队目标仅管理员可查看。' : '当前范围没有独立销售目标。'}本期成交额与前一等长区间对比。</p>}{goal.breakdown.length > 0 && <div className="cockpit-quarter-grid">{goal.breakdown.map(item => <div key={item.label}><span>{item.label}</span><strong>{percent(item.completion)}</strong><small>{money(item.actual, currency)} / {item.goal === null ? '未设置' : money(item.goal, currency)}</small></div>)}</div>}<p className="cockpit-note">目标来自 SalesTarget；成交额来自所选区间内同币种成交记录。</p></section>
-   <section className="cockpit-card cockpit-trend"><div className="cockpit-section-head"><div><h2>销售趋势</h2><p>销售额与订单数量 · {data.trend.label}</p></div><span className="cockpit-segment-label">按{selected.trend === 'day' ? '日' : selected.trend === 'week' ? '周' : '月'}查看</span></div><TrendChart trend={data.trend} currency={currency}/></section>
-  </div>
-  <div className="cockpit-lower-grid">
-   <div className="cockpit-secondary-grid">
-    {actionFirst ? <>{operationSection}{assistantSection}</> : <>{funnelSection}{operationSection}</>}
-   </div>
-   <div className="cockpit-secondary-grid cockpit-bottom-grid">
-    {actionFirst ? <>{funnelSection}{channelSection}</> : <>{channelSection}{assistantSection}</>}
-   </div>
-  </div>
- </div>;
+function Headline({
+  data: d,
+  ai,
+  open,
+  ask,
+  assistant,
+}: {
+  data: AdminReport;
+  ai: ReportAi;
+  open: OpenPanel;
+  ask: () => void;
+  assistant: boolean;
+}) {
+  const { real, main, lines } = reportSummary(d, ai);
+  const diff = compareRate(d.current.values.amount, d.previous.values.amount);
+  const actual = d.view === 'actual';
+  const eligible = d.current.cohort?.eligible;
+  const old = d.current.actual?.old.amount;
+  const total = d.current.values.amount;
+  const highlight =
+    actual && old && total && old / total >= 0.5
+      ? { title: '往期客户成交额占比', value: percent(old, total) }
+      : !actual
+        ? {
+            title: windowLabel(d.query.window) + ' · 成交客户 / 样本',
+            value: eligible ? d.current.cohort?.customers + ' / ' + eligible : '样本不足',
+          }
+        : diff !== null
+          ? { title: '实际成交额较对比期', value: signed(diff) + '%' }
+          : {
+              title: d.current.funnel?.leads ? '当前有效率' : '数据覆盖',
+              value: d.current.funnel?.leads
+                ? percent(d.current.funnel.qualified, d.current.funnel.leads)
+                : '样本不足',
+            };
+  return (
+    <section className="rp-brief" aria-label="经营摘要">
+      <div className="rp-brief-copy">
+        <div className="rp-source">
+          <span>
+            {real ? <Sparkles size={14} /> : <ChartNoAxesCombined size={14} />}
+            {real ? 'AI 经营摘要' : '数据摘要'}
+          </span>
+          <span>{viewLabels[d.view]}</span>
+          <span>
+            {real && ai.generatedAt
+              ? '生成于 ' + reportTime(ai.generatedAt, d.timezone)
+              : ai.reason || '依据业务记录计算'}
+          </span>
+          {ai.canGenerate && <button onClick={() => open({ kind: 'generate' })}>生成 AI 解读</button>}
+        </div>
+        <h2>{main?.title ?? '本期可用证据不足'}</h2>
+        <div className="rp-proof">
+          {lines.map((e) => (
+            <button key={e.id} onClick={() => open({ kind: 'facts', id: e.id })}>
+              {e.text}
+              <ChevronRight size={13} />
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="rp-summary-number">
+        <button onClick={() => open({ kind: actual && total == null ? 'facts' : 'deals', id: 'sales' })}>
+          <span>{highlight.title}</span>
+          <strong>{highlight.value}</strong>
+        </button>
+        <div>
+          <button className="rp-read" onClick={() => open({ kind: 'full' })}>
+            <FileText size={14} />
+            查看完整报告
+          </button>
+          <button
+            className="rp-ask"
+            onClick={ask}
+            title={assistant ? '根据这份报告追问' : '助手未启用，查看配置说明'}
+          >
+            <MessageCircleMore size={14} />
+            追问
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Metrics({
+  data: d,
+  choice,
+  select,
+  change,
+  open,
+}: {
+  data: AdminReport;
+  choice: Metric | 'pair';
+  select: (k: Metric) => void;
+  change: SwitchQuery;
+  open: OpenPanel;
+}) {
+  const q = d.query;
+  const group = q.view === 'cohort';
+  const item = (k: Metric) => {
+    const n = d.current.values[k],
+      p = d.previous.values[k],
+      diff = compareRate(n, p);
+    const comparable = comparableMetric(k, d);
+    const missing = n == null;
+    const reason = missing
+      ? k === 'cost' || k === 'spend'
+        ? d.current.ads?.reason || '广告数据缺失'
+        : group && !d.current.cohort?.eligible
+          ? '暂无成熟样本'
+          : d.current.funnel
+            ? '无同币种金额'
+            : '来源不可用'
+      : !comparable
+        ? sameAge(k, q)
+          ? '同龄样本不足'
+          : '累计值不作环比'
+        : diff === null
+          ? p === 0
+            ? '对比期为零'
+            : '对比期不可比'
+          : '';
+    const name =
+      group && k === 'amount'
+        ? typeof q.window === 'number'
+          ? '窗口成交额'
+          : '累计成交额'
+        : group && k === 'customers'
+          ? '该批成交客户'
+          : metricNames[k];
+    const hint = k === 'leads' || k === 'qualified' ? '位' : '';
+    return (
+      <div
+        key={k}
+        className="rp-cell"
+        data-long={
+          metricValue(k, n, d.currency, true).length > 9 ||
+          reason.length > 8 ||
+          Math.abs(diff ?? 0) >= 10000 ||
+          undefined
+        }
+        data-active={k === choice || undefined}
+      >
+        <button
+          type="button"
+          className="rp-pick"
+          onClick={() => select(k)}
+          aria-pressed={k === choice}
+          aria-label={name + '趋势'}
+        >
+          <span>{name}</span>
+          <strong title={metricValue(k, n, d.currency)}>{metricValue(k, n, d.currency, true)}</strong>
+          <span className="rp-vs" title={reason || '对比期 ' + metricValue(k, p, d.currency) + hint}>
+            {reason || (
+              <>
+                <em
+                  data-good={
+                    diff === 0 ? 'flat' : diff! > 0 !== (k === 'cost' || k === 'spend') ? 'up' : 'down'
+                  }
+                >
+                  {signed(diff!)}%
+                </em>
+                <span>较上期</span>
+              </>
+            )}
+          </span>
+          <Sparkline values={d.current.trend.map((t) => t.values[k])} />
+        </button>
+        <button
+          className="rp-more-data"
+          aria-label={name + '明细'}
+          title="查看明细"
+          onClick={() =>
+            open(
+              k === 'cost' || k === 'spend'
+                ? { kind: 'cost' }
+                : k === 'amount' || k === 'customers'
+                  ? { kind: 'deals' }
+                  : { kind: 'funnel', id: k },
+            )
+          }
+        >
+          <ArrowUpRight size={14} />
+        </button>
+      </div>
+    );
+  };
+  return (
+    <section className="rp-kpis rp-white" aria-label="六项经营指标">
+      {metricIds.slice(0, 4).map(item)}
+      <div className="rp-contract">
+        <div className="rp-switch">
+          <Popover
+            name="切换成交口径"
+            label={
+              <>
+                {viewLabels[q.view]}
+                <ChevronDown size={12} />
+              </>
+            }
+          >
+            {(['actual', 'cohort'] as const).map((view) => (
+              <button key={view} aria-current={view === q.view} onClick={() => change({ view })}>
+                {viewLabels[view]}
+              </button>
+            ))}
+          </Popover>
+          {group && (
+            <select
+              value={String(q.window)}
+              aria-label="成交观察窗口"
+              onChange={(e) => change({ window: windowFrom(e.target.value) })}
+            >
+              {windows}
+            </select>
+          )}
+        </div>
+        {metricIds.slice(4).map(item)}
+      </div>
+    </section>
+  );
+}
+const windows = (['latest', 'period', 30, 60, 90] as const).map((k) => (
+  <option key={k} value={k}>
+    {windowLabel(k)}
+  </option>
+));
+const windowFrom = (s: string): ReportQuery['window'] =>
+  s === 'latest' || s === 'period' ? s : (Number(s) as 30 | 60 | 90);
+
+function Board({
+  data: d,
+  boot,
+  refresh,
+  refreshing,
+}: {
+  data: AdminReport;
+  boot: Bootstrap;
+  refresh: () => void;
+  refreshing: boolean;
+}) {
+  const [panel, open] = useState<Panel | null>(null);
+  const [choice, choose] = useState<Metric | 'pair'>('pair');
+  const [dimension, setDimension] = useState<MarketDimension>('country');
+  const [point, setPoint] = useState<number | null>(null);
+  const [generated, save] = useState<{ request: string; value: ReportAi }>();
+  const trigger = useRef<HTMLElement | null>(null);
+  const show: OpenPanel = (p) => {
+    trigger.current = document.activeElement as HTMLElement;
+    open(p);
+  };
+  const assistant = !!boot.assistant?.enabled;
+  useEffect(() => {
+    const check = () => {
+      if (location.hash === '#brief') open({ kind: 'morning' });
+    };
+    check();
+    window.addEventListener('hashchange', check);
+    return () => {
+      window.removeEventListener('hashchange', check);
+      openReportAssistant(null);
+    };
+  }, []);
+  const change: SwitchQuery = (patch) => {
+    const next = { ...d.query, ...patch };
+    const url = '/command-center?' + reportParams(next);
+    open(null);
+    openReportAssistant(null);
+    if (url !== location.pathname + location.search) window.history.pushState(null, '', url);
+  };
+  const ask = () => {
+    if (!assistant) {
+      show({ kind: 'facts', id: 'assistant' });
+      return;
+    }
+    openReportAssistant({ reportId: d.id, asOf: d.asOf, query: d.query, label: d.label });
+  };
+  const ai = generated?.request === d.requestId ? generated.value : d.ai;
+  const close = () => {
+    open(null);
+    if (location.hash === '#brief') history.replaceState(null, '', location.pathname + location.search);
+    requestAnimationFrame(() => {
+      if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
+    });
+  };
+  return (
+    <div className="mu-full mrpt" data-report-id={d.id} data-range={d.query.range} aria-busy={refreshing}>
+      <header className="rp-tools">
+        <div>
+          <h1>{d.label}</h1>
+          <span>截至 {reportTime(d.asOf, d.timezone)}</span>
+          <button
+            className="rp-datestamp"
+            aria-label="查看统计时段"
+            onClick={() => show({ kind: 'full' })}
+            title={d.note}
+          >
+            {rangeText(d.period)}{' '}
+            <span>
+              对比 {rangeText(d.comparison)} · {d.timezone}
+            </span>
+            {d.note ? ' · ' + d.note : ''}
+          </button>
+        </div>
+        <div className="rp-actions">
+          <PeriodPicker report={{ data: d, change }} />
+          <label className="rp-currency">
+            <select
+              aria-label="报告币种"
+              value={d.currency}
+              onChange={(e) => change({ currency: e.target.value })}
+            >
+              {d.currencies.map((code) => (
+                <option key={code}>{code}</option>
+              ))}
+            </select>
+            <ChevronDown size={13} />
+          </label>
+          <Popover name="更多报告操作" className="rp-tools-more" label={<Ellipsis size={18} />}>
+            <button onClick={refresh} disabled={refreshing}>
+              <RefreshCw size={14} />
+              刷新数据
+            </button>
+            <button onClick={() => show({ kind: 'full' })}>完整报告与打印</button>
+            <button onClick={() => show({ kind: 'pinned' })}>我的图表</button>
+            <button onClick={() => show({ kind: 'morning' })}>今日晨报</button>
+            <Link href="/targets">目标与进度</Link>
+            <Link href="/tasks">任务与执行</Link>
+            <Link href="/orders">订单与毛利</Link>
+            <Link href="/products/quotes">报价单</Link>
+          </Popover>
+        </div>
+      </header>
+      <Headline data={d} ai={ai} ask={ask} assistant={assistant} open={show} />
+      <Metrics
+        data={d}
+        choice={choice}
+        select={(k) => {
+          setPoint(null);
+          choose(k);
+        }}
+        change={change}
+        open={show}
+      />
+      <div className="rp-middle">
+        <Trend
+          d={d}
+          choice={choice}
+          choose={(k) => {
+            setPoint(null);
+            choose(k);
+          }}
+          point={point}
+          pick={setPoint}
+          open={show}
+        />
+        <Progress d={d} open={show} />
+      </div>
+      <Insights d={d} ai={ai} dimension={dimension} setDimension={setDimension} open={show} />
+      {panel && (
+        <ReportDrawer
+          key={panel.kind + ':' + (panel.id ?? '')}
+          d={d}
+          ai={ai}
+          saved={(value) => save({ value, request: d.requestId })}
+          boot={boot}
+          choice={choice}
+          dimension={dimension}
+          panel={panel}
+          close={close}
+          change={change}
+          refresh={refresh}
+        />
+      )}
+    </div>
+  );
 }
