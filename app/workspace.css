@@ -564,7 +564,7 @@ body {
 }
 @media (min-width: 768px) and (max-width: 1179px) {
   .bos.muyuan .bos-sidebar:not(.is-collapsed) {
-    width: clamp(150px, 18vw, 208px);
+    width: 208px;
     padding-inline: 8px;
   }
   .bos.muyuan .bos-sidebar .bos-brand {
@@ -580,6 +580,98 @@ body {
   }
   .bos.muyuan .bos-topbar {
     padding: 0 16px;
+  }
+}
+/* Compact navigation has the same usable width as the desktop collapse state.
+ * Scroll the rail as one unit on short screens so the account row never hides a destination. */
+.bos.muyuan .bos-sidebar .bos-nav-group {
+  flex: 1 0 auto;
+  min-height: min-content;
+  overflow: visible;
+}
+.bos.muyuan .bos-sidebar.is-collapsed .bos-nav-group nav a {
+  position: relative;
+}
+.bos.muyuan .bos-sidebar.is-collapsed .bos-nav-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 15px;
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .bos.bos-v2.muyuan .bos-sidebar {
+    width: 60px;
+    padding-inline: 5px;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .bos.muyuan .bos-sidebar :is(.bos-brand > span + span, .bos-sidebar-toggle, .bos-account > div, .bos-avatar) {
+    display: none;
+  }
+  .bos.muyuan .bos-sidebar .bos-sidebar-head {
+    height: 58px;
+    margin: 0 0 6px;
+    justify-content: center;
+    padding: 0;
+  }
+  .bos.muyuan .bos-sidebar .bos-brand {
+    width: 46px;
+    height: 46px;
+    justify-content: center;
+    padding: 0;
+  }
+  .bos.muyuan .bos-sidebar :is(.bos-nav-group nav a, .mu-settings) {
+    position: relative;
+    padding: 3px 0;
+    justify-content: center;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 48px;
+    width: 100%;
+    font-size: 12px;
+  }
+  .bos.muyuan .bos-sidebar .bos-nav-group nav a span,
+  .bos.muyuan .bos-sidebar .mu-settings > span {
+    display: inline;
+    letter-spacing: -0.4px;
+  }
+  .bos.muyuan .bos-sidebar .bos-nav-group nav a .bos-nav-badge {
+    display: block;
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 0 3px;
+    line-height: 15px;
+    font-size: 10px;
+  }
+  .bos.muyuan .bos-sidebar .bos-sidebar-bottom {
+    gap: 4px;
+    padding-block: 4px;
+  }
+  .bos.muyuan .bos-sidebar .bos-account {
+    flex-direction: column;
+    padding: 3px 0 0;
+    gap: 0;
+  }
+  .bos.muyuan .bos-sidebar .bos-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1100px) and (max-height: 540px) {
+  .bos.muyuan .bos-sidebar .bos-nav-group nav a span,
+  .bos.muyuan .bos-sidebar .mu-settings > span {
+    display: none;
+  }
+  .bos.muyuan .bos-sidebar :is(.bos-nav-group nav a, .mu-settings) {
+    min-height: 44px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1000px) {
+  .my-day .my-day-scroll tr {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr) 108px;
   }
 }
 @media (max-width: 767px) {

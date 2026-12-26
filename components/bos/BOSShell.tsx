@@ -28,7 +28,8 @@ function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
       row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
   }, [current]);
   if (!active || !['analytics', 'settings'].includes(active.section.icon)) return null;
-  const tabs = active.section.tabs?.filter((tab) => !tab.hidden && (tab.href !== '/settings/ai' || boot.aiManagement)) ?? [];
+  const tabs =
+    active.section.tabs?.filter((tab) => !tab.hidden && (tab.href !== '/settings/ai' || boot.aiManagement)) ?? [];
   if (tabs.length < 2) return null;
   const period = new URLSearchParams(
     active.section.keepPeriod ? PERIOD_PARAMS.flatMap((k) => (params.get(k) ? [[k, params.get(k)!]] : [])) : [],
@@ -40,7 +41,9 @@ function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
           key={tab.href}
           prefetch={false}
           href={tab.href + (period ? '?' + period : '')}
-          aria-current={current === tab.href || (active.tab?.hidden && path.startsWith(tab.href + '/')) ? 'page' : undefined}
+          aria-current={
+            current === tab.href || (active.tab?.hidden && path.startsWith(tab.href + '/')) ? 'page' : undefined
+          }
         >
           {tab.label}
         </Link>
@@ -50,6 +53,14 @@ function SectionTabs({ path, boot }: { path: string; boot: Bootstrap }) {
 }
 
 export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
+  return (
+    <SessionShell key={boot.user.id + ':' + boot.user.role} boot={boot}>
+      {children}
+    </SessionShell>
+  );
+}
+
+function SessionShell({ boot, children }: { boot: Bootstrap; children: React.ReactNode }) {
   const path = usePathname();
   const [panel, setPanel] = useState('');
   const [feed, setFeed] = useState<NotificationFeed>();
@@ -71,19 +82,35 @@ export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.
           return;
         }
         const body = await res.json();
-        if (!body.success) throw Error();
+        if (!body.success || !body.data?.viewerId || !body.data.viewerRole) throw Error();
+        if (controller.signal.aborted) return;
+        if (body.data.viewerId !== actor || body.data.viewerRole !== boot.user.role) {
+          setFeed(undefined);
+          window.location.reload();
+          return;
+        }
         if (!controller.signal.aborted) {
           setFeed(body.data);
           setError('');
         }
       } catch {
-        if (!controller.signal.aborted) setError('提醒暂时不可用，稍后将重试');
+        if (!controller.signal.aborted) {
+          setFeed(undefined);
+          setError('提醒暂时不可用，稍后将重试');
+        }
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(refresh, 20000);
       }
     }
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('muyuan-auth') : null;
     if (channel) channel.onmessage = () => window.location.replace('/login');
+    // The logout action redirects this document. Only the other tabs should also redirect.
+    const stop = () => {
+      current?.abort();
+      clearTimeout(timer);
+      channel?.close();
+    };
+    window.addEventListener('crm:signed-out', stop);
     const restore = (e: PageTransitionEvent) => {
       if (e.persisted) window.location.reload();
     };
@@ -92,14 +119,13 @@ export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.
     window.addEventListener('crm:work-changed', refresh);
     void refresh();
     return () => {
-      current?.abort();
-      clearTimeout(timer);
-      channel?.close();
+      stop();
+      window.removeEventListener('crm:signed-out', stop);
       window.removeEventListener('pageshow', restore);
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('crm:work-changed', refresh);
     };
-  }, [actor]);
+  }, [actor, boot.user.role]);
   const counts = feed?.counts;
   const badges = counts
     ? {
@@ -122,13 +148,15 @@ export function BOSShell({ boot, children }: { boot: Bootstrap; children: React.
       <div className="bos-main-frame">
         <WorkspaceToolbar boot={boot} path={path} feed={feed} error={error} onAssistant={() => setPanel(path)} />
         <SectionTabs path={path} boot={boot} />
+        <div className="bos-live-tray">
+          <LiveNotifications userId={actor} items={feed?.items} />
+        </div>
         <main id="bos-main" className="bos-main" tabIndex={-1}>
           {children}
           {boot.assistant?.enabled && path === '/assistant' && <AssistantHost key={actor} boot={boot} />}
         </main>
       </div>
       <MobileNav name={boot.user.name} role={boot.user.role} badges={badges} />
-      <LiveNotifications userId={actor} items={feed?.items} />
       {boot.assistant?.enabled && panel === path && path !== '/assistant' && (
         <AssistantHost
           key={actor}

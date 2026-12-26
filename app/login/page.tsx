@@ -23,7 +23,13 @@ export default function Login() {
           setError('');
           try {
             const user = await api<{ role: string }>('auth/login', 'POST', Object.fromEntries(new FormData(e.currentTarget)));
-            if (typeof BroadcastChannel === 'function') new BroadcastChannel('muyuan-auth').postMessage('login');
+            try {
+              if (typeof BroadcastChannel === 'function') {
+                const channel = new BroadcastChannel('muyuan-auth');
+                channel.postMessage('login');
+                channel.close();
+              }
+            } catch { /* Storage restrictions must not cancel a successful login. */ }
             const next = new URL(location.href).searchParams.get('next') || '';
             const destination = workspaceReturn(next) || workspaceHome(user.role);
             window.location.replace(destination);

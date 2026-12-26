@@ -38,13 +38,22 @@ export async function signOut() {
   window.dispatchEvent(new Event('crm:signing-out'));
   await forgetPushSubscription().catch(() => {});
   await api('auth/logout', 'POST');
+  window.dispatchEvent(new Event('crm:signed-out'));
   try {
     const k = sessionStorage.getItem('bos-assistant-actor');
     if (k) sessionStorage.removeItem(k);
     for (const key of Object.keys(sessionStorage)) if (/^(crm[:\-]|bos-assistant)/.test(key)) sessionStorage.removeItem(key);
-    new BroadcastChannel('muyuan-auth').postMessage('logout');
   } catch {
     /* Storage unavailable. */
+  }
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      const channel = new BroadcastChannel('muyuan-auth');
+      channel.postMessage('logout');
+      channel.close();
+    }
+  } catch {
+    /* Broadcast unavailable. */
   }
   window.location.replace('/login');
 }
@@ -112,6 +121,7 @@ export function Sidebar({ name, role, badges = {} }: { name: string; role: strin
         <Link
           href={isAdmin ? '/settings' : '/messages/replies'}
           className="mu-settings"
+          aria-label={isAdmin ? '设置' : '常用回复'}
           aria-current={active === '/settings' ? 'page' : undefined}
           title={isAdmin ? '设置' : '常用回复'}
         >

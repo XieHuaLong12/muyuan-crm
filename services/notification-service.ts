@@ -122,6 +122,8 @@ export async function notificationFeed(user: Actor) {
   items.push(...await (await import('./crm-warning-service')).activeWarnings(user,now,since));
   items.sort((a, b) => b.at.localeCompare(a.at));
   return {
+    viewerId: user.id,
+    viewerRole: user.role,
     at: now.toISOString(),
     adLeadMinutes: settings.adLeadFirstContactMinutes,
     counts: { reminders: reminders.length, pendingFirstContact: focus.pending, overdueFirstContact: focus.overdue, pool: focus.pool, poolOldestAt: oldestPool?.createdAt.toISOString() ?? null, ...todayWork, unreadConversations },

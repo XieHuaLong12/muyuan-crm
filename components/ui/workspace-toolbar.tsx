@@ -40,6 +40,7 @@ export function WorkspaceToolbar({
   const query = q.trim().toLowerCase();
   function open(view: Mode) {
     setMode(view);
+    compose(false);
     setQ('');
     select(0);
     showHits([]);
@@ -152,7 +153,9 @@ export function WorkspaceToolbar({
         className="mu-command"
         ref={dialog}
         aria-label={names[mode]}
-        onClose={() => {
+        onClose={(event) => {
+          // Native close fires asynchronously and can follow the next keyboard-open.
+          if (event.currentTarget.open) return;
           setQ('');
           showHits([]);
           compose(false);

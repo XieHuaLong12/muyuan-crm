@@ -1,3 +1,17 @@
+.bos.muyuan .bos-live-tray .bos-lead-banner-go {
+  background: var(--mu-action);
+}
+.bos.muyuan .bos-live-tray .bos-lead-banner-go:hover {
+  background: #4534b1;
+}
+.bos.muyuan .bos-live-tray {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.bos.muyuan .bos-live-tray > * {
+  flex: none;
+}
 /* The same hit area applies to legacy documents, body portals and all live tools.
  * Leave printed documents and their scale previews at the original dimensions. */
 .bos.muyuan .bos-live-toast:not(.is-urgent) {
@@ -104,9 +118,58 @@
     display: grid;
     place-items: center;
   }
-  .bos.muyuan:has(.mi-selected) .bos-live-toasts {
-    top: calc(52px + env(safe-area-inset-top));
-    bottom: auto;
+  /* Keep alert actions in the layout so they can never intercept the composer, save or the phone bar. */
+  .bos.muyuan .bos-live-tray:empty {
+    display: none;
+  }
+  .bos.muyuan .bos-live-tray {
+    flex: none;
+    max-height: min(26dvh, 110px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .bos.muyuan .bos-live-tray :is(.bos-live-toasts, .bos-lead-banner) {
+    width: 100%;
+    position: static;
+    max-height: none;
+    transform: none;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    overflow: visible;
+  }
+  .bos.muyuan .bos-live-tray :is(.bos-live-toast, .bos-lead-banner-item) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 2px 4px 2px 10px;
+  }
+  .bos.muyuan .bos-live-tray a {
+    align-items: center;
+    align-content: center;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .bos.muyuan .bos-live-tray a :is(strong, span) {
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .bos.muyuan .bos-lead-banner-foot:not(:empty) {
+    padding: 1px 10px;
+  }
+  .bos.muyuan .bos-lead-banner-foot:empty {
+    display: none;
+  }
+  .bos.muyuan .bos-lead-banner .bos-lead-banner-go {
+    display: inline-flex;
+  }
+  @media (max-height: 540px) {
+    .bos.muyuan .bos-live-tray {
+      max-height: 50px;
+    }
   }
   .bos.muyuan .bos-live-toast a {
     align-content: center;

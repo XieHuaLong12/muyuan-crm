@@ -903,31 +903,6 @@
     padding: 0 17px 25px;
   }
 }
-@media (min-width: 761px) and (max-width: 1100px) {
-  .crm-v3 .bos-sidebar {
-    width: 65px;
-  }
-  .crm-v3
-    .bos-sidebar
-    :is(
-      .bos-brand > span + span,
-      .bos-sidebar-toggle,
-      .bos-nav-group nav a span,
-      .bos-nav-group nav b,
-      .v-nav small,
-      .v-jump span,
-      kbd,
-      .bos-nav-group > span,
-      .bos-account > div,
-      .bos-avatar
-    ) {
-    display: none;
-  }
-  .crm-v3 .bos-sidebar .bos-account {
-    flex-direction: column;
-    display: flex;
-  }
-}
 @media (max-width: 940px) {
   .v-drawer {
     top: 0;

@@ -22,6 +22,7 @@ function store(key: string, value: unknown) {
 
 /** Two short tones; browsers may block audio until the user has interacted with the page. */
 function chime(urgent: boolean) {
+  if (navigator.userActivation?.hasBeenActive === false) return;
   try {
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) return;
@@ -61,6 +62,8 @@ async function showSystemNotification(item: NotificationItem) {
  * opens the lead or dismisses it. Vibrates too where the device allows it (Android).
  */
 function ring() {
+  // A new document may have no user gesture yet. Keep the visible alert, retry sound on the next tick.
+  if (navigator.userActivation?.hasBeenActive === false) return;
   try {
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (Context) {
@@ -93,7 +96,17 @@ const RING_EVERY_MS = 4000, RING_FOR_MS = 3 * 60_000;
 export function LiveNotifications({ userId, items: feedItems }: { userId: string; items: NotificationItem[] | undefined }) {
   const items = useMemo(() => feedItems ?? [], [feedItems]);
   const [toasts, setToasts] = useState<NotificationItem[]>([]);
-  const [pinned, setPinned] = useState<NotificationItem[]>([]);
+  const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
+  const authorized = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
+  const pinned = (pinnedIds ?? []).flatMap(id => {
+    const item = authorized.get(id);
+    return item?.ring === 'loop' ? [item] : [];
+  });
+  const visibleToasts = feedItems ? toasts.flatMap(t => {
+    const current = authorized.get(t.id);
+    if (current) return current.ring !== 'none' ? [current] : [];
+    return t.id.startsWith('summary:') && items.length ? [t] : [];
+  }) : [];
   const [ringingSince, setRingingSince] = useState(0);
   const [muted, setMuted] = useState(false);
   const baseTitle = useRef('');
@@ -102,18 +115,33 @@ export function LiveNotifications({ userId, items: feedItems }: { userId: string
 
   const pinnedKey = `crm:pinned-alerts:${userId}`;
   const dismiss = useCallback((id: string) => setToasts(list => list.filter(t => t.id !== id)), []);
-  const unpin = useCallback((id: string) => setPinned(list => list.filter(t => t.id !== id)), []);
+  const unpin = useCallback((id: string) => setPinnedIds(list => (list ?? []).filter(t => t !== id)), []);
 
-  // Pinned leads survive moving between pages (each page mounts its own shell) until handled or dismissed.
+  // Keep references only. Never restore names, bodies or deep links from another authorization snapshot.
   useEffect(() => {
+    let ids: string[] = [];
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(pinnedKey) || 'null') as { items: NotificationItem[]; since: number } | null;
-      if (saved?.items.length) { setPinned(saved.items); setRingingSince(saved.since); }
+      const session = window.sessionStorage;
+      for (let i = session.length - 1; i >= 0; i--) {
+        const key = session.key(i);
+        if (key && key.startsWith('crm:pinned-alerts:') && key !== pinnedKey) session.removeItem(key);
+      }
+      const saved = JSON.parse(session.getItem(pinnedKey) || 'null');
+      session.removeItem(pinnedKey);
+      const values = Array.isArray(saved?.ids) ? saved.ids :
+        Array.isArray(saved?.items) ? saved.items.map((item: { id?: unknown }) => item?.id) : [];
+      ids = values.filter((id: unknown) => typeof id === 'string' && id.length <= 256).slice(0, 20);
+      if (ids.length && Number.isFinite(saved?.since)) setRingingSince(saved.since);
     } catch { /* storage unavailable */ }
+    setPinnedIds(ids);
   }, [pinnedKey]);
   useEffect(() => {
-    try { window.sessionStorage.setItem(pinnedKey, JSON.stringify({ items: pinned, since: ringingSince })); } catch { /* storage unavailable */ }
-  }, [pinned, ringingSince, pinnedKey]);
+    if (pinnedIds === null) return;
+    try {
+      if (!pinnedIds.length) window.sessionStorage.removeItem(pinnedKey);
+      else window.sessionStorage.setItem(pinnedKey, JSON.stringify({ ids: pinnedIds, since: ringingSince }));
+    } catch { /* storage unavailable */ }
+  }, [pinnedIds, ringingSince, pinnedKey]);
 
   useEffect(() => {
     baseTitle.current = document.title;
@@ -126,8 +154,9 @@ export function LiveNotifications({ userId, items: feedItems }: { userId: string
   // loaded, so restored pins are not dropped before the first poll answers.)
   useEffect(() => {
     if (!feedItems) return;
-    setPinned(list => list.filter(p => p.kind !== 'POOL_LEAD' || feedItems.some(item => item.id === p.id)));
-  }, [feedItems]);
+    setPinnedIds(list => list?.filter(id => authorized.get(id)?.ring === 'loop') ?? []);
+    setToasts(list => list.filter(t => authorized.has(t.id)));
+  }, [authorized, feedItems]);
 
   useEffect(() => {
     if (!items.length) return;
@@ -140,7 +169,7 @@ export function LiveNotifications({ userId, items: feedItems }: { userId: string
     const urgentFirst = [...announce].sort((a, b) => Number(b.ring === 'loop') - Number(a.ring === 'loop') || Number(b.urgent) - Number(a.urgent) || b.at.localeCompare(a.at));
     const ringing = urgentFirst.filter(item => item.ring === 'loop');
     if (ringing.length) {
-      setPinned(list => [...ringing, ...list.filter(p => !ringing.some(r => r.id === p.id))].slice(0, 20));
+      setPinnedIds(list => [...new Set([...ringing.map(r => r.id), ...(list ?? [])])].slice(0, 20));
       setRingingSince(Date.now());
       setMuted(false);
     }
@@ -154,7 +183,7 @@ export function LiveNotifications({ userId, items: feedItems }: { userId: string
     if (!ringing.length && storage<string>(SOUND_KEY, 'on') !== 'off') chime(announce.some(item => item.urgent));
     if (document.hidden) {
       unread.current += announce.length;
-      document.title = `(${unread.current}) ${announce[0].title} · ${baseTitle.current}`;
+      document.title = `(${unread.current}) 新提醒 · ${baseTitle.current}`;
     }
     if (notificationsSupported() && Notification.permission === 'granted') {
       const desktop = urgentFirst.length > MAX_DESKTOP
@@ -197,9 +226,9 @@ export function LiveNotifications({ userId, items: feedItems }: { userId: string
           </div>
         </div>
       )}
-      {!!toasts.length && (
+      {!!visibleToasts.length && (
         <div className="bos-live-toasts" role="region" aria-label="实时提醒" aria-live="polite">
-          {toasts.map(t => (
+          {visibleToasts.map(t => (
             <div key={t.id} className={`bos-live-toast${t.urgent ? ' is-urgent' : ''}`}>
               <Link href={t.href} onClick={() => dismiss(t.id)}><strong>{t.title}</strong><span>{t.body}</span></Link>
               <button type="button" aria-label="关闭提醒" onClick={() => dismiss(t.id)}><X size={14} /></button>
