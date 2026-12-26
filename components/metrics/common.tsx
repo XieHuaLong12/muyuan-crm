@@ -148,7 +148,7 @@ export function Heat({ cells, label }: { cells: HeatCell[]; label: string }) {
                 const c = map.get(w * 24 + h);
                 const shade = c?.colored ? Math.max(1, Math.ceil((c.value / highest) * 5)) : 0;
                 return (
-                  <td key={h} data-shade={shade}>
+                  <td key={h} data-shade={shade} aria-label={c ? undefined : '此时段暂无数据'}>
                     {c ? (
                       <Link
                         href={c.href}
@@ -162,7 +162,7 @@ export function Heat({ cells, label }: { cells: HeatCell[]; label: string }) {
                         {c.unready && <small>{c.unready}</small>}
                       </Link>
                     ) : (
-                      <span>·</span>
+                      <span aria-hidden="true">·</span>
                     )}
                   </td>
                 );

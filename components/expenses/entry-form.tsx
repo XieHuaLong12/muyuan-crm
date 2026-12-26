@@ -100,7 +100,7 @@ export function EntryForm({ data, row, refund, done, close }: EditorProps) {
                 inputMode="decimal"
                 placeholder="0.00"
                 autoComplete="off"
-                autoFocus
+                data-dialog-focus=""
                 required
                 pattern="[0-9]{1,12}([.][0-9]{1,2})?"
                 defaultValue={edit ? row.amount.replace(/^-/, '') : ''}
@@ -310,7 +310,7 @@ export function PlanForm({ data, row, done, close }: { data: ExpenseReport; row?
         )}
         <label>
           名称
-          <Input name="title" required maxLength={100} defaultValue={row?.title} autoFocus />
+          <Input name="title" required maxLength={100} defaultValue={row?.title} data-dialog-focus="" />
         </label>
         <div className="em-grid">
           <label>

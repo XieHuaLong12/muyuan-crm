@@ -274,7 +274,7 @@
   color: var(--mu-ink);
 }
 .mr-heat td span {
-  color: #b6b8c4;
+  color: var(--mu-subtle, #606675);
 }
 .mr-heat :is(td a, td span) {
   display: flex;

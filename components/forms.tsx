@@ -242,7 +242,7 @@ export function ReasonDialog({ title, description, label = '原因', confirmText
             {suggestions.map(s => <button key={s} type="button" aria-pressed={reason === s} onClick={() => setReason(s)}>{s}</button>)}
           </div>
         )}
-        <Field label={`${label} *`}><textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} maxLength={190} autoFocus /></Field>
+        <Field label={`${label} *`}><textarea rows={3} value={reason} onChange={e => setReason(e.target.value)} maxLength={190} data-dialog-focus="" /></Field>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="form-actions">
           <button type="button" disabled={busy} onClick={onClose}>取消</button>

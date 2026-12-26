@@ -129,7 +129,12 @@ export function ExpenseWorkbench({ data }: { data: ExpenseReport }) {
   const q = data.query;
   const raw = params.get('view') || 'list';
   const tab = Object.hasOwn(tabs, raw) ? (raw as keyof typeof tabs) : 'list';
-  const [modal, show] = useState<Modal | undefined>(params.get('new') === '1' ? { mode: 'CREATE' } : undefined);
+  const openNew = params.get('new') === '1';
+  const [modal, show] = useState<Modal | undefined>(openNew ? { mode: 'CREATE' } : undefined);
+  useEffect(() => {
+    // Quick-create is also available while this same ledger is already open.
+    if (openNew) show((current) => current ?? { mode: 'CREATE' });
+  }, [openNew]);
   const [notice, setNotice] = useState('');
   function link(changes: Record<string, string | number> = {}, apiPath = false) {
     const next = new URLSearchParams(params);
@@ -151,7 +156,13 @@ export function ExpenseWorkbench({ data }: { data: ExpenseReport }) {
     });
   function close() {
     show(undefined);
-    if (params.has('new')) router.replace(link({ page: q.page }), { scroll: false });
+    if (params.has('new')) {
+      // The one-shot flag is client state. A new server request here can replace
+      // a just-reopened form and lose the user's next entry or its return focus.
+      const url = new URL(window.location.href);
+      url.searchParams.delete('new');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
   }
   function done(message: string) {
     close();

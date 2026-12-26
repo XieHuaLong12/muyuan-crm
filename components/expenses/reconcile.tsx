@@ -166,7 +166,7 @@ export function ChangeStatus({ row, op, done, close, today }: Props & { op: Edit
         )}
         <label>
           原因
-          <Input required name="reason" maxLength={255} autoFocus />
+          <Input required name="reason" maxLength={255} data-dialog-focus="" />
         </label>
       </div>
       <FormEnd close={close} busy={busy} error={error} label={'确认' + expenseActions[op]} />

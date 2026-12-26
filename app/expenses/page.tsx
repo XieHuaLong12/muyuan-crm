@@ -10,14 +10,22 @@ import './expenses.css';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
   const { boot, user } = await adminWorkspacePage();
   const params = await searchParams;
   try {
     const data = await getExpenses(params, user);
     return (
       <BOSShell boot={boot}>
-        <ExpenseWorkbench key={JSON.stringify(params)} data={jsonForClient<ExpenseReport>(data)} />
+        {/* Opening an editor does not change the report. Keep it mounted on close and refresh. */}
+        <ExpenseWorkbench
+          key={JSON.stringify({ ...params, new: undefined })}
+          data={jsonForClient<ExpenseReport>(data)}
+        />
       </BOSShell>
     );
   } catch (e) {

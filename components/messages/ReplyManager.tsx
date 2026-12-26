@@ -342,7 +342,7 @@ export function ReplyManager({
                 <label>
                   标题
                   <input
-                    autoFocus
+                    data-dialog-focus=""
                     required
                     maxLength={60}
                     value={form.title}

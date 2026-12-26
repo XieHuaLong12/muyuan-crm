@@ -127,7 +127,7 @@
 .bos-order-tabs a:hover{border-color:#cfd4d8;color:var(--bos-ink)}
 .bos-order-tabs a[aria-current=page]{background:var(--bos-green);border-color:var(--bos-green);color:#fff}
 .bos-order-tabs a b{font-size:12px;font-weight:600;padding:1px 7px;border-radius:99px;background:#f0f1f3;color:var(--mu-subtle, #606675)}
-.bos-order-tabs a[aria-current=page] b{background:rgba(255,255,255,.22);color:#fff}
+.bos-order-tabs a[aria-current=page] b{background:rgba(255,255,255,.08);color:#fff}
 
 /* 订单筛选：搜索独占一行，其他条件与操作共用第二行 */
 .bos-order-filter{display:grid;gap:12px;margin-bottom:20px}
