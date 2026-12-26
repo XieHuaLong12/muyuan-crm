@@ -420,7 +420,25 @@ await (async () => {
     console.log('checked', results.length, 'flagged', breaks.length);
     if (breaks.length) process.exitCode = 1;
   } finally {
-    await b.close();
+    // A closed Chrome child can leave the driver's close promise pending.
+    // Every page context and its assertions already finished in run().
+    let timer;
+    try {
+      await Promise.race([
+        b.close(),
+        new Promise((resolve, reject) => {
+          timer = setTimeout(() => {
+            if (b.isConnected()) reject(new Error('Chrome 未在 15 秒内断开连接'));
+            else {
+              console.warn('Chrome 已断开，结束等待驱动清理');
+              resolve();
+            }
+          }, 15000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 })().catch((e) => {
   console.error(e);
