@@ -29,7 +29,7 @@ export function PromiseButton({customerId,messageId,source,children,onSaved,clas
   }
   return <>
     <button type="button" className={className} disabled={busy} onClick={()=>void preview()}>{children??'转为承诺'}</button>
-    {open&&<Dialog open title="从会话安排跟进" onClose={()=>{if(!busy)setOpen(false);}}>
+    {open&&<Dialog open className="sales-form-dialog" title="从会话安排跟进" onClose={()=>{if(!busy)setOpen(false);}}>
       {data ? <form className="v-form sales-promise" onSubmit={async e=>{
         e.preventDefault();
         if (busy||done||data.existing) return;

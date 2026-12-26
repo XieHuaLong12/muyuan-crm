@@ -603,6 +603,7 @@ export function CrmPanel({
       {form && (
         <Dialog
           open
+          className="sales-form-dialog"
           title={current ? '改期' : form.startsWith('渠道') ? '联系渠道' : form}
           onClose={() => {if(!busy)setForm('');}}
         >
@@ -765,7 +766,7 @@ export function BatchPlan({ rows,tz,onChanged }: { rows: Customer[];tz:string; o
         批量跟进
       </button>
       {open && (
-        <Dialog open title={'安排跟进 · 已选 ' + rows.length + ' 人'} onClose={() => set(false)}>
+        <Dialog open className="sales-form-dialog" title={'安排跟进 · 已选 ' + rows.length + ' 人'} onClose={() => set(false)}>
           <form
             className="v-form"
             onSubmit={async (e) => {
@@ -838,7 +839,7 @@ export function HistoryBatch({ rows, onChanged }: { rows: Customer[]; onChanged:
         历史整理
       </button>
       {open && (
-        <Dialog open onClose={() => set(false)} title="整理已选历史客户">
+        <Dialog open className="sales-form-dialog" onClose={() => set(false)} title="整理已选历史客户">
           <form
             className="v-form"
             onSubmit={async (e) => {

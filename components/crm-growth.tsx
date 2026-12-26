@@ -138,7 +138,7 @@ function EventDialog({row:r,tz,onClose,done,onImport}:{row:Row;tz:string;onClose
       done(result.message);
     }catch(e){fail((e as Error).message);}finally{pending(false);}
   }
-  return <Dialog open title={'核对进线 · '+r.label} onClose={()=>{if(!busy)onClose();}}>
+  return <Dialog open className="sales-form-dialog" title={'核对进线 · '+r.label} onClose={()=>{if(!busy)onClose();}}>
     <div className="sales-inspect">
       <strong>{channelLabel(r)} · {dateTimeText(r.at,tz)}</strong>
       <p>{r.reason}</p>

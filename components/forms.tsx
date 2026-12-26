@@ -74,7 +74,7 @@ export function CustomerForm({ customer, boot, onClose, onSaved, inline = false 
   );
   const owners = boot.users.filter(u => u.isActive !== false || u.id === customer?.ownerId);
   return (
-    <Dialog inline={inline} open onClose={onClose} title={customer ? '编辑客户' : '新建客户'}>
+    <Dialog inline={inline} open className="sales-form-dialog" onClose={onClose} title={customer ? '编辑客户' : '新建客户'}>
       <form onSubmit={submit}>
         {!customer&&<div className="v-tabs"><button type="button" aria-pressed={quick} onClick={()=>setQuick(true)}>快速新增</button><button type="button" aria-pressed={!quick} onClick={()=>setQuick(false)}>完整新增</button></div>}
         <Field label="询盘日期 *">
@@ -148,7 +148,7 @@ export function FollowForm({ customer, timezone, onClose, onSaved, inline = fals
     defaultValues: { type: 'WHATSAPP', followUpAt: formatInTimeZone(new Date(), timezone, "yyyy-MM-dd'T'HH:mm"), nextFollowUpAt: '' },
   });
   return (
-    <Dialog inline={inline} open onClose={onClose} title={`记录跟进 · ${customer.name}`}>
+    <Dialog inline={inline} open className="sales-form-dialog" onClose={onClose} title={`记录跟进 · ${customer.name}`}>
       <form onSubmit={handleSubmit(async v => {
         try { await api(`customers/${customer.id}/followups`, 'POST', v); onSaved(); } catch (e) { setError((e as Error).message); }
       })}>
@@ -158,7 +158,7 @@ export function FollowForm({ customer, timezone, onClose, onSaved, inline = fals
         </div>
         <Field label="跟进内容 *"><textarea rows={5} {...register('content')} placeholder="记录客户反馈、采购需求和下一步行动…" /></Field>
         <Field label="下次跟进时间（留空则结束待办）"><input type="datetime-local" {...register('nextFollowUpAt')} /></Field>
-        <p className="muted">在手机或其他工具里回复了客户，也请在这里登记：系统会把客户移出「待回复」。</p>
+        <p className="muted">这里保存跟进经过和下次联系时间。待回复按原会话的实际回复更新。</p>
         <p className="error">{errorText(error, errors)}</p>
         <div className="form-actions">
           <button type="button" onClick={onClose}>取消</button>
@@ -187,7 +187,7 @@ export function DealForm({ customer, deal, timezone, onClose, onSaved, inline = 
   });
   const amount = Number(watch('dealAmount') || 0), cost = Number(watch('productCost') || 0);
   return (
-    <Dialog inline={inline} open onClose={onClose} title={`${deal ? '修改成交' : '新增成交订单'} · ${customer.name}`}>
+    <Dialog inline={inline} open className="sales-form-dialog" onClose={onClose} title={`${deal ? '修改成交' : '新增成交订单'} · ${customer.name}`}>
       <form onSubmit={handleSubmit(async v => {
         try {
           if (deal) await api(`customers/${customer.id}/deals/${deal.id}`, 'PATCH', {
@@ -229,7 +229,7 @@ export function ReasonDialog({ title, description, label = '原因', confirmText
 }) {
   const [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   return (
-    <Dialog open onClose={() => { if (!busy) onClose(); }} title={title}>
+    <Dialog open className="sales-form-dialog" onClose={() => { if (!busy) onClose(); }} title={title}>
       <form onSubmit={async e => {
         e.preventDefault();
         if (reason.trim().length < 2) { setError('请填写原因（至少 2 个字）'); return; }
@@ -262,7 +262,7 @@ export function AssignDialog({ boot, customers, onClose, onAssigned }: {
   const [ownerId, setOwnerId] = useState((sales[0] ?? people[0])?.id ?? ''), [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   return (
-    <Dialog open onClose={() => { if (!busy) onClose(); }} title={customers.length === 1 ? `分配 / 转交 · ${customers[0].name}` : `分配 / 转交 ${customers.length} 位客户`}>
+    <Dialog open className="sales-form-dialog" onClose={() => { if (!busy) onClose(); }} title={customers.length === 1 ? `分配 / 转交 · ${customers[0].name}` : `分配 / 转交 ${customers.length} 位客户`}>
       <form onSubmit={async e => {
         e.preventDefault();
         setBusy(true); setError('');

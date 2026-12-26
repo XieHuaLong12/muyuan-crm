@@ -222,13 +222,13 @@ export function CustomerTable({rows,tz,hours=DEFAULT_WORK_HOURS,columns=DEFAULT_
  const revisit=rows.some(c=>!!c.revisit);
  return <div className="table-scroll sales-table"><table>
   <thead><tr>
-   {selection&&<th className="selection-cell">{selection.header}</th>}
+   {selection&&<th className="selection-cell"><label>{selection.header}</label></th>}
    {columns.map(key=>{const {label,sortable}=CUSTOMER_COLUMNS[key];return <th key={key} scope="col">{onSort&&sortable?<button className="sort" onClick={()=>onSort(key)}>{label}<ArrowUpDown size={12}/></button>:label}</th>;})}
    {revisit&&<th scope="col">待唤醒原因与建议</th>}
    <th scope="col">操作</th>
   </tr></thead>
   <tbody>{rows.map(c=><tr key={c.id} className={previewId===c.id?'is-previewing':undefined}>
-   {selection&&<td className="selection-cell">{selection.cell(c)}</td>}
+   {selection&&<td className="selection-cell"><label>{selection.cell(c)}</label></td>}
    {columns.map(key=>key==='name'
     ?<td key={key} className={onPreview?'customer-cell':undefined} onClick={onPreview?previewFromCell(c):undefined}><CustomerCell c={c} onPreview={onPreview}/></td>
     :<td key={key} onClick={onPreview?previewFromCell(c):undefined}>{CELLS[key](c,ctx)}</td>)}
