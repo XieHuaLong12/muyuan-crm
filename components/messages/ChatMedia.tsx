@@ -64,9 +64,9 @@ export function Media({
     (/^image\/(jpeg|png|webp|gif)/.test(mime) && !['DOCUMENT', 'FILE'].includes(type))
   )
     // Authenticated media from our own API: next/image would proxy it without the session cookie.
-    // eslint-disable-next-line @next/next/no-img-element
     return (
       <a href={href} target="_blank" rel="noreferrer">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           className="bos-chat-media"
           src={href}

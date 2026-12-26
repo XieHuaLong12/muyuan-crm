@@ -1,4 +1,5 @@
 import {restrictedWaHistory} from './wa-metric-visibility';
+import { withdrawnWa } from './wa-visibility';
 import type { ReplySnapshot } from './crm-pending-reply-service';
 import { authorizedReplies } from './crm-queue-service';
 import { Prisma } from '@prisma/client';
@@ -15,8 +16,13 @@ export const salesQuery=z.object({queue:z.enum(['new','today','waiting','high','
 type Queue=z.infer<typeof salesQuery>['queue'];
 
 const ACTIVE:Prisma.CustomerWhereInput={stage:{notIn:[...TERMINAL_STAGES]}};
+// Retain CrmInbound for receipt correlation. A withdrawn source, including a
+// pre-upgrade edit/revoke placeholder, no longer substitutes for first contact.
+export const openInbound = {answeredBy:null,message:{NOT:withdrawnWa}} satisfies Prisma.CrmInboundWhereInput;
+const dateOnlyHistory={replyItems:{none:{}},whatsappMessages:{none:{direction:'INBOUND'}}} satisfies Prisma.CustomerWhereInput;
+
 // Assigned but nobody has contacted the customer yet.
-const PENDING_FIRST_CONTACT:Prisma.CustomerWhereInput={historyState:null,manualContactAt:null,replyItems:{none:{answeredBy:null}},firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null};
+const PENDING_FIRST_CONTACT:Prisma.CustomerWhereInput={historyState:null,manualContactAt:null,replyItems:{none:openInbound},firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null};
 const openTaskDueBefore=(at:Date):Prisma.CustomerWhereInput=>({tasks:{some:{deletedAt:null,status:{not:'DONE'},dueDate:{lt:at}}}});
 // Automated tasks that only restate the first-contact or follow-up date already shown on the row.
 const RESTATED_TASKS=['first-contact:','follow:'];
@@ -30,9 +36,15 @@ export function queueFilters(end:Date, replies?:ReplySnapshot):Record<Queue,Pris
  const first = {...PENDING_FIRST_CONTACT, id:{notIn:ids}};
  // Old non-chat customer records may only have customer-level dates. Once messages
  // exist use the scoped per-room evidence, never the latest outbound of another phone.
+ // The legacy brief can run without a snapshot. A single old tombstone must not
+ // hide a different pre-ledger inbound, while a tombstone alone is never a reply.
+ const history:Prisma.CustomerWhereInput=replies?dateOnlyHistory:{OR:[
+   dateOnlyHistory,
+   {replyItems:{none:{}},whatsappMessages:{some:{direction:'INBOUND',NOT:withdrawnWa}}},
+ ]};
  const awaiting:Prisma.CustomerWhereInput = {OR:[
-   replies ? {id:{in:ids}} : {replyItems:{some:{answeredBy:null}}},
-   {...(replies ? {whatsappMessages:{none:{direction:'INBOUND'}}} : {}),replyItems:{none:{}},lastInboundAt:{not:null},OR:[{lastOutboundAt:null},{lastInboundAt:{gt:db.customer.fields.lastOutboundAt}}]},
+   replies ? {id:{in:ids}} : {replyItems:{some:openInbound}},
+   {AND:[history],lastInboundAt:{not:null},OR:[{lastOutboundAt:null},{lastInboundAt:{gt:db.customer.fields.lastOutboundAt}}]},
  ]};
  // 旧客户 (lib/customer-group) have their own page and stay out of every work queue and count.
  const current=(where:Prisma.CustomerWhereInput):Prisma.CustomerWhereInput=>({AND:[currentCustomers,where]});
@@ -108,8 +120,14 @@ export async function salesQueue(user:Actor,input:unknown={},now=new Date()){
   const pending=!replies.has(c.id)&&c.firstContactDueAt&&!c.firstContactAt?c.firstContactDueAt:null;
   return [pending,c.nextFollowUpAt,c.tasks[0]?.dueDate??null].filter((d):d is Date=>!!d).sort((a,b)=>a.getTime()-b.getTime())[0]??null;
  };
+ // Customer.lastInboundAt is historical. Do not restore a withdrawn or already
+ // answered message as a waiting signal once per-message records exist.
+ const fallback=rows.filter(c=>c.lastInboundAt&&!replies.has(c.id)).map(c=>c.id);
+ const dateOnly=new Set(fallback.length?(await db.customer.findMany({
+   where:{...scope(user),...dateOnlyHistory,id:{in:fallback}},select:{id:true},
+ })).map(c=>c.id):[]);
  const ranked=rows.map(c=>({c,...workPriority({deadline:deadlineOf(c),firstContactPending:!replies.has(c.id)&&!!c.firstContactDueAt&&!c.firstContactAt,leadGrade:c.leadGrade,purchaseType:c.purchaseType,aiIntent:c.aiIntent,aiScore:c.aiScore,bestReplyQuality:c.bestReplyQuality,
-  lastInboundAt:replies.get(c.id)?.[0].since??c.lastInboundAt,lastOutboundAt:replies.has(c.id)?null:c.lastOutboundAt,lastFollowUpAt:replies.has(c.id)?null:c.lastFollowUpAt,lastContactAt:c.lastContactAt,staleQuoteSentAt:c.quotations[0]?.sentAt??null},now)}));
+  lastInboundAt:replies.get(c.id)?.[0].since??(dateOnly.has(c.id)?c.lastInboundAt:null),lastOutboundAt:replies.has(c.id)?null:c.lastOutboundAt,lastFollowUpAt:replies.has(c.id)?null:c.lastFollowUpAt,lastContactAt:c.lastContactAt,staleQuoteSentAt:c.quotations[0]?.sentAt??null},now)}));
  // Work queues are worked top-down: the highest priority first, the earliest deadline breaking ties.
  const ordered=urgent?ranked.sort((a,b)=>b.score-a.score||(deadlineOf(a.c)?.getTime()??Infinity)-(deadlineOf(b.c)?.getTime()??Infinity)||a.c.id.localeCompare(b.c.id)).slice(skip,skip+pageSize):ranked;
  const hidden=await restrictedWaHistory(ordered.map(({c})=>c.id));
