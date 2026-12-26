@@ -337,102 +337,104 @@ export function ReplyManager({
               void save();
             }}
           >
-            <fieldset disabled={!!busy || readOnly}>
-              <label>
-                标题
-                <input
-                  autoFocus
-                  required
-                  maxLength={60}
-                  value={form.title}
-                  onChange={(e) => change({ ...form, title: e.target.value })}
-                />
-              </label>
-              <div className="mi-flex">
+            <div className="qr-fields">
+              <fieldset disabled={!!busy || readOnly}>
                 <label>
-                  分类
-                  <select value={form.category} onChange={(e) => change({ ...form, category: e.target.value })}>
-                    {Object.entries(categories).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                  标题
+                  <input
+                    autoFocus
+                    required
+                    maxLength={60}
+                    value={form.title}
+                    onChange={(e) => change({ ...form, title: e.target.value })}
+                  />
                 </label>
-                <label>
-                  使用范围
-                  <select
-                    value={form.scope}
-                    disabled={editing !== 'new' || !canShare}
-                    onChange={(e) => change({ ...form, scope: e.target.value as Form['scope'] })}
-                  >
-                    <option value="MINE">我的</option>
-                    {(canShare || form.scope === 'SHARED') && <option value="SHARED">公司共用</option>}
-                  </select>
-                </label>
-              </div>
-              <label>
-                中文原稿
-                <textarea
-                  rows={3}
-                  required
-                  maxLength={1000}
-                  value={form.zh}
-                  onChange={(e) => {
-                    change({ ...form, zh: e.target.value });
-                    translate({});
-                  }}
-                />
-              </label>
-              <small>支持 {REPLY_VARIABLES.join(' 和 ')}。信息缺失时必须在会话补全。价格和折扣请使用报价单。</small>
-              {!readOnly && (
                 <div className="mi-flex">
-                  <button
-                    type="button"
-                    onClick={() => void draft()}
-                    disabled={!form.zh.trim() || isolated || !!issue || priced}
-                  >
-                    <Sparkles size={15} />
-                    {busy === 'draft' ? '翻译中…' : '生成各语言初稿'}
-                  </button>
-                  <small>{isolated ? '隔离环境禁用外部模型' : '按需调用，逐条采用'}</small>
-                </div>
-              )}
-              {langs.map((lang) => (
-                <div key={lang}>
                   <label>
-                    {languages[lang]}版
-                    <textarea
-                      dir="auto"
-                      rows={2}
-                      value={form.bodies[lang]}
-                      maxLength={2000}
-                      onChange={(e) => change({ ...form, bodies: { ...form.bodies, [lang]: e.target.value } })}
-                    />
+                    分类
+                    <select value={form.category} onChange={(e) => change({ ...form, category: e.target.value })}>
+                      {Object.entries(categories).map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
                   </label>
-                  {pending[lang] && (
-                    <div className="mi-version">
-                      <p dir="auto">{pending[lang]}</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          change({ ...form, bodies: { ...form.bodies, [lang]: pending[lang] || '' } });
-                          translate({ ...pending, [lang]: undefined });
-                        }}
-                      >
-                        <Check size={14} />
-                        采用此版
-                      </button>
-                    </div>
-                  )}
+                  <label>
+                    使用范围
+                    <select
+                      value={form.scope}
+                      disabled={editing !== 'new' || !canShare}
+                      onChange={(e) => change({ ...form, scope: e.target.value as Form['scope'] })}
+                    >
+                      <option value="MINE">我的</option>
+                      {(canShare || form.scope === 'SHARED') && <option value="SHARED">公司共用</option>}
+                    </select>
+                  </label>
                 </div>
-              ))}
-            </fieldset>
-            {editing !== 'new' && (
-              <small>
-                版本　{formatDateTime(editing.updatedAt, timezone)} · 已填入 {editing.useCount} 次
-              </small>
-            )}
+                <label>
+                  中文原稿
+                  <textarea
+                    rows={3}
+                    required
+                    maxLength={1000}
+                    value={form.zh}
+                    onChange={(e) => {
+                      change({ ...form, zh: e.target.value });
+                      translate({});
+                    }}
+                  />
+                </label>
+                <small>支持 {REPLY_VARIABLES.join(' 和 ')}。信息缺失时必须在会话补全。价格和折扣请使用报价单。</small>
+                {!readOnly && (
+                  <div className="mi-flex">
+                    <button
+                      type="button"
+                      onClick={() => void draft()}
+                      disabled={!form.zh.trim() || isolated || !!issue || priced}
+                    >
+                      <Sparkles size={15} />
+                      {busy === 'draft' ? '翻译中…' : '生成各语言初稿'}
+                    </button>
+                    <small>{isolated ? '隔离环境禁用外部模型' : '按需调用，逐条采用'}</small>
+                  </div>
+                )}
+                {langs.map((lang) => (
+                  <div key={lang}>
+                    <label>
+                      {languages[lang]}版
+                      <textarea
+                        dir="auto"
+                        rows={2}
+                        value={form.bodies[lang]}
+                        maxLength={2000}
+                        onChange={(e) => change({ ...form, bodies: { ...form.bodies, [lang]: e.target.value } })}
+                      />
+                    </label>
+                    {pending[lang] && (
+                      <div className="mi-version">
+                        <p dir="auto">{pending[lang]}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            change({ ...form, bodies: { ...form.bodies, [lang]: pending[lang] || '' } });
+                            translate({ ...pending, [lang]: undefined });
+                          }}
+                        >
+                          <Check size={14} />
+                          采用此版
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </fieldset>
+              {editing !== 'new' && (
+                <small>
+                  版本　{formatDateTime(editing.updatedAt, timezone)} · 已填入 {editing.useCount} 次
+                </small>
+              )}
+            </div>
             {priced && <p role="alert">常用回复不能包含具体金额，请用报价单核对。</p>}
             {issue && <p role="alert">{issue}</p>}
             {error && <p role="alert">{error}</p>}

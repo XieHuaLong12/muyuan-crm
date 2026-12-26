@@ -192,8 +192,7 @@
 }
 .qr-editor .qr-buttons {
   justify-content: flex-end;
-  position: sticky;
-  bottom: -28px;
+  flex: none;
   background: white;
   border-top: 1px solid var(--mu-line);
   padding: 13px 0;
@@ -257,6 +256,33 @@
     display: none;
   }
   .qr-editor .qr-buttons {
-    bottom: -14px;
+    padding: 10px 0 0;
   }
+}
+
+/* Keep keyboard focus and the final language field clear of the action row. */
+.dialog-content.mi-dialog.qr-editor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.qr-editor .dialog-head {
+  flex: none;
+}
+.qr-editor > .mi-form {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+.qr-editor .mi-form > .qr-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: min(88px, 24dvh);
+  gap: 12px;
+  padding: 4px;
+  margin: -4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 14px;
 }

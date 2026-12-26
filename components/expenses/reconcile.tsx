@@ -51,77 +51,79 @@ export function Reconcile({ row, done, close }: Props) {
     });
   }
   return (
-    <form className="em-form" onSubmit={submit}>
-      <p>
-        广告账户 {row.adAccountId}　{row.date}　待核对 {row.currency} {expenseMoney(row.estimate)}
-      </p>
-      <div className="em-grid">
-        <label>
-          从
-          <Input
-            type="date"
-            value={from}
-            required
-            onChange={(e) => {
-              setFrom(e.target.value);
-              setPreview(undefined);
-              setChosen([]);
-            }}
-          />
-        </label>
-        <label>
-          到
-          <Input
-            type="date"
-            value={to}
-            required
-            onChange={(e) => {
-              setTo(e.target.value);
-              setPreview(undefined);
-              setChosen([]);
-            }}
-          />
-        </label>
-      </div>
-      <Button onClick={() => lookup()} disabled={busy}>
-        查找同账户、同币种的已核实消耗
-      </Button>
-      {preview && (
-        <>
-          {!preview.candidates.length && <p role="status">暂无可用消耗。请核对同步日期和已有核销。</p>}
-          <div className="em-checks">
-            {preview.candidates.map((f) => (
-              <label key={f.id} className="em-check">
-                <input
-                  type="checkbox"
-                  checked={chosen.includes(f.id)}
-                  onChange={(e) => setChosen(e.target.checked ? [...chosen, f.id] : chosen.filter((key) => key !== f.id))}
-                />
-                <span>
-                  {f.date} · {f.adId}
-                </span>
-                <strong>
-                  {f.currency} {expenseMoney(f.amount)}
-                </strong>
-              </label>
-            ))}
-          </div>
-          {ready && (
-            <>
-              <p className="em-note">
-                已选 {chosen.length} 笔，共 {row.currency} {expenseMoney(preview.total)}，核销后待核对{' '}
-                {expenseMoney(preview.remaining)}。平台原始消耗保持不变。
-              </p>
-              {preview.manual && (
-                <label>
-                  请确认差额 {expenseMoney(preview.difference)}，并填写核销依据
-                  <Input name="reason" required maxLength={255} />
+    <form className="em-form em-editor" onSubmit={submit}>
+      <div className="em-fields">
+        <p>
+          广告账户 {row.adAccountId}　{row.date}　待核对 {row.currency} {expenseMoney(row.estimate)}
+        </p>
+        <div className="em-grid">
+          <label>
+            从
+            <Input
+              type="date"
+              value={from}
+              required
+              onChange={(e) => {
+                setFrom(e.target.value);
+                setPreview(undefined);
+                setChosen([]);
+              }}
+            />
+          </label>
+          <label>
+            到
+            <Input
+              type="date"
+              value={to}
+              required
+              onChange={(e) => {
+                setTo(e.target.value);
+                setPreview(undefined);
+                setChosen([]);
+              }}
+            />
+          </label>
+        </div>
+        <Button onClick={() => lookup()} disabled={busy}>
+          查找同账户、同币种的已核实消耗
+        </Button>
+        {preview && (
+          <>
+            {!preview.candidates.length && <p role="status">暂无可用消耗。请核对同步日期和已有核销。</p>}
+            <div className="em-checks">
+              {preview.candidates.map((f) => (
+                <label key={f.id} className="em-check">
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(f.id)}
+                    onChange={(e) => setChosen(e.target.checked ? [...chosen, f.id] : chosen.filter((key) => key !== f.id))}
+                  />
+                  <span>
+                    {f.date} · {f.adId}
+                  </span>
+                  <strong>
+                    {f.currency} {expenseMoney(f.amount)}
+                  </strong>
                 </label>
-              )}
-            </>
-          )}
-        </>
-      )}
+              ))}
+            </div>
+            {ready && (
+              <>
+                <p className="em-note">
+                  已选 {chosen.length} 笔，共 {row.currency} {expenseMoney(preview.total)}，核销后待核对{' '}
+                  {expenseMoney(preview.remaining)}。平台原始消耗保持不变。
+                </p>
+                {preview.manual && (
+                  <label>
+                    请确认差额 {expenseMoney(preview.difference)}，并填写核销依据
+                    <Input name="reason" required maxLength={255} />
+                  </label>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
       <FormEnd close={close} busy={busy} error={error} label={ready ? '确认核销' : '预览核销结果'} />
     </form>
   );
@@ -132,7 +134,7 @@ export function ChangeStatus({ row, op, done, close, today }: Props & { op: Edit
   const { run, busy, error } = useExpenseSave();
   return (
     <form
-      className="em-form"
+      className="em-form em-editor"
       onSubmit={(e) => {
         e.preventDefault();
         const values = Object.fromEntries(new FormData(e.currentTarget));
@@ -142,29 +144,31 @@ export function ChangeStatus({ row, op, done, close, today }: Props & { op: Edit
         });
       }}
     >
-      <p>
-        {row.category}　{row.currency} {expenseMoney(row.amount)}
-      </p>
-      <p>
-        {
+      <div className="em-fields">
+        <p>
+          {row.category}　{row.currency} {expenseMoney(row.amount)}
+        </p>
+        <p>
           {
-            ARCHIVE: '归档后不再参与费用汇总，原始记录和历史仍可查询。',
-            RESTORE: '恢复后将按原有性质重新计入明细。',
-            UNMATCH: '释放关联的消耗并恢复暂估，不会删除广告记录。',
-            REVERSE: '以反向记录抵消这笔费用，原始金额仍会保留。',
-          }[op]
-        }
-      </p>
-      {op === 'REVERSE' && (
+            {
+              ARCHIVE: '归档后不再参与费用汇总，原始记录和历史仍可查询。',
+              RESTORE: '恢复后将按原有性质重新计入明细。',
+              UNMATCH: '释放关联的消耗并恢复暂估，不会删除广告记录。',
+              REVERSE: '以反向记录抵消这笔费用，原始金额仍会保留。',
+            }[op]
+          }
+        </p>
+        {op === 'REVERSE' && (
+          <label>
+            冲销日期
+            <Input name="occurredOn" type="date" defaultValue={today < row.date ? row.date : today} min={row.date} />
+          </label>
+        )}
         <label>
-          冲销日期
-          <Input name="occurredOn" type="date" defaultValue={today < row.date ? row.date : today} min={row.date} />
+          原因
+          <Input required name="reason" maxLength={255} autoFocus />
         </label>
-      )}
-      <label>
-        原因
-        <Input required name="reason" maxLength={255} autoFocus />
-      </label>
+      </div>
       <FormEnd close={close} busy={busy} error={error} label={'确认' + expenseActions[op]} />
     </form>
   );

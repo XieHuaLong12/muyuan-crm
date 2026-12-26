@@ -451,9 +451,31 @@
     padding-inline: 6px;
   }
   .em-dialog .em-end {
-    position: sticky;
-    bottom: -16px;
-    background: white;
-    padding: 12px 0 16px;
+    padding: 12px 0 0;
   }
+}
+
+.dialog-content.em-dialog:has(> .em-editor) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.em-dialog .dialog-head {
+  flex: none;
+}
+.em-dialog > .em-editor {
+  min-height: 0;
+  grid-template-rows: minmax(min(88px, 24dvh), 1fr) auto;
+  overflow: auto;
+}
+.em-dialog .em-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 4px;
+  margin: -4px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 14px;
 }
