@@ -2633,6 +2633,10 @@ model SocialMessage {
  externalId String @db.VarChar(512)
  direction String @db.VarChar(16)
  origin String @db.VarChar(24)
+ // Immutable, per-message event evidence. A new ad entry never reassigns earlier inquiries.
+ source String? @db.VarChar(32)
+ adId String?
+ adName String?
  text String @db.Text
  human Boolean?
  mediaKind String? @db.VarChar(48)
@@ -2651,6 +2655,7 @@ model SocialMessage {
  @@index([threadId,sentAt,seq])
  @@index([threadId,answeredBy,sentAt])
  @@index([direction,sentAt])
+ @@index([adId,sentAt])
 }
 
 // One row per signed child, never a copy of a mixed webhook payload. Successful rows retain a digest, not the raw customer text.
@@ -2814,4 +2819,16 @@ model InboxOperation {
  createdAt   DateTime @default(now())
  @@index([assetId,threadId])
  @@index([userId,createdAt])
+}
+
+// Last verified AD-day snapshot retained only when an incomplete retry would displace the coverage proof.
+model AdVerifiedDay {
+ accountId String @db.VarChar(191)
+ metricDate DateTime @db.Date
+ runId String @db.VarChar(191)
+ syncedAt DateTime
+ rowCount Int
+ facts Json
+ @@id([accountId,metricDate])
+ @@index([metricDate])
 }
