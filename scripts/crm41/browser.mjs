@@ -5,7 +5,9 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const engine = process.env.QA_ENGINE || 'chromium';
+assert(['chromium', 'webkit'].includes(engine), '只接受 chromium 或 webkit');
 const database = new URL(process.env.DATABASE_URL || 'mysql://invalid/invalid');
 const port = Number(process.env.QAPORT || 3413);
 assert(Number.isInteger(port) && port > 1024 && port < 65536);
@@ -69,11 +71,18 @@ export async function targets() {
   }
 }
 const launch = () =>
-  chromium.launch({
-    headless: true,
-    executablePath: process.env.BROWSER_BIN || undefined,
-    args: ['--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-first-run'],
-  });
+  engine === 'webkit'
+    ? webkit.launch({ headless: true })
+    : chromium.launch({
+        headless: true,
+        executablePath: process.env.BROWSER_BIN || undefined,
+        args: [
+          '--disable-background-networking',
+          '--disable-component-update',
+          '--disable-sync',
+          '--no-first-run',
+        ],
+      });
 const scale = Number(process.env.UI_SCALE || 1);
 const textScale = Number(process.env.TEXT_SCALE || 1);
 assert(scale >= 0.75 && scale <= 2 && textScale >= 1 && textScale <= 2);
@@ -142,8 +151,11 @@ async function pageOf(browser, name = 'admin', width = 1440, height = 900, mobil
     await p.locator('button[type=submit]').click();
     await p.waitForURL((u) => !u.pathname.includes('/login'), { timeout: 35000 });
     await p.locator('.bos-main').waitFor({ timeout: 30000 });
+    // Let the login redirect finish its initial navigation preloads before the
+    // driver starts replacing documents. WebKit aborts them on immediate goto.
+    await p.waitForLoadState('networkidle', { timeout: 15000 });
     assert.equal(await p.locator('.mu-isolated').count(), 1, '服务未标记为隔离体验，请检查启动配置');
   }
   return { p, go, shot, errors, bad, requests, dialogs, context };
 }
-export { base, out, launch, pageOf, fs, path, scale, textScale };
+export { base, out, engine, launch, pageOf, fs, path, scale, textScale };

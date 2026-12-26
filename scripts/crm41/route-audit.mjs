@@ -1,4 +1,5 @@
-import { base, out, launch, pageOf, fs, path, scale, textScale, targets } from './browser.mjs';
+import { auditAccess } from './accessibility.mjs';
+import { base, out, engine, launch, pageOf, fs, path, scale, textScale, targets } from './browser.mjs';
 const { customer, conversation, product, order, quote, social, ad, ac } = await targets();
 const date = '?range=custom&startDate=2026-12-01&endDate=2026-12-20&accountId=' + ac;
 const room = '/messages?customer=' + customer + '&conversation=' + conversation;
@@ -102,7 +103,7 @@ async function run(b, role, w) {
   const { p, go, shot, errors, bad, requests, context } = d;
   for (const [id, url, redirect] of cases) {
     const special = ['not-found', 'offline'].includes(id);
-    const record = { role, width: w, scale, textScale, id, url: url.split('?')[0] },
+    const record = { engine, role, width: w, scale, textScale, id, url: url.split('?')[0] },
       start = Date.now();
     const reportIssue = (m) => {
       record.issues ??= [];
@@ -356,6 +357,10 @@ async function run(b, role, w) {
         reportIssue('旧会话参数丢失');
       if (redirect && role === 'admin' && (!p.url().includes('range=this_month') || !p.url().includes(redirect)))
         reportIssue('重定向参数或归属');
+      if (process.env.AXE_MODULE) {
+        record.accessibility = await auditAccess(p);
+        if (record.accessibility.violations.length) reportIssue('可访问性规则未通过');
+      }
       if (SNAP === 'all' || (SNAP === 'core' && core.has(id)) || record.issues)
         await shot(role + '-' + w + '-' + id);
       if (!special) {
@@ -426,7 +431,7 @@ await (async () => {
     console.log('checked', results.length, 'flagged', breaks.length);
     if (breaks.length) process.exitCode = 1;
   } finally {
-    // A closed Chrome child can leave the driver's close promise pending.
+    // A closed browser child can leave the driver's close promise pending.
     // Every page context and its assertions already finished in run().
     let timer;
     try {
@@ -434,9 +439,9 @@ await (async () => {
         b.close(),
         new Promise((resolve, reject) => {
           timer = setTimeout(() => {
-            if (b.isConnected()) reject(new Error('Chrome 未在 15 秒内断开连接'));
+            if (b.isConnected()) reject(new Error('浏览器未在 15 秒内断开连接'));
             else {
-              console.warn('Chrome 已断开，结束等待驱动清理');
+              console.warn('浏览器已断开，结束等待驱动清理');
               resolve();
             }
           }, 15000);
