@@ -52,16 +52,14 @@ async function run<T>(job:Job<T>,testRoute?:AiRoute):Promise<AiResult<T>>{
     if(stopped()||!providerKey(provider))throw aiError('STOPPED');
     sent=true;
     result=await transmit(provider,body,Math.min(timeoutMs,job.timeoutMs??timeoutMs));
-    if(result.status<200||result.status>=300)
-      throw aiError([401,403].includes(result.status)?'AUTH':result.status===429?'BUSY':'PROVIDER');
-    const value=JSON.parse(responseText(provider,result.data),(_k,v)=>typeof v==='string'?restore(v):v);
+    const value=JSON.parse(responseText(provider,result.data,result.status),(_k,v)=>typeof v==='string'?restore(v):v);
     data=parse(value);
   }catch(e){
     const failure=e instanceof HttpError?(e.details as {code?:ErrorCode})?.code:null;
     code=failure&&Object.hasOwn(errors,failure)?failure:result?'FORMAT':!sent?'STOPPED':
       e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'TIMEOUT':'NETWORK';
   }
-  const raw=result?.data.model;
+  const raw=code?undefined:result?.data.model;
   const actualModel=typeof raw==='string' && /^[a-z0-9.-]{1,96}$/i.test(raw) && (raw===model||raw.startsWith(model+'-'))?raw:undefined;
   await settle(row,{durationMs:Date.now()-start,actualModel,usage:result?.data.usage,ref:result?.ref,code,unsent:!sent});
   if(code)throw aiError(code);
