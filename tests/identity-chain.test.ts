@@ -1,3 +1,4 @@
+import {registerWa} from './support/wa-integration';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -47,7 +48,8 @@ test('AI rechecks current stage and ownership after the model request before per
   }
 });
 
-test('A–F: lead → contact → conversation → real quote/order → immutable ad + retryable feedback',async()=>{
+test('A–F: lead → contact → conversation → real quote/order → immutable ad + retryable feedback',async(t)=>{
+  await registerWa(t,'identity-test-account');
   const admin=await db.user.findUniqueOrThrow({where:{email:'admin@example.com'}});
   const actor={id:admin.id,name:admin.name,email:admin.email,role:admin.role};
   const marker=randomUUID();const phone='+971507123456';const ids:string[]=[];const leadIds=[`${marker}-1`,`${marker}-2`,`${marker}-expired`,`${marker}-ambiguous`];
@@ -184,9 +186,10 @@ test('repeat forms keep distinct phone and WhatsApp aliases; Lead and Contacted 
   }
 });
 
-test('manual lead claim retains the submitted phone alias; provider accounts and bad phones cannot corrupt another conversation',async()=>{
+test('manual lead claim retains the submitted phone alias; provider accounts and bad phones cannot corrupt another conversation',async(t)=>{
   const admin=await db.user.findUniqueOrThrow({where:{email:'admin@example.com'}});const marker=randomUUID();let customerId='';
   const account=`scope-${marker}`,otherAccount=`other-${marker}`,leadKey=`meta:claim-${marker}`;
+  await registerWa(t,account,otherAccount);
   try{
     const c=await saveCustomer({name:'Claim alias buyer',ownerId:admin.id,email:`claim-${marker}@example.test`},admin);customerId=c.id;
     await db.customerLeadAttribution.create({data:{leadKey,source:'WEBHOOK',phoneRaw:'0044 20 7946 0020',phoneE164:'+442079460020',status:'UNMATCHED'}});

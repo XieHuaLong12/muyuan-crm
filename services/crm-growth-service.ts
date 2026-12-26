@@ -1,9 +1,11 @@
+import {allowedUnmatched,revokedWaMessages} from './wa-visibility';
+import {recheckWaReceipt,reviewReason} from './webhook-receipt-service';
 import {socialEvidence} from './crm-touch-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { type Actor,requireAdmin,scope,HttpError } from '@/lib/auth';
-import { metaLeadKey } from '@/lib/contact-identity';
+import { identityKey,metaLeadKey } from '@/lib/contact-identity';
 import { manualEntry,sourceQuality,type SourceRecord } from '@/lib/crm-source';
 import { feedbackStates,intakeGroups,intakeChannels,type IntakeChannel,type IntakeGroup } from '@/lib/crm-intake';
 import { needsHuman,retryPendingMetaLeads } from './meta-lead-service';
@@ -16,7 +18,7 @@ import { retryTransaction } from '@/lib/transaction-retry';
 import { lockIdentity } from './contact-identity-service';
 
 const id=z.string().trim().min(1).max(191);
-const key=z.enum(['form','wa','source','review','replay']);
+const key=z.enum(['form','wa','source','review','replay','callback']);
 const query=z.object({
   group:z.enum(Object.keys(intakeGroups) as [IntakeGroup,...IntakeGroup[]]).default('all'),
   channel:z.enum(Object.keys(intakeChannels) as [IntakeChannel,...IntakeChannel[]]).default('all'),
@@ -42,7 +44,7 @@ const reason:Record<string,string>={NO_MATCH:'没有可信广告证据或唯一�
 // A UNION of ids only. Chat text, raw callbacks and feedback payloads never enter the
 // index. The primary event and an actual replay are different observations of ONE inquiry.
 // Unresolved ad chats live in the WhatsApp review queue until identity is verified.
-const index=Prisma.sql`
+const intakeIndex=(excluded:string[])=>Prisma.sql`
   SELECT 'form' AS kind, e.id, 'form' AS channel, e.createdAt AS at,
     CASE WHEN e.error LIKE ${'%'+SOURCE_REVIEW+'%'} THEN 'pending'
       WHEN e.status='CREATED' THEN 'created' WHEN e.status='LINKED' THEN 'linked'
@@ -56,11 +58,22 @@ const index=Prisma.sql`
       WHEN w.reason='CROSS_SOURCE_DUPLICATE' THEN 'duplicate' WHEN w.status='IMPORTED' THEN 'linked'
       WHEN w.status='PENDING' THEN 'pending' ELSE 'failed' END
     FROM WhatsAppUnmatchedMessage w LEFT JOIN Customer c ON c.id=w.customerId WHERE c.deletedAt IS NULL
+      AND NOT EXISTS(SELECT 1 FROM InboxBusinessPolicy rp WHERE rp.mode='REVOKED'
+        AND rp.provider=w.provider AND rp.accountId=COALESCE(w.providerAccountId,w.accountPhone))
+      AND NOT EXISTS(SELECT 1 FROM WhatsAppConversation v JOIN WhatsAppContact a ON v.contactId=a.id
+        JOIN InboxBusinessPolicy p ON p.provider=a.provider AND p.accountId=a.accountId
+        WHERE v.id=w.canonicalConversationId AND p.mode='REVOKED')
+  UNION ALL
+  SELECT 'callback',j.id,'wa',j.startedAt,'pending' FROM SyncJob j
+    WHERE j.jobType='WEBHOOK_INBOX' AND j.provider IN ('WHATSAPP','GUPSHUP') AND j.status='REVIEW'
+      AND NOT EXISTS(SELECT 1 FROM InboxBusinessPolicy rp WHERE rp.mode='REVOKED'
+        AND JSON_CONTAINS(JSON_EXTRACT(j.detail,'$.accountKeys'),JSON_QUOTE(rp.key))=1)
   UNION ALL
   SELECT 'source', l.id, CASE WHEN l.source='CSV' THEN 'csv' WHEN l.source='CTWA' THEN 'wa' ELSE 'manual' END,l.createdAt,
     CASE WHEN l.matchMethod='CREATED' THEN 'created' WHEN l.customerId IS NULL THEN 'pending' ELSE 'linked' END
     FROM CustomerLeadAttribution l LEFT JOIN Customer c ON c.id=l.customerId
     WHERE c.deletedAt IS NULL AND (l.source IN ('CSV','MANUAL') OR (l.source='CTWA' AND l.customerId IS NOT NULL AND l.matchMethod<>'MANUAL'))
+    ${excluded.length?Prisma.sql`AND l.leadKey NOT IN (${Prisma.join(excluded)})`:Prisma.empty}
   UNION ALL
   SELECT 'replay', a.id,'form',a.createdAt,'duplicate'
     FROM IdentityAudit a LEFT JOIN Customer c ON c.id=a.toCustomerId WHERE a.entityType='META_REPLAY' AND c.deletedAt IS NULL
@@ -74,21 +87,32 @@ export async function growthLedger(user:Actor,input:unknown){
   const channel=q.channel==='all'?Prisma.empty:Prisma.sql` AND channel=${q.channel}`;
   const group=q.group==='all'?Prisma.empty:Prisma.sql` AND bucket=${q.group}`;
   const evidence=await socialEvidence(user);
+  const revoked=await revokedWaMessages();
+  const muted=revoked?await db.whatsAppMessage.findMany({
+    where:{AND:[revoked],direction:'INBOUND',sourceMessageId:{not:null},customer:{leadAttributions:{some:{source:'CTWA'}}}},
+    select:{source:true,providerAccountId:true,sourceMessageId:true},
+  }):[];
+  const excluded=muted.flatMap(m=>m.providerAccountId&&m.sourceMessageId?
+    ['ctwa:'+identityKey(m.source,m.providerAccountId,m.sourceMessageId)]:[]);
+  const index=intakeIndex(excluded);
+  const leadsAllowed:Prisma.CustomerLeadAttributionWhereInput={AND:[evidence.leads,...(excluded.length?[{leadKey:{notIn:excluded}}]:[])]};
   const [counts,events,known,channels]=await Promise.all([
     db.$queryRaw<{bucket:Exclude<IntakeGroup,'all'>;total:bigint}[]>`
       SELECT bucket,COUNT(*) AS total FROM (${index}) s WHERE 1=1 ${channel} GROUP BY bucket`,
     db.$queryRaw<Indexed[]>`
       SELECT * FROM (${index}) s WHERE 1=1 ${channel} ${group} ORDER BY at DESC,kind,id DESC LIMIT ${PAGE} OFFSET ${(q.page-1)*PAGE}`,
-    db.customerLeadAttribution.groupBy({by:['status','source','confidence'],where:{customer:scope(user),adId:{not:null},AND:[evidence.leads]},_count:{_all:true}}),
+    db.customerLeadAttribution.groupBy({by:['status','source','confidence'],where:{customer:scope(user),adId:{not:null},...leadsAllowed},_count:{_all:true}}),
     socialHealth(user),
   ]);
   const ids=(name:Indexed['kind'])=>events.filter(e=>e.kind===name).map(e=>e.id);
-  const [forms,chats,replays,reviews,recentSync,manualCount,unknownCount]=await Promise.all([
+  const [callbacks,forms,chats,replays,reviews,recentSync,manualCount,unknownCount]=await Promise.all([
+    db.syncJob.findMany({where:{id:{in:ids('callback')},jobType:'WEBHOOK_INBOX',status:'REVIEW'},
+      select:{id:true,provider:true,error:true,completedAt:true}}),
     db.metaLeadEvent.findMany({where:{id:{in:ids('form')}},select:{
       id:true,leadgenId:true,formId:true,pageId:true,adId:true,campaignId:true,customer,status:true,error:true,
       receivedVia:true,metaCreatedAt:true,attempts:true,
     }}),
-    db.whatsAppUnmatchedMessage.findMany({where:{id:{in:ids('wa')}},select:{
+    db.whatsAppUnmatchedMessage.findMany({where:{...await allowedUnmatched(),id:{in:ids('wa')}},select:{
       id:true,provider:true,providerAccountId:true,status:true,customerId:true,peerPhone:true,peerName:true,reason:true,
       content:true,direction:true,sentAt:true,updatedAt:true,
     }}),
@@ -96,10 +120,10 @@ export async function growthLedger(user:Actor,input:unknown){
     db.crmReview.findMany({where:{id:{in:ids('review')}},select:{id:true,reason:true,status:true}}),
     db.syncJob.findFirst({where:{provider:'META',jobType:{in:['LEAD_POLL','LEAD_RETRY']}},orderBy:{startedAt:'desc'},select:{status:true,startedAt:true}}),
     db.customerLeadAttribution.count({where:{customer:scope(user),source:'MANUAL',status:'MANUAL',NOT:{platform:'未知来源'}}}),
-    db.customerLeadAttribution.count({where:{customer:scope(user),adId:null,AND:[evidence.leads],OR:[{source:{not:'MANUAL'}},{platform:'未知来源'}]}}),
+    db.customerLeadAttribution.count({where:{customer:scope(user),adId:null,...leadsAllowed,OR:[{source:{not:'MANUAL'}},{platform:'未知来源'}]}}),
   ]);
   const leads=await db.customerLeadAttribution.findMany({
-    where:{OR:[{id:{in:ids('source')}},{leadKey:{in:forms.map(f=>metaLeadKey(f.leadgenId))}}]},
+    where:{...leadsAllowed,OR:[{id:{in:ids('source')}},{leadKey:{in:forms.map(f=>metaLeadKey(f.leadgenId))}}]},
     select:{id:true,leadKey:true,customer:true,customerId:true,status:true,confidence:true,occurredAt:true,
       matchMethod:true,source:true,platform:true,accountId:true,campaignName:true,campaignId:true,adsetName:true,adsetId:true,adId:true,adName:true,
       formId:true,formName:true,updatedAt:true,answers:true},
@@ -108,6 +132,14 @@ export async function growthLedger(user:Actor,input:unknown){
     select:{id:true,eventKey:true,ordinal:true,customerId:true}});
   const rows:LedgerRow[]=[];
   for(const evt of events){
+    if(evt.kind==='callback'){
+      const job=callbacks.find(j=>j.id===evt.id);
+      if(job)rows.push({...evt,at:evt.at.toISOString(),status:'REVIEW',label:job.provider==='GUPSHUP'?'Gupshup 接收账号':'WhatsApp 接收账号',
+        reason:reviewReason(job.error),preview:'仅按到达时的接收身份重核，不能改投其他业务号',
+        customerId:null,customerName:'',reference:'',adId:null,accountId:null,manual:null,quality:null,fields:[],canRetry:false,
+        claimKey:null,revision:job.completedAt?.toISOString()??null,submissionId:null});
+      continue;
+    }
     const form=forms.find(f=>evt.kind==='form'&&f.id===evt.id);
     const chat=chats.find(m=>evt.kind==='wa'&&m.id===evt.id);
     const replay=replays.find(a=>evt.kind==='replay'&&a.id===evt.id);
@@ -164,13 +196,13 @@ export async function intakePreview(user:Actor,input:unknown){
   requireAdmin(user);
   const v=check.parse(input);
   if(v.kind!=='wa')throw new HttpError(400,'当前事件不是 WhatsApp 会话');
-  const item=await db.whatsAppUnmatchedMessage.findUnique({where:{id:v.id}});
+  const item=await db.whatsAppUnmatchedMessage.findFirst({where:{...await allowedUnmatched(),id:v.id}});
   if(!item||item.status!=='PENDING')throw new HttpError(409,'待核对会话已更新');
   if(!['gupshup','cloud_api'].includes(item.provider))throw new HttpError(400,'本地桥接消息请从数据质量页处理');
   const ref=item.canonicalConversationId?'thread:'+item.canonicalConversationId:item.peerPhone||item.conversationId;
   const [matches,items]=await Promise.all([
     linkCandidates(user,{key:ref,q:v.q}),
-    db.whatsAppUnmatchedMessage.findMany({where:{status:'PENDING',provider:{in:['gupshup','cloud_api']},
+    db.whatsAppUnmatchedMessage.findMany({where:{...await allowedUnmatched(),status:'PENDING',provider:{in:['gupshup','cloud_api']},
       ...(item.canonicalConversationId?{canonicalConversationId:item.canonicalConversationId}:{OR:[{peerPhone:ref},{conversationId:ref}]})},
       select:{id:true,provider:true,providerAccountId:true,conversationId:true,updatedAt:true},take:201}),
   ]);
@@ -181,6 +213,7 @@ export async function intakePreview(user:Actor,input:unknown){
 export type IntakePreview=Awaited<ReturnType<typeof intakePreview>>;
 const edit=z.discriminatedUnion('action',[
   z.object({action:z.literal('retry'),id}),
+  z.object({action:z.literal('recheck'),id,version:z.string().datetime()}),
   z.object({action:z.literal('claim'),customerId:id,leadKey:id,reason:z.string().trim().min(2).max(500)}),
   z.object({action:z.literal('restore'),id,version:z.string().datetime(),reason:z.string().trim().min(2).max(300)}),
   ...(['link','create','ignore'] as const).map(action=>z.object({action:z.literal(action),id,customerId:id.optional(),
@@ -189,6 +222,7 @@ const edit=z.discriminatedUnion('action',[
 export async function handleIntake(user:Actor,input:unknown){
   requireAdmin(user);
   const v=edit.parse(input);
+  if(v.action==='recheck')return recheckWaReceipt(user,v.id,v.version);
   if(v.action==='retry'){
     const result=await retryPendingMetaLeads({eventId:v.id,limit:1},user);
     if(result.status==='NOT_CONNECTED')throw new HttpError(409,'缺少表单读取授权，未进行重试');
@@ -207,7 +241,7 @@ export async function handleIntake(user:Actor,input:unknown){
   if(v.action==='restore'){
     return retryTransaction(()=>db.$transaction(async tx=>{
       await lockIdentity(tx);
-      const row=await tx.whatsAppUnmatchedMessage.findFirst({where:{id:v.id,updatedAt:new Date(v.version),
+      const row=await tx.whatsAppUnmatchedMessage.findFirst({where:{...await allowedUnmatched(tx),id:v.id,updatedAt:new Date(v.version),
         status:{in:['IGNORED','REJECTED']},customerId:null}});
       if(!row)throw new HttpError(409,'该消息已处理或状态已变更');
       await tx.whatsAppUnmatchedMessage.update({where:{id:v.id},data:{status:'PENDING'}});
@@ -217,7 +251,7 @@ export async function handleIntake(user:Actor,input:unknown){
     }));
   }
   if(v.action==='link'&&!v.customerId)throw new HttpError(400,'请选择要关联的客户');
-  const item=await db.whatsAppUnmatchedMessage.findFirst({where:{id:v.id,status:'PENDING'}});
+  const item=await db.whatsAppUnmatchedMessage.findFirst({where:{...await allowedUnmatched(),id:v.id,status:'PENDING'}});
   if(!item||!v.expected.some(x=>x.id===v.id))throw new HttpError(409,'请重新预览当前会话');
   const ref=item.canonicalConversationId?'thread:'+item.canonicalConversationId:item.peerPhone||item.conversationId;
   const result=await linkUnmatchedNumber(user,{action:v.action,key:ref,customerId:v.customerId,expected:v.expected});

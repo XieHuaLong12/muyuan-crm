@@ -1,3 +1,4 @@
+import {registerWa} from './support/wa-integration';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -35,6 +36,7 @@ const cloud = (p: string, id: string, referral?: object, account = 'qa', at = Da
   ],
 });
 test('T03 Cloud 无广告证据待确认，广告凭据唯一建档', async (t) => {
+  await registerWa(t,'qa');
   const p = phone(),
     ad = phone(),
     marker = randomUUID();
@@ -133,6 +135,7 @@ async function fixture(t: TestContext) {
   return { user, c, act, p };
 }
 test('T01 T02 concurrent webhooks, three touches and replayed lead', async (t) => {
+  await registerWa(t,'qa');
   const p = phone(),
     id = marker(),
     formId = id + 'f',
@@ -208,6 +211,10 @@ test('T01 T02 concurrent webhooks, three touches and replayed lead', async (t) =
   assert.equal(new Set(subs.map((s) => s.raw)).size, 2);
 });
 test('T03 T04 queue, concurrent claim, reject and replay', async (t) => {
+  await registerWa(t,'qa');
+  const previousSource=process.env.GUPSHUP_SOURCE_NUMBER;
+  process.env.GUPSHUP_SOURCE_NUMBER='+19195550101';
+  t.after(()=>{if(previousSource)process.env.GUPSHUP_SOURCE_NUMBER=previousSource;else delete process.env.GUPSHUP_SOURCE_NUMBER;});
   const { user, c, p } = await fixture(t),
     id = marker(),
     n = phone();
@@ -281,6 +288,7 @@ test('T05 enrichment preserves manual clear and nonempty values', async (t) => {
   assert.equal(await db.crmConflict.count({ where: { customerId: c.id } }), 2);
 });
 test('T06 T15 T16 manual contact, correction, reschedule, stale rows and note', async (t) => {
+  await registerWa(t,'qa');
   const { c, user, p, act } = await fixture(t);
   const ok = async (v: unknown) => {
     const r = await act(v);
@@ -310,6 +318,7 @@ test('T06 T15 T16 manual contact, correction, reschedule, stale rows and note', 
   assert.equal(stale.results[0].ok, false);
 });
 test('T08 T09 T10 T11 T12 bound outbound covers only its conversation and pre-send batch', async (t) => {
+  await registerWa(t,'qa','other');
   const { user, c, p } = await fixture(t);
   const id = c.id,
     now = Date.now(),
@@ -847,6 +856,7 @@ test('T14 deterministic in-app warnings and resolution without push', async (t) 
   assert.equal((await open()).length, 0);
 });
 test('T07 T13 message evidence, disabled automation, repeated and unknown sends', async (t) => {
+  await registerWa(t,'qa');
   const { user, c, p } = await fixture(t);
   await ingestWhatsAppWebhook(cloud(p, marker()));
   const room = await db.crmInbound.findFirstOrThrow({ where: { customerId: c.id } });

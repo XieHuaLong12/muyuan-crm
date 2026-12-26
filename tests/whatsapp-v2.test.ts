@@ -63,6 +63,8 @@ test('WhatsApp V2 integration: ingestion, Meta sends, receipts, scoped history a
   const previousIntegration = await db.whatsAppIntegration.findUnique({ where: { id: 'primary' } });
   try {
     process.env.AUTH_SECRET = 'meta-send-test-secret';
+    process.env.GUPSHUP_SOURCE_NUMBER = '+19195550512';
+    process.env.GUPSHUP_APP_NAME = 'TestApp';
     process.env.META_GRAPH_VERSION = 'v26.0';
     process.env.DEEPSEEK_API_KEY = 'test-ai';
     await db.whatsAppIntegration.upsert({
@@ -171,9 +173,12 @@ test('WhatsApp V2 integration: ingestion, Meta sends, receipts, scoped history a
     await assert.rejects(sendWhatsAppMessage({ customerId, conversationId, content: 'Expired', requestId: randomUUID() }, actor), /24 小时/);
     for (let i = 0; i < 52; i++) await db.whatsAppMessage.create({ data: { customerId, conversationId,source:'cloud_api',providerAccountId:'333333', waMessageId: randomUUID(), direction: 'INBOUND',
       content: `Message ${i} FOB price`, sentAt: new Date(Date.now() + i), raw: '{}' } });
-    const page1 = await listWhatsAppMessages(customerId, actor);
+    await assert.rejects(listWhatsAppMessages(customerId,actor),/指定会话/);
+    const page1 = await listWhatsAppMessages(customerId, actor,undefined,conversationId);
     assert.equal(page1.messages.length, 50); assert.ok(page1.nextCursor); assert.equal(page1.configured, true);
-    const page2 = await listWhatsAppMessages(customerId, actor, page1.nextCursor!);
+    const page2 = await listWhatsAppMessages(customerId, actor, page1.nextCursor!,conversationId);
+    assert.equal(page1.conversationId,conversationId);
+    assert.equal(page2.conversationId,conversationId);
     assert.ok(page2.messages.length > 0);
     assert.ok(!page2.messages.some(m => page1.messages.some(n => n.id === m.id)));
 
@@ -243,7 +248,7 @@ test('WhatsApp V2 integration: ingestion, Meta sends, receipts, scoped history a
     await assert.rejects(translateForCustomer(actor, { customerId, conversationId, text: '你好' }), (error: { status?: number }) => error.status === 503);
     process.env.DEEPSEEK_API_KEY = deepSeekKey;
   } finally {
-    for (const key of ['AUTH_SECRET', 'META_GRAPH_VERSION', 'GUPSHUP_API_KEY', 'GUPSHUP_SOURCE', 'GUPSHUP_APP_NAME', 'DEEPSEEK_API_KEY']) {
+    for (const key of ['AUTH_SECRET', 'META_GRAPH_VERSION', 'GUPSHUP_API_KEY', 'GUPSHUP_SOURCE', 'GUPSHUP_SOURCE_NUMBER', 'GUPSHUP_APP_NAME', 'DEEPSEEK_API_KEY']) {
       if (environment[key] === undefined) delete process.env[key]; else process.env[key] = environment[key];
     }
     if (previousIntegration) {

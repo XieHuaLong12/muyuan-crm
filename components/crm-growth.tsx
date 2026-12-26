@@ -159,13 +159,15 @@ function EventDialog({row:r,tz,onClose,done,onImport}:{row:Row;tz:string;onClose
       {(candidate||r.claimKey)&&<CustomerSearch onChoose={(id,name)=>{choose({id,name});ask(undefined);}}/>}
       {(r.claimKey||restoring)&&<label>核对依据或原因<textarea required maxLength={300} value={reason} onChange={e=>explain(e.target.value)}/></label>}
       {error&&<p role="alert">{error}</p>}
-      {r.bucket==='pending'&&<Link href="/analytics/data-quality">查看身份冲突与原始线索 ↗</Link>}
+      {r.kind==='callback'&&<Link href="/settings/channels">核对原接收账号的授权 ↗</Link>}
+      {r.bucket==='pending'&&r.kind!=='callback'&&<Link href="/analytics/data-quality">查看身份冲突与原始线索 ↗</Link>}
       {!confirm?<div className="sales-intake-bar">
         {target&&<button disabled={!!r.claimKey&&reason.trim().length<2}
           onClick={()=>ask({action:r.claimKey?'claim':'link',label:'关联到 '+target.name})}>关联到 {target.name}</button>}
         {candidate?.canCreate&&<button onClick={()=>ask({action:'create',label:'根据已核实号码建立新档案'})}>新建档案</button>}
         {candidate&&<button onClick={()=>ask({action:'ignore',label:'忽略上述消息，不建档'})}>忽略</button>}
         {restoring&&<button disabled={reason.trim().length<2} onClick={()=>ask({action:'restore',label:'将这一条消息恢复为待确认'})}>恢复待确认</button>}
+        {r.kind==='callback'&&r.revision&&<button onClick={()=>ask({action:'recheck',label:'仅按到达时的接收账号重新核对这条本地记录'})}>重新核对接收账号</button>}
         {r.canRetry&&<button onClick={()=>ask({action:'retry',label:'请求 Meta 再次读取这一条表单事件'})}>重试此事件</button>}
       </div>:<div className="sales-intake-bar">
         <strong>{confirm.label}？</strong>

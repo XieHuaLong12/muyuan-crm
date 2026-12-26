@@ -1,3 +1,4 @@
+import {authorizeTestNumbers} from './wa-integration';
 import {db} from '../../lib/db';
 import {businessKey} from '../../services/wa-business-service';
 import {ingestWhatsAppWebhook} from '../../services/whatsapp-webhook-service';
@@ -15,10 +16,11 @@ export function isolatedInbox(){
 export async function acceptWaTest(input:{phone:string;account:string;id:string;text:string;at:number}){
   isolatedInbox();
   const {id,phone,account,text,at}=input;
-  return ingestWhatsAppWebhook({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{
+  const fixture=await authorizeTestNumbers(account);
+  try{return await ingestWhatsAppWebhook({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{
     metadata:{phone_number_id:account},
     messages:[{id,from:phone.slice(1),type:'text',text:{body:text},timestamp:String(Math.floor(at/1000))}],
-  }}]}]});
+  }}]}]});}finally{await fixture.cleanup();}
 }
 
 export async function seedInboxFixture(tag:string,phone:string){

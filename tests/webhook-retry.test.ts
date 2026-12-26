@@ -1,3 +1,4 @@
+import {registerWa} from './support/wa-integration';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -17,7 +18,8 @@ async function buyer(tag: string) {
   return { customer, digits };
 }
 
-test('a customer message waits while the customer record is busy, instead of being lost', async () => {
+test('a customer message waits while the customer record is busy, instead of being lost', async (t) => {
+  await registerWa(t,'retry-test-number');
   const tag = randomUUID().slice(0, 8);
   const { customer, digits } = await buyer(tag);
   let release!: () => void, locked!: () => void;
@@ -43,7 +45,8 @@ test('a customer message waits while the customer record is busy, instead of bei
   }
 });
 
-test('webhooks that failed or stalled are processed again, at most five times, once per run', async () => {
+test('webhooks that failed or stalled are processed again, at most five times, once per run', async (t) => {
+  await registerWa(t,'retry-test-number');
   const tag = randomUUID().slice(0, 8);
   const { customer, digits } = await buyer(tag);
   const minutes = (n: number) => new Date(Date.now() - n * 60_000);
