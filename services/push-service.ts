@@ -1,7 +1,7 @@
 import webpush from 'web-push';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { Actor } from '@/lib/auth';
+import { Actor, HttpError } from '@/lib/auth';
 import { openSecret, sealSecret } from '@/lib/secret';
 
 /**
@@ -34,6 +34,7 @@ async function vapidKeys() {
 }
 
 export async function pushPublicKey() {
+  if (process.env.CRM_BLOCK_EXTERNAL === '1') throw new HttpError(409, '隔离体验已关闭系统推送');
   return { publicKey: (await vapidKeys()).publicKey };
 }
 
@@ -48,6 +49,7 @@ const subscriptionInput = z.object({
 /** Saves this device for the signed-in user; a device that was another user's moves to whoever signs in now. */
 export async function savePushSubscription(user: Actor, input: unknown, userAgent = '') {
   const v = subscriptionInput.parse(input);
+  if (process.env.CRM_BLOCK_EXTERNAL === '1') throw new HttpError(409, '隔离体验已关闭系统推送');
   const data = { userId: user.id, p256dh: v.keys.p256dh, auth: v.keys.auth, userAgent: userAgent.slice(0, 255), failures: 0 };
   await db.pushSubscription.upsert({ where: { endpoint: v.endpoint }, create: { endpoint: v.endpoint, ...data }, update: data });
   return { saved: true };
@@ -62,13 +64,32 @@ export async function removePushSubscription(user: Actor, input: unknown) {
 
 export type PushMessage = { title: string; body: string; href: string; tag: string; urgent: boolean };
 
+/** Internal dispatch constraints never enter the Web Push payload. */
+export type PushAudience = { kind: 'admin' } | { kind: 'owner'; customerIds: string[] };
+
 /**
  * Sends to every device of these users. Devices the push service reports as gone are deleted; errors never throw.
  * `ttlSeconds`: how long the push service keeps it for a phone that is off (an hour by default: alerts are urgent).
  */
-export async function sendPush(userIds: string[], message: PushMessage, ttlSeconds = 3600) {
-  const devices = userIds.length ? await db.pushSubscription.findMany({ where: { userId: { in: [...new Set(userIds)] } } }) : [];
-  if (!devices.length) return { sent: 0, failed: 0 };
+export async function sendPush(userIds: string[], message: PushMessage, ttlSeconds = 3600, audience?: PushAudience) {
+  const none = { sent: 0, failed: 0 };
+  if (!userIds.length || process.env.CRM_BLOCK_EXTERNAL === '1') return none;
+  if (audience?.kind === 'owner' && !audience.customerIds.length) return none;
+  // A push may sit in the queue during reassignment, deactivation or a role change.
+  // Check the whole batch against the live owner relationship, not the event snapshot.
+  const where = {
+    userId: { in: [...new Set(userIds)] },
+    user: {
+      isActive: true,
+      role: audience?.kind === 'admin' ? 'ADMIN' : undefined,
+      AND: audience?.kind === 'owner'
+        ? [...new Set(audience.customerIds)].map(id => ({
+            customers: { some: { id, deletedAt: null, pendingAssignment: false } },
+          }))
+        : undefined,
+    },
+  };
+  if (!(await db.pushSubscription.findFirst({ where, select: { id: true } }))) return none;
   const keys = await vapidKeys();
   const admin = await db.user.findFirst({ where: { role: 'ADMIN', isActive: true }, orderBy: { createdAt: 'asc' }, select: { email: true } });
   const options = {
@@ -77,18 +98,22 @@ export async function sendPush(userIds: string[], message: PushMessage, ttlSecon
     TTL: ttlSeconds, urgency: message.urgent || ttlSeconds <= 3600 ? 'high' as const : 'normal' as const, timeout: 10_000,
   };
   const payload = JSON.stringify({ ...message, at: new Date().toISOString() });
+  // Resolve the devices only after asynchronous key setup. An endpoint may also
+  // be taken over by the next user signing into a shared browser during a send.
+  const devices = await db.pushSubscription.findMany({ where });
   let sent = 0, failed = 0;
   await Promise.all(devices.map(async device => {
+    const bound = { id: device.id, userId: device.userId, p256dh: device.p256dh, auth: device.auth };
     try {
       await webpush.sendNotification({ endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } }, payload, options);
       sent++;
-      await db.pushSubscription.update({ where: { id: device.id }, data: { lastSuccessAt: new Date(), failures: 0 } });
+      await db.pushSubscription.updateMany({ where: bound, data: { lastSuccessAt: new Date(), failures: 0 } });
     } catch (error) {
       failed++;
       const status = (error as { statusCode?: number }).statusCode;
       // 404 / 410: the user uninstalled the app or revoked permission. Ten failures in a row: give up on the device.
-      if (status === 404 || status === 410 || device.failures >= 9) await db.pushSubscription.deleteMany({ where: { id: device.id } });
-      else await db.pushSubscription.update({ where: { id: device.id }, data: { failures: { increment: 1 } } });
+      if (status === 404 || status === 410 || device.failures >= 9) await db.pushSubscription.deleteMany({ where: bound });
+      else await db.pushSubscription.updateMany({ where: bound, data: { failures: { increment: 1 } } });
       console.warn('[push] delivery failed', { status: status ?? 'network' });
     }
   }));

@@ -260,7 +260,7 @@ export async function deliverDailyBrief(now = new Date(), options: { timeoutMs?:
   if (!await claimOnce(`${briefKey(date)}:pushed`, date, timezone)) return { brief: true, pushed: 0 };
   const firstRisk = brief.text.risks[0] ?? brief.links[0]?.label;
   const { sent } = await sendPush(await admins(), { title: `今日简报 · ${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`,
-    body: [brief.text.headline, firstRisk].filter(Boolean).join('\n'), href: '/command-center#brief', tag: `brief:${date}`, urgent: false }, 12 * 3600);
+    body: [brief.text.headline, firstRisk].filter(Boolean).join('\n'), href: '/command-center#brief', tag: `brief:${date}`, urgent: false }, 12 * 3600, { kind: 'admin' });
   return { brief: true, pushed: sent };
 }
 
@@ -289,17 +289,17 @@ export async function checkAnomalies(now = new Date()) {
       // More than three at once (e.g. the first run after release) is one push, not a burst.
       if (leads.length > 3) {
         pushed += (await sendPush([owner], { title: `${leads.length} 位 A/B 线索首联已超时`, body: leads.slice(0, 3).map(c => c.name).join('、') + ' 等，请马上联系',
-          href: '/sales?queue=new', tag: `overdue-mine:${date}`, urgent: true })).sent;
+          href: '/sales?queue=new', tag: `overdue-mine:${date}`, urgent: true }, 3600, { kind: 'owner', customerIds: leads.map(c => c.id) })).sent;
         continue;
       }
       for (const c of leads) {
         pushed += (await sendPush([owner], { title: `${c.leadGrade} 级线索首联已超时`, body: [c.name, c.country, `超时 ${late(c)}，请马上联系`].filter(Boolean).join(' · '),
-          href: `/customers/${c.id}`, tag: `overdue:${c.id}`, urgent: true })).sent;
+          href: `/customers/${c.id}`, tag: `overdue:${c.id}`, urgent: true }, 3600, { kind: 'owner', customerIds: [c.id] })).sent;
       }
     }
     const others = bosses.filter(id => !overdue.every(c => c.ownerId === id));
     pushed += (await sendPush(others, { title: `${overdue.length} 位 A/B 线索首联超时`, urgent: true, href: '/sales?queue=new', tag: `overdue-batch:${date}`,
-      body: overdue.slice(0, 3).map(c => `${c.name}（${c.owner.name}，超时 ${late(c)}）`).join('、') + (overdue.length > 3 ? ' 等' : '') })).sent;
+      body: overdue.slice(0, 3).map(c => `${c.name}（${c.owner.name}，超时 ${late(c)}）`).join('、') + (overdue.length > 3 ? ' 等' : '') }, 3600, { kind: 'admin' })).sent;
   }
 
   // Lead drop: from 14:00, today's leads so far against the same hours of the previous seven days.
@@ -316,7 +316,7 @@ export async function checkAnomalies(now = new Date()) {
       leadDrop = true;
       const hour = String(hourIn(now, timezone)).padStart(2, '0');
       pushed += (await sendPush(bosses, { title: '今天的线索明显偏少', urgent: false, href: '/growth/intake', tag: `lead-drop:${date}`,
-        body: `截至 ${hour}:00 收到 ${today} 条，过去 7 天同一时段平均 ${Math.round(average * 10) / 10} 条。请检查广告是否在投放、表单接入是否正常。` })).sent;
+        body: `截至 ${hour}:00 收到 ${today} 条，过去 7 天同一时段平均 ${Math.round(average * 10) / 10} 条。请检查广告是否在投放、表单接入是否正常。` }, 3600, { kind: 'admin' })).sent;
     }
   }
   return { overdue: overdue.length, leadDrop, pushed };

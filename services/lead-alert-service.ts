@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { AD_LEAD_FRESH_HOURS, sources } from '@/lib/constants';
 import { ringFor } from '@/lib/lead-grade';
 import { gradeLead } from './lead-grade-service';
-import { sendPush, type PushMessage } from './push-service';
+import { sendPush, type PushAudience, type PushMessage } from './push-service';
 
 type Tx = Prisma.TransactionClient;
 export type LeadAlertKind = 'NEW' | 'ASSIGNED' | 'REPEAT';
@@ -44,46 +44,47 @@ export async function deliverLeadAlerts(options: { gradeTimeoutMs?: number } = {
 
   const customers = new Map((await db.customer.findMany({
     where: { id: { in: [...new Set(claimed.map(a => a.customerId))] }, deletedAt: null },
-    select: { id: true, name: true, country: true, source: true, productInterest: true, leadGrade: true, leadGradeReason: true, pendingAssignment: true, inquiryAt: true, createdAt: true, firstContactDueAt: true, assignedAt: true },
+    select: { id: true, name: true, country: true, source: true, productInterest: true, leadGrade: true, leadGradeReason: true, ownerId: true, pendingAssignment: true, inquiryAt: true, createdAt: true, firstContactDueAt: true, assignedAt: true },
   })).map(c => [c.id, c]));
   const admins = (await db.user.findMany({ where: { role: 'ADMIN', isActive: true }, select: { id: true } })).map(u => u.id);
   const fresh = (at: Date) => Date.now() - at.getTime() < AD_LEAD_FRESH_HOURS * 3600_000;
 
-  const outbox: { to: string[]; message: PushMessage }[] = [];
+  const outbox: { to: string[]; message: PushMessage; audience: PushAudience }[] = [];
   const assignedTo = new Map<string, string[]>();
   for (const alert of claimed) {
     const c = customers.get(alert.customerId);
     if (!c) continue;
+    if (alert.kind !== 'NEW' && (c.ownerId !== alert.recipientId || c.pendingAssignment)) continue;
     const grade = c.leadGrade ? `${c.leadGrade} 级` : '';
     const details = [c.name, c.country, c.leadGradeReason || [sourceLabel(c.source), c.productInterest].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
     const urgent = ringFor(c.leadGrade) === 'loop';
     if (alert.kind === 'NEW') {
       // Backfilled old submissions are recorded quietly, and a D lead (test data, no contact) does not ring anyone.
       if (!fresh(c.inquiryAt ?? c.createdAt) || c.leadGrade === 'D') continue;
-      outbox.push({ to: admins, message: { title: `${grade}新线索${c.pendingAssignment ? ' · 待分配' : ''}`, body: details, urgent,
+      outbox.push({ to: admins, audience: { kind: 'admin' }, message: { title: `${grade}新线索${c.pendingAssignment ? ' · 待分配' : ''}`, body: details, urgent,
         href: c.pendingAssignment ? '/customers?assign=pending' : `/customers/${c.id}`, tag: `lead:${c.id}` } });
     } else if (alert.kind === 'REPEAT' && alert.recipientId) {
-      outbox.push({ to: [alert.recipientId], message: { title: `老客户再次留资${grade ? ` · ${grade}` : ''}`, body: details, urgent: true, href: `/customers/${c.id}`, tag: `repeat:${c.id}` } });
+      outbox.push({ to: [alert.recipientId], audience: { kind: 'owner', customerIds: [c.id] }, message: { title: `老客户再次留资${grade ? ` · ${grade}` : ''}`, body: details, urgent: true, href: `/customers/${c.id}`, tag: `repeat:${c.id}` } });
     } else if (alert.kind === 'ASSIGNED' && alert.recipientId) {
       assignedTo.set(alert.recipientId, [...(assignedTo.get(alert.recipientId) ?? []), c.id]);
     }
   }
   for (const [recipient, ids] of assignedTo) {
     // An administrator who also got the NEW alert for this lead does not need a second one.
-    const own = ids.filter(id => !(admins.includes(recipient) && claimed.some(a => a.kind === 'NEW' && a.customerId === id)));
+    const own = [...new Set(ids)].filter(id => !(admins.includes(recipient) && claimed.some(a => a.kind === 'NEW' && a.customerId === id)));
     if (!own.length) continue;
     if (own.length > 3) {
-      outbox.push({ to: [recipient], message: { title: `新分配 ${own.length} 位客户`, body: own.slice(0, 3).map(id => customers.get(id)!.name).join('、') + ' 等，请尽快首次联系', href: '/sales?queue=new', tag: `assign-batch:${Date.now()}`, urgent: true } });
+      outbox.push({ to: [recipient], audience: { kind: 'owner', customerIds: own }, message: { title: `新分配 ${own.length} 位客户`, body: own.slice(0, 3).map(id => customers.get(id)!.name).join('、') + ' 等，请尽快首次联系', href: '/sales?queue=new', tag: `assign-batch:${Date.now()}`, urgent: true } });
       continue;
     }
     for (const id of own) {
       const c = customers.get(id)!;
       const minutes = c.firstContactDueAt && c.assignedAt ? Math.round((c.firstContactDueAt.getTime() - c.assignedAt.getTime()) / 60_000) : null;
-      outbox.push({ to: [recipient], message: { title: `新分配客户${c.leadGrade ? ` · ${c.leadGrade} 级` : ''}`, urgent: true, href: `/customers/${c.id}`, tag: `assign:${c.id}`,
+      outbox.push({ to: [recipient], audience: { kind: 'owner', customerIds: [c.id] }, message: { title: `新分配客户${c.leadGrade ? ` · ${c.leadGrade} 级` : ''}`, urgent: true, href: `/customers/${c.id}`, tag: `assign:${c.id}`,
         body: [c.name, c.country, minutes !== null && minutes <= 120 ? `请在 ${minutes} 分钟内联系` : c.leadGradeReason].filter(Boolean).join(' · ') } });
     }
   }
   let pushed = 0;
-  for (const { to, message } of outbox) pushed += (await sendPush(to, message)).sent;
+  for (const { to, message, audience } of outbox) pushed += (await sendPush(to, message, 3600, audience)).sent;
   return { alerts: claimed.length, pushed };
 }
