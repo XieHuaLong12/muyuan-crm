@@ -623,3 +623,25 @@
 | app/workbench.css | (max-width:1100px), (max-width:1250px), (max-width:600px), (max-width:760px), (prefers-reduced-motion:reduce) |
 | app/workspace-v3.css | (max-width:1250px), (max-width:520px), (max-width:800px), (min-width:1700px), (prefers-reduced-motion:reduce), print |
 | app/workspace.css | (max-width: 1079px) , (max-width: 480px) , (max-width: 767px) , (min-width: 1150px) , (min-width: 768px) and (max-width: 1000px) , (min-width: 768px) and (max-width: 1100px) , (min-width: 768px) and (max-width: 1100px) and (max-height: 540px) , (min-width: 768px) and (max-width: 1179px) , (prefers-reduced-motion: reduce) , print  |
+
+## 旧地址兼容（13）
+
+初次发布核验中有旧地址返回 404。常规 Next.js 服务由 [redirects](../../next.config.ts) 处理，直接分发到 App Router 的主机也有以下 GET 入口。两者共用[同一张固定映射表](../../lib/legacy-entry.ts)，不增加独立业务页面、API 或数据库迁移。
+
+备用入口返回 307，Location 只包含站内目标路径和原查询串。不会根据 Host、转发头、next 或其他参数决定去向。目标页仍按登录、角色和数据范围鉴权。验证时先检查第一跳，再核对目标页或登录页。仅核对构建清单不能证明外部域名确实执行了跳转。[回归用例](../../tests/legacy-entry.test.ts) 直接调用各路由，覆盖重复参数、空值、原编码和非本站跳转参数。
+
+| 旧地址 | 目标 | 备用入口 |
+|---|---|---|
+| `/command-center/analysis` | `/command-center` | [route.ts](../../app/command-center/analysis/route.ts) |
+| `/finance` | `/command-center` | [route.ts](../../app/finance/route.ts) |
+| `/command-center/countries` | `/command-center` | [route.ts](../../app/command-center/countries/route.ts) |
+| `/command-center/plan` | `/command-center` | [route.ts](../../app/command-center/plan/route.ts) |
+| `/command-center/legacy` | `/command-center` | [route.ts](../../app/command-center/legacy/route.ts) |
+| `/analytics` | `/command-center/customers` | [route.ts](../../app/analytics/route.ts) |
+| `/funnel` | `/command-center` | [route.ts](../../app/funnel/route.ts) |
+| `/orders/list` | `/orders` | [route.ts](../../app/orders/list/route.ts) |
+| `/customer-directory` | `/customers` | [route.ts](../../app/customer-directory/route.ts) |
+| `/whatsapp` | `/messages` | [route.ts](../../app/whatsapp/route.ts) |
+| `/whatsapp/inbox` | `/messages` | [route.ts](../../app/whatsapp/inbox/route.ts) |
+| `/today` | `/workbench` | [route.ts](../../app/today/route.ts) |
+| `/growth` | `/growth/intake` | [route.ts](../../app/growth/route.ts) |
