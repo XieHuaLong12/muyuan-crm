@@ -6,10 +6,11 @@ import { api } from '@/lib/client';
 import type { AdHistoryCoverage, syncAdHistory } from '@/services/meta-ad-history-service';
 
 type Batch = Awaited<ReturnType<typeof syncAdHistory>>['data'];
-const endpoint = 'meta/ads/history';
+
 const labels: Record<string, string> = { OK: '完整', PARTIAL: '部分同步', FAILED: '失败', UNKNOWN: '未核实' };
 
-export function AdHistoryPanel(props: { from: string; to: string; timezone: string }) {
+export function AdHistoryPanel(props: { from: string; to: string; timezone: string; accountId?:string; maxDate?:string; canSync?:boolean }) {
+  const endpoint=props.accountId?'meta/ads/accounts/'+encodeURIComponent(props.accountId)+'/history':'meta/ads/history';
   const [range, setRange] = useState({ from: props.from, to: props.to });
   const [report, setReport] = useState<AdHistoryCoverage | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,7 +35,7 @@ export function AdHistoryPanel(props: { from: string; to: string; timezone: stri
   }
 
   async function sync() {
-    if (!report || busy || !window.confirm(`按广告账户时区重新同步 ${range.from} 至 ${range.to} 的广告数据？不会发送转化事件。`)) return;
+    if (!report || props.canSync===false || busy || !window.confirm(`账户 ${report.accountId} 将按 ${props.timezone} 重新同步 ${range.from} 至 ${range.to} 的广告数据？不会发送转化事件。`)) return;
     stop.current = false;
     setError('');
     setBusy(true);
@@ -65,15 +66,16 @@ export function AdHistoryPanel(props: { from: string; to: string; timezone: stri
   return <>
     <Card>
       <h2>检查广告数据覆盖</h2>
+      {props.canSync===false&&<p role="status">该账户仅可核对本地记录，尚未配置独立的广告读取凭据。</p>}
       <p>按 {props.timezone} 已结束的自然日查询，最多 366 天。先检查，再按需补拉。未核实的日期可能已有旧数据。</p>
       <form className="identity-filters" onSubmit={e => { e.preventDefault(); void check(); }}>
         {(['from', 'to'] as const).map(key => <label key={key}>{key === 'from' ? '开始日期' : '结束日期'}
-          <Input required disabled={busy} type="date" max={props.to} value={range[key]} onChange={e => {
+          <Input required disabled={busy} type="date" max={props.maxDate||props.to} value={range[key]} onChange={e => {
             setRange({ ...range, [key]: e.target.value }); setReport(null); setNotice(''); setError('');
           }}/>
         </label>)}
         <Button disabled={busy} type="submit" variant="primary">检查覆盖</Button>
-        {report && <Button disabled={busy} onClick={sync}>补拉所选日期</Button>}
+        {report && props.canSync!==false && <Button disabled={busy} onClick={sync}>补拉所选日期</Button>}
         {busy && notice && <Button onClick={() => { stop.current = true; }}>本批完成后暂停</Button>}
       </form>
       {notice && <p role="status">{notice}</p>}

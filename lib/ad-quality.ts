@@ -2,11 +2,11 @@ import { adAccountKey, accountDay, latestChecks } from './ad-account';
 import { shiftAdDate } from './ad-dates';
 
 type Check = { accountId: string; metricDate: Date; status: string; syncedAt: Date };
-type Gap = { from: string; to: string; status: 'FAILED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING' };
+type Gap = { from: string; to: string; status: 'FAILED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING' | 'OPEN' };
 
 // This reads one grain at a time. A successful zero-row day is covered, while
 // a date without a coverage row may still have spend from an older import.
-export function accountCoverage(accountIds: string[], checks: Check[], from: string, days: number) {
+export function accountCoverage(accountIds: string[], checks: Check[], from: string, days: number,today?:(id:string)=>string) {
   const latest = latestChecks(checks);
   const dates = Array.from({ length: days }, (_, i) => shiftAdDate(from, i));
   return [...new Set(accountIds.map(adAccountKey))].map(accountId => {
@@ -14,12 +14,12 @@ export function accountCoverage(accountIds: string[], checks: Check[], from: str
     let confirmed = 0;
     for (const [index, date] of dates.entries()) {
       const check = latest.get(accountDay(accountId, new Date(date)));
-      const state = check?.status;
+      const state = today && date>=today(accountId) ? 'OPEN' : check?.status;
       if (state === 'OK' || state === 'COMPLETE') {
         confirmed++;
         continue;
       }
-      const status = !check ? 'MISSING' : state === 'PARTIAL' || state === 'FAILED' ? state : 'UNKNOWN';
+      const status = state==='OPEN'?'OPEN': !check ? 'MISSING' : state === 'PARTIAL' || state === 'FAILED' ? state : 'UNKNOWN';
       const prev = gaps.at(-1);
       if (prev && prev.status === status && prev.to === dates[index - 1]) prev.to = date;
       else gaps.push({ from: date, to: date, status });

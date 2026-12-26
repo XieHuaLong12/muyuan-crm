@@ -8,7 +8,7 @@ import { api, ApiError } from '@/lib/client';
 import type { AdReconciliation, AdReconciliationRow } from '@/services/ad-reconciliation-service';
 
 const coverage = { OK: '已同步', PARTIAL: '部分同步', FAILED: '同步失败', UNKNOWN: '覆盖未知' };
-type Filters = { from: string; to: string; adId?: string };
+type Filters = { from: string; to: string; adId?: string; accountId?:string };
 
 function Comparison({ row }: { row: AdReconciliationRow }) {
   const feedback = Object.entries(row.feedback).filter(([, count]) => count > 0);
@@ -42,7 +42,7 @@ function Comparison({ row }: { row: AdReconciliationRow }) {
   </tr>;
 }
 
-export function AdReconciliationPanel({ from, to, adId = '' }: Filters) {
+export function AdReconciliationPanel({ from, to, adId = '',accountId }: Filters) {
   const [query, setQuery] = useState({ from, to, adId, page: 1 });
   const [report, setReport] = useState<AdReconciliation | null>(null);
   const [error, setError] = useState('');
@@ -58,13 +58,14 @@ export function AdReconciliationPanel({ from, to, adId = '' }: Filters) {
     let active = true;
     const params = new URLSearchParams({ from: query.from, to: query.to, page: String(query.page) });
     if (query.adId) params.set('adId', query.adId);
-    api<AdReconciliation>(`analytics/ads/reconciliation?${params}`)
+    const path=accountId?'meta/ads/accounts/'+encodeURIComponent(accountId)+'/reconciliation':'analytics/ads/reconciliation';
+    api<AdReconciliation>(`${path}?${params}`)
       .then(data => { if (active) setReport(data); })
       .catch(reason => {
         if (active) setError(reason instanceof ApiError ? reason.message : '读取对账数据失败，请稍后重试。');
       });
     return () => { active = false; };
-  }, [query]);
+  }, [query,accountId]);
 
   return <>
     <Card>

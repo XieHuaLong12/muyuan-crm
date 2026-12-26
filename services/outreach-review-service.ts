@@ -20,14 +20,14 @@ const note = z.string().trim().max(500, '备注不能超过 500 字').default(''
 const id = z.string().trim().min(1).max(191);
 const STALE_PENDING_MS = 10 * 60_000;
 
-export const reviewQuery = z.object({ tab: z.enum(['touches', 'replies', 'grades', 'hot']).default('touches') });
+export const reviewQuery = z.object({ customerId:id.optional(),tab: z.enum(['touches', 'replies', 'grades', 'hot']).default('touches') });
 
 const customerSelect = { id: true, name: true, companyName: true, country: true, leadGrade: true, owner: { select: { name: true } } } as const;
 
 export async function reviewList(user: Actor, input: unknown = {}) {
-  const { tab } = reviewQuery.parse(input);
+  const { tab,customerId } = reviewQuery.parse(input);
   // Only 新客户 feed the script test (lib/customer-group), so only they wait for review.
-  const visible: Prisma.CustomerWhereInput = { AND: [scope(user), currentCustomers] };
+  const visible: Prisma.CustomerWhereInput = { AND: [scope(user), currentCustomers,{historyState:null},...(customerId?[{id:customerId}]:[])] };
   const stale = new Date(Date.now() - STALE_PENDING_MS);
   const touchWhere: Prisma.OutreachTouchWhereInput = { customer: visible, AND: [liveTouches], OR: [{ judgeStatus: 'REVIEW' }, { judgeStatus: 'PENDING', createdAt: { lt: stale } }] };
   const replyWhere: Prisma.OutreachReplyWhereInput = { customer: visible, OR: [{ judgeStatus: 'REVIEW' }, { judgeStatus: 'PENDING', createdAt: { lt: stale } }] };
@@ -44,7 +44,7 @@ export async function reviewList(user: Actor, input: unknown = {}) {
   const users = await db.user.findMany({ select: { id: true, name: true } });
   const names = new Map(users.map(u => [u.id, u.name]));
   return {
-    tab, counts: { touches: counts[0], replies: counts[1], grades: counts[2], hot: counts[3] },
+    tab,customerId,counts: { touches: counts[0], replies: counts[1], grades: counts[2], hot: counts[3] },
     touches: touches.map(t => ({ id: t.id, customer: t.customer, code: t.code, codeLabel: POSITION_LABELS[t.code as Position] ?? t.code, sentAt: t.sentAt, channel: t.channel,
       sender: t.senderId ? names.get(t.senderId) ?? '' : '', text: t.text, scriptId: t.scriptId, scriptCode: t.script?.code ?? '', matchType: t.matchType,
       confidence: t.confidence === null ? null : Number(t.confidence), judgeStatus: t.judgeStatus, judgedBy: t.judgedBy, reason: t.judgeReason, language: t.language })),

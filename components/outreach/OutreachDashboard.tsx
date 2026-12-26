@@ -1,4 +1,5 @@
 'use client';
+import { OutreachExperiment } from '@/components/metrics/outreach-experiment';
 import { Fragment, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -31,24 +32,25 @@ export function OutreachDashboard({ data }: { data: Data }) {
   const [open, setOpen] = useState<string | null>(null);
   const [touches, setTouches] = useState<Record<string, Touches | string>>({});
   const query = data.query as Record<string, string>;
-  const setFilter = (key: string, value: string) => router.push(`/outreach?${new URLSearchParams({ ...query, [key]: value })}`);
+  const setFilter = (key: string, value: string) => {setOpen(null);setTouches({});router.push(`/outreach?${new URLSearchParams({ ...query, [key]: value })}`);};
   async function expand(id: string) {
     setOpen(current => current === id ? null : id);
     if (touches[id]) return;
     try { setTouches(t => ({ ...t, [id]: '' })); const r = await api<Touches>(`outreach/scripts/${id}/touches?${new URLSearchParams(query)}`); setTouches(t => ({ ...t, [id]: r })); }
     catch (e) { setTouches(t => ({ ...t, [id]: (e as Error).message })); }
   }
-  const leader = data.ranking.find(r => r.suggestion === 'WIN');
   return <div className="bos-outreach">
-    <Header title="话术效果" description={`同一触达位置内按 24 小时回复率比较，按客户等级分开算；不满 ${data.minSample} 条显示「数据不足」，系统只给建议，运营确认后才改话术状态。`}
+    <Header title="话术效果" description={`首联实验按固定版本比较同批新客的有效批发、有效询盘、正式报价与下单。其他触达位置保留按等级的回复表现。`}
       actions={<Link className="bos-button" href="/outreach/library">话术库</Link>} />
     <form className="bos-outreach-filters" aria-label="筛选" onSubmit={e => e.preventDefault()}>
       {FILTERS.map(f => <label key={f.key}><span>{f.label}</span>
         <select className="bos-input" value={query[f.key]} onChange={e => setFilter(f.key, e.target.value)}>{f.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>)}
     </form>
 
+    {data.experiment&&<OutreachExperiment data={data.experiment} tz={data.timezone} change={days=>setFilter('observe',days)}/>}
+    <div className="bos-wb-section-head"><h2>{data.positionLabel} · 触达记录</h2><small>按发送次数，含历史记录。未满 24 小时已有回复的单列为已知结果。</small></div>
     <section className="bos-outreach-cards" aria-label="整体效果">
-      <Card><span>发送数</span><strong>{data.cards.sent}</strong><small>{data.cards.pending ? `其中 ${data.cards.pending} 条未满 24 小时` : '全部已满 24 小时'}</small></Card>
+      <Card><span>发送数</span><strong>{data.cards.sent}</strong><small>{data.cards.pending ? `其中 ${data.cards.pending} 条未满 24 小时且未回` : '全部已有结果'}</small></Card>
       <Card><span>24 小时回复率</span><strong>{pct(data.cards.replyRate)}</strong><small>自动回复不算；迟到回复 {data.cards.late} 条单独计</small></Card>
       <Card><span>有效回复率</span><strong>{pct(data.cards.effectiveRate)}</strong><small>高意向 + 有效互动</small></Card>
       <Card><span>测试中话术</span><strong>{data.cards.testing} <small>条</small></strong><small>{data.cards.waiting ? `${data.cards.waiting} 条触达待判定或待复核` : '触达都已判定'}</small></Card>
@@ -56,16 +58,16 @@ export function OutreachDashboard({ data }: { data: Data }) {
 
     <div className="bos-outreach-grid">
       <Card className="bos-outreach-ranking">
-        <div className="bos-wb-section-head"><h2>{data.positionLabel} 话术排名</h2><small>只算按原样或轻改发出的话术</small></div>
-        {data.ranking.length ? <Table caption="话术排名" headings={['话术编号', '发送数', '24h回复率', '有效回复率', '胜出概率', '系统建议']}>
+        <div className="bos-wb-section-head"><h2>{data.positionLabel} 话术明细</h2><small>只算按原样或轻改发出的话术</small></div>
+        {data.ranking.length ? <Table caption="话术明细" headings={['话术编号', '发送数', '24h回复率', '有效回复率', '已知结果', '样本状态']}>
           {data.ranking.map(row => <Fragment key={row.id}>
             <tr className={row.suggestion === 'WIN' ? 'is-recommended' : undefined}>
               <td><button type="button" className="bos-wb-link" aria-expanded={open === row.id} onClick={() => expand(row.id)}>{open === row.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<strong>{row.code}</strong></button>
                 <small>{row.statusLabel} · {SCRIPT_LANGUAGES[row.language as keyof typeof SCRIPT_LANGUAGES] ?? row.language}</small></td>
-              <td>{row.sent}{row.sent !== row.matured && <small>满 24 小时 {row.matured}</small>}</td>
+              <td>{row.sent}{row.sent !== row.matured && <small>有结果 {row.matured}</small>}</td>
               <td>{row.matured ? pct(row.replyRate) : '—'}<small>回复 {row.replied}{row.late ? ` · 迟到 ${row.late}` : ''}</small></td>
               <td>{row.matured ? pct(row.effectiveRate) : '—'}</td>
-              <td>{probability(row.probability)}</td>
+              <td>{row.matured} / {row.sent}</td>
               <td><Badge tone={SUGGESTION_TONE[row.suggestion]}>{row.suggestionLabel}</Badge></td>
             </tr>
             {open === row.id && <tr className="bos-outreach-expanded"><td colSpan={6}><ScriptDetail content={row.content} note={row.versionNote} touches={touches[row.id]} timezone={data.timezone} /></td></tr>}
@@ -74,15 +76,15 @@ export function OutreachDashboard({ data }: { data: Data }) {
         </Table> : <EmptyState title="这个位置还没有话术" description="在话术库里登记话术后，系统会轮流分配给新线索。" action={<Link className="bos-button bos-button-primary" href="/outreach/library">去话术库</Link>} />}
       </Card>
       <Card className="bos-outreach-report">
-        <h2>本周结论{data.report.live ? '（实时计算）' : '（周一自动生成）'}</h2>
+        <h2>全部位置 · 周度回顾{data.report.live ? '（实时计算）' : '（周一自动生成）'}</h2>
         {data.report.lines.length ? <ul>{data.report.lines.map((line, i) => <li key={i} className={line.suggestion === 'WIN' ? 'is-win' : undefined}>{line.text}</li>)}</ul>
-          : <p className="bos-wb-muted">还没有两条以上「测试中 / 胜出」的话术同时在测，暂无结论。</p>}
-        <p className="bos-wb-muted">{leader ? `当前筛选下 ${leader.code} 达到胜出门槛。` : ''}运营确认后才改话术状态，系统不自动改。</p>
+          : <p className="bos-wb-muted">暂无同时测试且观察满 24 小时的记录。</p>}
+        <p className="bos-wb-muted">为截至本周一或当前的累计回顾，独立于上方筛选。话术状态由运营人工确认。</p>
       </Card>
     </div>
 
     <Card className="bos-outreach-matrix">
-      <div className="bos-wb-section-head"><h2>话术 × 客户等级回复率</h2><small>底色 = 该等级推荐话术；n = 满 24 小时的发送数；不满 {data.minSample} 条显示数据不足</small></div>
+      <div className="bos-wb-section-head"><h2>话术 × 客户等级回复率</h2><small>n 为已有结果的发送数，少于 {data.minSample} 条显示数据不足</small></div>
       {data.ranking.length ? <div className="bos-table-scroll"><table className="bos-table"><caption className="bos-sr-only">话术按客户等级的回复率</caption>
         <thead><tr><th scope="col">话术</th>{data.matrix.map(g => <th scope="col" key={g.grade}>{g.grade} 类{g.merged ? <small>（参考 A+B 合并数据）</small> : ''}</th>)}</tr></thead>
         <tbody>{data.ranking.map(row => <tr key={row.id}><th scope="row">{row.code}</th>

@@ -153,6 +153,7 @@ model Customer {
  outreachTouches OutreachTouch[]
  outreachReplies OutreachReply[]
  outreachAssignments OutreachAssignment[]
+ outreachExposure OutreachExposure?
  tagLinks CustomerTagLink[]
  pendingMark PendingMark?
  // 消息页「自动翻译」开关：开着时客户的外语消息自动带中文（存在 MessageTranslation）；关掉后点「翻译」才翻。
@@ -2831,4 +2832,27 @@ model AdVerifiedDay {
  facts Json
  @@id([accountId,metricDate])
  @@index([metricDate])
+}
+
+// Immutable new-customer T0 context. Free text stays in the original message and script tables.
+model OutreachExposure {
+ customerId String @id
+ customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+ groupKey String @unique
+ firstAt DateTime
+ assignedAt DateTime?
+ assignedScriptId String?
+ assignedCode String? @db.VarChar(32)
+ observedScriptId String?
+ observedCode String? @db.VarChar(32)
+ matchType String @db.VarChar(8)
+ grade String @db.VarChar(1)
+ language String @db.VarChar(4)
+ channel String @db.VarChar(16)
+ country String
+ product String
+ leadAttributionId String?
+ adId String?
+ recordedAt DateTime @default(now())
+ @@index([firstAt, assignedScriptId])
 }

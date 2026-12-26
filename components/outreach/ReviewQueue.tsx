@@ -33,7 +33,8 @@ export function ReviewQueue({ data }: { data: Data }) {
   const tab = TABS.find(t => t.key === data.tab)!;
   return <div className="bos-outreach">
     <Header title="人工复核" description="每天上午 CRM 整理时处理。改判必须选原因，统计一律按改后的结果，AI 的原判保留在修改记录里。" />
-    <nav className="bos-tabs" aria-label="复核类别">{TABS.map(t => <Link key={t.key} href={`/outreach/review?tab=${t.key}`} aria-current={data.tab === t.key ? 'page' : undefined}>{t.label}<span>{data.counts[t.key]}</span></Link>)}</nav>
+    <nav className="bos-tabs" aria-label="复核类别">{TABS.map(t => <Link key={t.key} href={`/outreach/review?tab=${t.key}${data.customerId?'&customerId='+encodeURIComponent(data.customerId):''}`} aria-current={data.tab === t.key ? 'page' : undefined}>{t.label}<span>{data.counts[t.key]}</span></Link>)}</nav>
+    {data.customerId&&<p>已按客户筛选　<Link href={`/outreach/review?tab=${data.tab}`}>查看全部复核</Link></p>}
     <p className="bos-wb-muted bos-outreach-hint">{tab.hint}</p>
     {error && <p className="bos-sales-error" role="alert">{error}</p>}
     {data.tab === 'touches' ? (data.touches.length ? <div className="bos-outreach-review">{data.touches.map(t => <TouchCard key={t.id} row={t} scripts={data.scripts} busy={busy === t.id} submit={submit} />)}</div>

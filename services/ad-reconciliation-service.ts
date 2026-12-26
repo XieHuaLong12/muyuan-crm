@@ -6,7 +6,8 @@ import { type Actor, HttpError, requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { isQualified } from '@/lib/metrics';
 import { dayKey, localDate } from '@/lib/time';
-import { adsEnv, normalizeAccountId } from './meta-ads-service';
+import { latestChecks } from '@/lib/ad-account';
+import { accountPath, adsEnv, normalizeAccountId } from './meta-ads-service';
 import { META_AD_ATTRIBUTION } from './meta-sync-rows';
 
 const idPattern = /^[a-zA-Z0-9_-]{1,191}$/;
@@ -123,10 +124,10 @@ function rowsOf(day: DayAd, accountCurrency: string | null): AdReconciliationRow
   });
 }
 
-export async function adReconciliation(input: unknown, user: Actor): Promise<AdReconciliation> {
+export async function adReconciliation(input: unknown, user: Actor, requestedId?:string): Promise<AdReconciliation> {
   requireAdmin(user);
   const { from, to, adId, page } = query.parse(input);
-  const { accountId } = adsEnv();
+  const { accountId } = adsEnv(requestedId===undefined?undefined:accountPath.parse(requestedId));
   if (!idPattern.test(accountId)) throw new HttpError(400, '请先配置有效的 META_AD_ACCOUNT_ID');
   const aliases = [accountId, `act_${accountId}`];
   const account = await db.metaAdAccount.findFirst({
@@ -143,7 +144,7 @@ export async function adReconciliation(input: unknown, user: Actor): Promise<AdR
   const range = { gte: localDate(`${from}T00:00:00`, timezone), lt: localDate(`${shiftAdDate(to, 1)}T00:00:00`, timezone) };
   const ad = adId ? { adId } : {};
   const [coverage, metrics, leads, orders] = await db.$transaction([
-    db.metaAdCoverage.findMany({ where: { accountId, grain: 'AD', metricDate }, select: { metricDate: true, status: true, rowCount: true } }),
+    db.metaAdCoverage.findMany({ where: { accountId:{in:aliases}, grain: 'AD', metricDate }, select: { accountId:true,syncedAt:true,metricDate: true, status: true, rowCount: true } }),
     db.adDailyMetric.findMany({
       where: { accountId: { in: aliases }, metricDate, grain: 'AD', platform: 'ALL', country: 'ALL', ...ad },
       orderBy: [{ syncedAt: 'desc' }, { id: 'asc' }], select: metricSelect,
@@ -173,7 +174,7 @@ export async function adReconciliation(input: unknown, user: Actor): Promise<AdR
   for (const lead of leads) if (!lead.accountId && lead.adId) missingOwners.add(lead.adId);
   for (const order of locked) if (order.owner === null && order.adId) missingOwners.add(order.adId);
   const owners = await inferredOwners([...missingOwners]);
-  const dates = new Map(coverage.map(c => [c.metricDate.toISOString().slice(0, 10), c]));
+  const dates = new Map([...latestChecks(coverage.map(c=>({...c,accountId,status:c.status==='COMPLETE'?'OK':c.status}))).values()].map(c => [c.metricDate.toISOString().slice(0, 10), c]));
   const groups = new Map<string, DayAd>();
   function group(date: string, id: string) {
     const key = `${date}:${id}`;

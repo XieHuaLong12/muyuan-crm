@@ -136,7 +136,7 @@ export type Reconciled = { state: string; next: Position | ''; cycle: number; ne
  */
 async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { config: OutreachConfig; startedAt: Date; states:Awaited<ReturnType<typeof sceneStates>> }): Promise<Reconciled | null> {
   await lockCustomer(tx, customerId);
-  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true, name: true, ownerId: true, leadGrade: true, ...languageFields, stage: true,
+  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true, name: true, ownerId: true, leadGrade: true, ...languageFields, productInterest: true, historyState: true, stage: true,
     deletedAt: true, createdAt: true, inquiryAt: true, updatedAt: true, whatsappOptInStatus: true, outreachState: true, outreachNext: true, outreachDueAt: true, replyScriptCode: true, bestReplyQuality: true } });
   if (!customer || customer.deletedAt) return null;
   const { config, startedAt } = setup;
@@ -200,6 +200,22 @@ async function reconcileIn(tx: Tx, customerId: string, now: Date, setup: { confi
       ? await tx.outreachTouch.update({ where: { id: stored.id }, data: { ...derived, ...resolution, ...(stored.judgeStatus === 'VOID' ? { judgeStatus: stored.humanEdited ? 'DONE' : 'PENDING' } : {}) } })
       : await tx.outreachTouch.create({ data: { groupKey: touch.key, customerId, ...derived, ...(resolution as { judgeStatus: string }) } });
     if (row.scriptId) lockScripts.add(row.scriptId);
+    // Capture once while the existing customer lock is held. Never backfill a historical touch
+    // with today's country, product or campaign, or move an exposure after a later correction.
+    if(!stored && row.code==='T0' && row.cycle===0 && !customer.historyState && row.sentAt<=now){
+      const lead=await tx.customerLeadAttribution.findFirst({
+        where:{customerId,status:'MATCHED',occurredAt:{lte:row.sentAt}},
+        orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],select:{id:true,adId:true},
+      });
+      await tx.outreachExposure.createMany({skipDuplicates:true,data:[{
+        customerId,groupKey:row.groupKey,firstAt:row.sentAt,recordedAt:now,
+        assignedAt:assignment?.assignedAt,assignedScriptId:assignment?.scriptId,
+        assignedCode:scripts.find(s=>s.id===assignment?.scriptId)?.code,
+        observedScriptId:row.scriptId,observedCode:scripts.find(s=>s.id===row.scriptId)?.code,
+        matchType:row.matchType,grade:row.grade,language:row.language,channel:row.channel,
+        country:customer.country,product:customer.productInterest,leadAttributionId:lead?.id,adId:lead?.adId,
+      }]});
+    }
     if (assignment && assignment.touchId !== row.id) await tx.outreachAssignment.update({ where: { id: assignment.id }, data: { touchId: row.id } });
     // (NOT x in SQL skips NULL, so an unlinked reply is matched explicitly.)
     if (reply) await tx.outreachReply.updateMany({ where: { id: reply.id, OR: [{ touchId: null }, { touchId: { not: row.id } }] }, data: { touchId: row.id } });
