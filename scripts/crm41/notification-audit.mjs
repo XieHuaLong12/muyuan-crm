@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { launch, pageOf, targets, fs, path, out } from './browser.mjs';
+import { launch, closeBrowser, pageOf, targets, fs, path, out } from './browser.mjs';
 
 // Only insert a unique, labelled test customer in a disposable copy of the review database.
 const { customer, conversation } = await targets();
@@ -148,10 +148,16 @@ try {
   fs.writeFileSync(path.join(out, 'alerts.json'), JSON.stringify(result, null, 2));
   console.log('通过', result);
 } finally {
-  await b.close();
-  if (created) {
-    const removed = await db.customer.deleteMany({ where: { id, sourceDetail: marker } });
-    assert.equal(removed.count, 1);
+  try {
+    await closeBrowser(b);
+  } finally {
+    try {
+      if (created) {
+        const removed = await db.customer.deleteMany({ where: { id, sourceDetail: marker } });
+        assert.equal(removed.count, 1);
+      }
+    } finally {
+      await db.$disconnect();
+    }
   }
-  await db.$disconnect();
 }

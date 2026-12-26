@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { base, out, launch, pageOf, fs, path, targets } from './browser.mjs';
+import { base, out, launch, closeBrowser, pageOf, fs, path, targets } from './browser.mjs';
 await targets();
 async function layout(p) {
   return await p.evaluate(() => {
@@ -283,7 +283,7 @@ await (async () => {
   } finally {
     // Dispose request routing and user sessions before the browser transport.
     await Promise.all(b.contexts().map((context) => context.close()));
-    await b.close();
+    await closeBrowser(b);
   }
 })().catch((e) => {
   console.error(e);

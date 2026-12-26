@@ -1,5 +1,17 @@
 import { auditAccess } from './accessibility.mjs';
-import { base, out, engine, launch, pageOf, fs, path, scale, textScale, targets } from './browser.mjs';
+import {
+  base,
+  out,
+  engine,
+  launch,
+  closeBrowser,
+  pageOf,
+  fs,
+  path,
+  scale,
+  textScale,
+  targets,
+} from './browser.mjs';
 const { customer, conversation, product, order, quote, social, ad, ac } = await targets();
 const date = '?range=custom&startDate=2026-12-01&endDate=2026-12-20&accountId=' + ac;
 const room = '/messages?customer=' + customer + '&conversation=' + conversation;
@@ -431,25 +443,7 @@ await (async () => {
     console.log('checked', results.length, 'flagged', breaks.length);
     if (breaks.length) process.exitCode = 1;
   } finally {
-    // A closed browser child can leave the driver's close promise pending.
-    // Every page context and its assertions already finished in run().
-    let timer;
-    try {
-      await Promise.race([
-        b.close(),
-        new Promise((resolve, reject) => {
-          timer = setTimeout(() => {
-            if (b.isConnected()) reject(new Error('浏览器未在 15 秒内断开连接'));
-            else {
-              console.warn('浏览器已断开，结束等待驱动清理');
-              resolve();
-            }
-          }, 15000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await closeBrowser(b);
   }
 })().catch((e) => {
   console.error(e);

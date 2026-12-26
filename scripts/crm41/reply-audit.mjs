@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { out, launch, pageOf, fs, path, targets } from './browser.mjs';
+import { out, launch, closeBrowser, pageOf, fs, path, targets } from './browser.mjs';
 await targets();
 await (async () => {
   const b = await launch();
@@ -134,7 +134,7 @@ await (async () => {
     }
     throw e;
   } finally {
-    await b.close();
+    await closeBrowser(b);
   }
 })().catch((e) => {
   console.error(e);

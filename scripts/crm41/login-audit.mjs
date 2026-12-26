@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { launch, pageOf, out, fs, path } from './browser.mjs';
+import { launch, closeBrowser, pageOf, out, fs, path } from './browser.mjs';
 
 // No credentials are entered or captured. Separate authenticated runners verify the destination.
 const b = await launch();
@@ -67,6 +67,6 @@ try {
   fs.writeFileSync(path.join(out, 'login.json'), JSON.stringify(results, null, 2));
   console.log('登录页检查通过', results.length, '组');
 } finally {
-  await b.close();
+  await closeBrowser(b);
 }
 process.exit(process.exitCode ?? 0);

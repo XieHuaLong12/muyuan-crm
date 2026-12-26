@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { launch, pageOf, targets, fs, path, out } from './browser.mjs';
+import { launch, closeBrowser, pageOf, targets, fs, path, out } from './browser.mjs';
 
 const sessions = [];
 const steps = [];
@@ -263,7 +263,7 @@ try {
       2,
     ),
   );
-  await b.close();
+  await closeBrowser(b);
 }
 
 // All browser contexts, the browser and Prisma have closed. Some third-party

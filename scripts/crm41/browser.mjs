@@ -159,3 +159,25 @@ async function pageOf(browser, name = 'admin', width = 1440, height = 900, mobil
   return { p, go, shot, errors, bad, requests, dialogs, context };
 }
 export { base, out, engine, launch, pageOf, fs, path, scale, textScale };
+
+export async function closeBrowser(b) {
+  // A closed browser child can leave the driver's close promise pending.
+  // Use this only at teardown. A still-connected driver is an error.
+  let timer;
+  try {
+    await Promise.race([
+      b.close(),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          if (b.isConnected()) reject(new Error('浏览器未在 15 秒内断开连接'));
+          else {
+            console.warn('浏览器已断开，结束等待驱动清理');
+            resolve();
+          }
+        }, 15000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

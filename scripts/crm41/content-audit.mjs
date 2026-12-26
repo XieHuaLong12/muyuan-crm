@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { launch, pageOf, targets, out, fs, path, base } from './browser.mjs';
+import { launch, closeBrowser, pageOf, targets, out, fs, path, base } from './browser.mjs';
 
 // The markers below belong to the disposable review fixtures only. Wait for
 // rendered business data, not the shell, network idle or a guessed timeout.
@@ -53,6 +53,6 @@ try {
     await context.close();
   }
 } finally {
-  await b.close();
+  await closeBrowser(b);
 }
 process.exit(process.exitCode ?? 0);

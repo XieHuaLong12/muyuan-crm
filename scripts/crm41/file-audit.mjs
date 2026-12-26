@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { launch, pageOf, targets, fs, path, out } from './browser.mjs';
+import { launch, closeBrowser, pageOf, targets, fs, path, out } from './browser.mjs';
 
 const data = await targets();
 const route = '/messages?customer=' + data.customer + '&conversation=' + data.conversation;
@@ -110,6 +110,6 @@ try {
     JSON.stringify({ checks, errors: view.errors, http: view.bad }, null, 2),
   );
   await context.close();
-  await browser.close();
+  await closeBrowser(browser);
 }
 process.exit(process.exitCode ?? 0);

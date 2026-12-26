@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { PrismaClient } from '@prisma/client';
-import { launch, pageOf, targets, fs, path, out } from './browser.mjs';
+import { launch, closeBrowser, pageOf, targets, fs, path, out } from './browser.mjs';
 
 const url = new URL(process.env.DATABASE_URL || 'mysql://invalid/invalid');
 assert(/^\/crm41_journey\d+_test$/.test(url.pathname) && !url.search && !url.hash);
@@ -150,6 +150,6 @@ try {
   process.exitCode = 1;
 } finally {
   await db.$disconnect();
-  await b.close();
+  await closeBrowser(b);
 }
 process.exit(process.exitCode ?? 0);
