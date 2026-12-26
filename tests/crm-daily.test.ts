@@ -53,7 +53,10 @@ test('daily desk persists due plans, only shows authorized customers and separat
   const plan=(id:string,dueDate:Date)=>db.task.create({data:{customerId:id,createdBy:seller.id,title:tag,description:'fixture',dueDate}});
   await Promise.all([plan(reply.id,new Date(+today-1)),plan(reply.id,now),plan(lead.id,end),plan(old.id,today)]);
   const d=await todayDesk(seller,{},now);
-  assert.deepEqual([d.counts.today,d.counts.contact,d.counts.reply,d.counts.follow,d.counts.todo,d.counts.tasks],[2,1,1,2,3,4]);
+  assert.deepEqual([d.counts.today,d.counts.contact,d.counts.reply,d.counts.follow,d.counts.todo],[2,1,1,2,3]);
+  // Two plans for reply, one plan for old, one conversation and one first contact.
+  assert.equal(d.counts.tasks,5);
+  assert.equal(d.counts.tasks,d.rows.reduce((n,r)=>n+r.work.follow+r.work.reply+Number(r.work.contact),0));
   assert.equal(d.date,dayKey(now,setting.timezone));
   assert.deepEqual(d.rows.map(c=>c.id),[reply.id,old.id,lead.id]);
   assert.equal(d.rows[0].work.follow,2);

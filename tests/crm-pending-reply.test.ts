@@ -9,6 +9,7 @@ import { workRows, workSummary } from '../services/crm-work-service';
 import { customerList, customerFilterForSnapshot } from '../services/customer-list-service';
 import { inboxConversations } from '../services/inbox-service';
 import { firstContactFocus } from '../services/sales-team-service';
+import { recordChannelMessage } from '../services/crm-reply-service';
 import { salesQueue } from '../services/bos-sales-service';
 
 const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
@@ -91,7 +92,8 @@ test('per-message ledger wins and coexists with old conversations, without clear
   const pending = () => pendingReplies({ id }).then(items => items.get(id));
   assert.deepEqual((await pending())?.map(r => r.conversationId), [a.id, b.id]);
   assert.equal((await workSummary({ id }, 'Asia/Shanghai', prefs)).tasks, 3);
-  await db.crmInbound.update({ where: { messageId: tracked.id }, data: { answeredBy: sentB.id } });
+  await db.$transaction(tx => recordChannelMessage(tx, sentB));
+  assert.equal((await db.customer.findUniqueOrThrow({ where: { id } })).firstContactAt?.toISOString(), sentB.sentAt.toISOString());
   assert.deepEqual((await pending())?.map(r => r.conversationId), [a.id]);
   const mixed = await msg(a.id, -10);
   await db.crmInbound.create({ data: { messageId: mixed.id, customerId: id, conversationId: a.id, receivedAt: mixed.sentAt } });
@@ -99,7 +101,8 @@ test('per-message ledger wins and coexists with old conversations, without clear
   assert.deepEqual([grouped?.length, grouped?.[0].incoming, grouped?.[0].historical], [1, 2, 1]);
   const sentA = await msg(a.id, -1, true);
   assert.equal((await pending())?.[0].incoming, 1, 'a tracked message needs its own covering receipt');
-  await db.crmInbound.update({ where: { messageId: mixed.id }, data: { answeredBy: sentA.id } });
+  await db.$transaction(tx => recordChannelMessage(tx, sentA));
+  assert.equal((await db.crmInbound.findUniqueOrThrow({ where: { messageId: mixed.id } })).answeredBy, sentA.id);
   assert.equal(await pending(), undefined);
   assert.equal((await workSummary({ id }, 'Asia/Shanghai', prefs)).tasks, 1);
   assert.equal((await db.customer.findUniqueOrThrow({ where: { id } })).stage, 'QUOTED');
