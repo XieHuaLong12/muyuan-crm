@@ -1,3 +1,4 @@
+import { bindDraftFile } from './inbox-file-service';
 import {waRoomRevision} from './wa-message-events';
 import { Prisma, type WhatsAppMessage } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -91,7 +92,7 @@ export async function bindSend(
             _max: { seq: true },
           })
         : null;
-      return tx.whatsAppMessage.create({
+      const message = await tx.whatsAppMessage.create({
         data: {
           ...data,
           conversationId: channel?.id,
@@ -102,6 +103,8 @@ export async function bindSend(
           coversThrough: last?._max.seq ?? 0,
         },
       });
+      await bindDraftFile(tx,user,message);
+      return message;
     }),
   );
 }

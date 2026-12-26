@@ -68,8 +68,19 @@ export async function allowedWaContacts(tx: Tx = db): Promise<Prisma.WhatsAppCon
   return keys.length ? { NOT: { OR: keys } } : {};
 }
 
-/** Existing media has no message FK. Filter filenames and counts as well as downloads. */
-export async function allowedWaFiles(customerId: string, tx: Tx = db): Promise<Prisma.MediaAssetWhereInput> {
+/** Legacy media has no message FK. New private files are not part of the shared
+ * customer profile until a positive delivery event confirms the bound send. */
+export const sharedWaFiles: Prisma.MediaAssetWhereInput = {
+  OR: [
+    { draftFile: null },
+    { draftFile: { message: { direction: 'OUTBOUND', status: { in: ['SENT', 'DELIVERED', 'READ'] }, NOT: withdrawnWa } } },
+  ],
+};
+export async function allowedWaFiles(
+  customerId: string,
+  tx: Tx = db,
+  options: { includeDrafts?: boolean } = {},
+): Promise<Prisma.MediaAssetWhereInput> {
   const blocked = await revokedWaMessages(tx);
   const path = '/api/whatsapp/media/';
   const rows = await tx.whatsAppMessage.findMany({
@@ -77,5 +88,8 @@ export async function allowedWaFiles(customerId: string, tx: Tx = db): Promise<P
     select: { mediaUrl: true },
   });
   const ids = rows.flatMap((r) => (r.mediaUrl ? [r.mediaUrl.slice(path.length)] : []));
-  return ids.length ? { id: { notIn: ids } } : {};
+  return {
+    ...(options.includeDrafts ? {} : sharedWaFiles),
+    ...(ids.length ? { id: { notIn: ids } } : {}),
+  };
 }

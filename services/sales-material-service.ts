@@ -8,6 +8,7 @@ import { FIRST_TOUCH_PRODUCT_LINES } from '@/lib/constants';
 import { customerScriptLanguage } from '@/lib/outreach';
 import { countryCodeOf } from '@/lib/phone-country';
 import { MATERIAL_CATEGORIES, MATERIAL_LANGUAGES, languageRank } from '@/lib/sales-materials';
+import {attachmentTarget,parseUpload} from './inbox-file-service';
 import {allowedWaMessages} from './wa-visibility';
 import {assertWaMediaReadable,revokedWaMessages} from './wa-business-service';
 import { accessible } from './customer-service';
@@ -155,6 +156,7 @@ async function recentFiles(user: Actor, customerId: string, q: string) {
 
 const attachInput = z.object({
   customerId: id,
+  draftTarget: attachmentTarget.optional(),
   items: z.array(z.object({ kind: z.enum(['MATERIAL', 'PRODUCT_IMAGE', 'RECENT']), id,version:z.string().datetime().optional() })).min(1, '请先选资料').max(10, '一次最多发 10 个'),
 });
 
@@ -164,6 +166,7 @@ const attachInput = z.object({
  */
 export async function attachMaterials(user: Actor, input: unknown) {
   const v = attachInput.parse(input);
+  const draft = parseUpload(user, v.customerId, v.draftTarget);
   await accessible(v.customerId, user);
   const assets: { id: string; fileName: string; mimeType: string; size:number }[] = [];
   for (const item of v.items) {
@@ -184,7 +187,7 @@ export async function attachMaterials(user: Actor, input: unknown) {
       const buffer = await readFile(path.join(mediaStorageDir(), asset.storageKey)).catch(() => { throw new HttpError(404, '文件已不可用'); });
       file = { fileName: asset.fileName, mimeType: asset.mimeType, buffer };
     }
-    const asset = await storeMedia({ customerId: v.customerId, createdBy: user.id, ...file });
+    const asset = await storeMedia({ customerId: v.customerId, createdBy: user.id, draft, ...file });
     assets.push({ id: asset.id, fileName: asset.fileName, mimeType: asset.mimeType,size:asset.size });
   }
   return { assets };

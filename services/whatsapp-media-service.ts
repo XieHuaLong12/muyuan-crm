@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import { Actor, HttpError } from '@/lib/auth';
 import { graphVersion } from '@/lib/meta-graph';
 import {assertWaMediaReadable} from './wa-business-service';
+import { parseUpload, type DraftUpload } from './inbox-file-service';
 import { accessible } from './customer-service';
 export const MEDIA_TYPES_ALLOWED = new Set(['image/jpeg','image/png','image/webp','image/gif','application/pdf','audio/mpeg','audio/ogg','audio/ogg; codecs=opus','audio/mp4','audio/wav','audio/aac','audio/amr','video/mp4','text/plain','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
 export function mediaKind(mimeType:string){return ['image/jpeg','image/png'].includes(mimeType)?'image':['audio/mpeg','audio/mp4','audio/aac','audio/amr','audio/ogg; codecs=opus'].includes(mimeType)?'audio':mimeType==='video/mp4'?'video':'file';}
@@ -17,18 +18,32 @@ export function signedMediaUrl(id:string,origin:string){const expires=String(Dat
 export function verifyMediaToken(id:string,expires:string,token:string){if(!/^\d+$/.test(expires)||Number(expires)<Date.now()||Number(expires)>Date.now()+7*86400000)return false;return safeEqual(token,signature(id,expires));}
 const safeFileName=(name:string)=>name.replace(/[\r\n/\\]/g,'_').slice(0,180)||'attachment';
 /** Writes the bytes under a fresh key and records the asset; the file is removed again if the record cannot be saved. */
-export async function storeMedia(input:{customerId:string;createdBy:string;fileName:string;mimeType:string;buffer:Buffer}){
+export async function storeMedia(input:{customerId:string;createdBy:string;fileName:string;mimeType:string;buffer:Buffer;draft?:DraftUpload}){
   const key=randomUUID();await mkdir(storage(),{recursive:true});
   await writeFile(path.join(storage(),key),input.buffer,{flag:'wx',mode:0o600});
-  try { return await db.mediaAsset.create({data:{customerId:input.customerId,createdBy:input.createdBy,fileName:safeFileName(input.fileName),mimeType:input.mimeType,storageKey:key,size:input.buffer.length}}); } catch(error) { await unlink(path.join(storage(),key)).catch(()=>{}); throw error; }
+  try {
+    const data={customerId:input.customerId,createdBy:input.createdBy,fileName:safeFileName(input.fileName),mimeType:input.mimeType,storageKey:key,size:input.buffer.length};
+    const draft=input.draft;
+    if(!draft) return await db.mediaAsset.create({data});
+    const {writeRoom}=await import('./inbox-private-service');
+    return await writeRoom(draft.actor,draft.target.scope,async(tx,ctx)=>{
+      if(draft.actor.id!==data.createdBy || ctx.party?.id!==input.customerId ||
+        ctx.input.platform!=='WHATSAPP' || !ctx.input.conversationId || ctx.threadId!==ctx.input.conversationId)
+        throw new HttpError(409,'附件的收件人或会话已变化');
+      return tx.mediaAsset.create({data:{...data,draftFile:{create:{
+        userId:draft.actor.id,businessKey:ctx.assetId,conversationId:ctx.threadId,
+      }}}});
+    });
+  } catch(error) { await unlink(path.join(storage(),key)).catch(()=>{}); throw error; }
 }
 async function discardMedia(asset:{id:string;storageKey:string}){await db.mediaAsset.delete({where:{id:asset.id}}).catch(()=>{});await unlink(path.join(storage(),asset.storageKey)).catch(()=>{});}
-export async function uploadMedia(file:File,customerId:string,user:Actor){
+export async function uploadMedia(file:File,customerId:string,user:Actor,target?:unknown){
+  const draft=parseUpload(user,customerId,target);
   await accessible(customerId,user);
   if(!MEDIA_TYPES_ALLOWED.has(file.type))throw new HttpError(400,'支持图片、PDF、音视频、Office 文档、ZIP 和文本文件');
   const kind=mediaKind(file.type),maxMB=kind==='image'?5:['audio','video'].includes(kind)?16:20;
   if(!file.size||file.size>maxMB*1024*1024)throw new HttpError(400,`该文件类型须在 1 字节至 ${maxMB} MB 之间`);
-  return storeMedia({customerId,createdBy:user.id,fileName:file.name,mimeType:file.type,buffer:Buffer.from(await file.arrayBuffer())});
+  return storeMedia({customerId,createdBy:user.id,draft,fileName:file.name,mimeType:file.type,buffer:Buffer.from(await file.arrayBuffer())});
 }
 export async function readMedia(id:string){const asset=await db.mediaAsset.findUnique({where:{id}});if(!asset)throw new HttpError(404,'文件不存在');return {asset,buffer:await readFile(path.join(storage(),asset.storageKey)).catch(()=>{throw new HttpError(404,'文件已不可用，请重新上传');})};}
 

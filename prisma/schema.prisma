@@ -324,6 +324,7 @@ model LeadSubmission {
 }
 
 model WhatsAppMessage {
+ draftFile InboxDraftFile?
  inboundItem CrmInbound?
  sendKind String? @db.VarChar(32)
  sendTemplateId String?
@@ -704,6 +705,7 @@ model WorkflowEvent {
  @@index([customerId, happenedAt])
 }
 model MediaAsset {
+ draftFile InboxDraftFile?
  id String @id @default(cuid())
  customerId String
  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -2744,6 +2746,20 @@ model InboxDraft {
  updatedAt   DateTime @updatedAt
  @@index([assetId,threadId])
  @@index([userId,updatedAt])
+}
+
+// A file selected in the new composer remains private until a confirmed outbound.
+// Legacy MediaAsset rows retain their previous visibility without a backfill.
+model InboxDraftFile {
+ mediaId        String @id
+ media          MediaAsset @relation(fields:[mediaId], references:[id], onDelete:Cascade)
+ userId         String
+ businessKey    String @db.Char(64)
+ conversationId String
+ messageId      String? @unique
+ message        WhatsAppMessage? @relation(fields:[messageId], references:[id], onDelete:SetNull)
+ createdAt      DateTime @default(now())
+ @@index([userId, businessKey, conversationId])
 }
 
 model InboxAnnotation {

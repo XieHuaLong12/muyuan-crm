@@ -1,4 +1,4 @@
-import { allowedWaFiles } from './wa-visibility';
+import { roomFiles } from './inbox-file-service';
 import { db } from '@/lib/db';
 
 /** Withdrawn content and revoked assets must also disappear from secondary materializations.
@@ -87,7 +87,11 @@ async function loadRoom(user: Actor, ctx: RoomContext, ids: string[]): Promise<P
     readTranslations(ctx, messages),
     draft.attachments.length && ctx.party
       ? db.mediaAsset.findMany({
-          where: { customerId: ctx.party.id, AND: [await allowedWaFiles(ctx.party.id)], id: { in: draft.attachments } },
+          where: {
+            customerId: ctx.party.id,
+            AND: [await roomFiles(ctx.party.id, { userId: user.id, businessKey: assetId, conversationId: threadId })],
+            id: { in: draft.attachments },
+          },
           select: { id: true, fileName: true, mimeType: true, size: true },
         })
       : [],
@@ -138,16 +142,14 @@ async function searchRoom(user: Actor, ctx: RoomContext, f: Extract<Action, { op
     to: f.to ? new Date(f.to) : undefined,
     query: f.q,
   });
-  const items = rows
-    .slice(0, 30)
-    .map(({ id, text, file, direction, sentAt }) => ({
-      id,
-      text: text.slice(0, 320),
-      file,
-      direction,
-      at: sentAt.toISOString(),
-      starred: ids.has(id),
-    }));
+  const items = rows.slice(0, 30).map(({ id, text, file, direction, sentAt }) => ({
+    id,
+    text: text.slice(0, 320),
+    file,
+    direction,
+    at: sentAt.toISOString(),
+    starred: ids.has(id),
+  }));
   return { items, next: rows.length > 30 ? items.at(-1)!.id : null };
 }
 
@@ -195,7 +197,11 @@ export async function inboxPrivate(user: Actor, raw: unknown) {
           !ctx.wa ||
           !ctx.party ||
           (await tx.mediaAsset.count({
-            where: { id: { in: a.draft.attachments }, customerId: ctx.party.id, AND: [await allowedWaFiles(ctx.party.id, tx)] },
+            where: {
+              id: { in: a.draft.attachments },
+              customerId: ctx.party.id,
+              AND: [await roomFiles(ctx.party.id, { userId: user.id, businessKey: assetId, conversationId: threadId }, tx)],
+            },
           })) !== a.draft.attachments.length
         )
           throw new HttpError(409, '附件不在当前客户，或当前会话不支持附件');

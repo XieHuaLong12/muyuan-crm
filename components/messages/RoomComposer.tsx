@@ -176,6 +176,7 @@ export function RoomComposer({
       const data = new FormData();
       data.set('customerId', wa.customer.id);
       data.set('file', chosen);
+      data.set('draftTarget', JSON.stringify({ actorId, scope }));
       const response = await fetch('/api/whatsapp/media', { method: 'POST', body: data });
       const json = await response.json();
       if (!json.success) throw new Error(json.error || '文件上传失败');
@@ -353,6 +354,7 @@ export function RoomComposer({
       )}
       {panel === 'materials' && wa && (
         <MaterialsPanel
+          draftTarget={{ actorId, scope }}
           customerId={wa.customer.id}
           timezone={timezone}
           canChat={!blocked}
