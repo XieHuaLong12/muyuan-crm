@@ -1,22 +1,6 @@
 import type { NextConfig } from 'next';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
-
-// Old addresses that moved into a merged page. Bookmarks keep working and query strings are passed through.
-const moved: [string, string][] = [
-  ['/command-center/analysis', '/command-center'],
-  ['/finance', '/command-center'],
-  ['/command-center/countries', '/command-center'],
-  ['/command-center/plan', '/command-center'],
-  ['/command-center/legacy', '/command-center'],
-  ['/analytics', '/command-center/customers'],
-  ['/funnel', '/command-center'],
-  ['/orders/list', '/orders'],
-  ['/customer-directory', '/customers'],
-  ['/whatsapp', '/messages'],
-  ['/whatsapp/inbox', '/messages'],
-  ['/today', '/workbench'],
-  ['/growth', '/growth/intake'],
-];
+import { moved } from './lib/legacy-entry';
 
 // Hostinger's build container caps processes and threads per user. By default Next starts one build worker per CPU
 // the host reports, and each worker's native SWC binding starts a Tokio runtime with one thread per CPU, so on a
@@ -39,7 +23,7 @@ const config = (phase: string): NextConfig => ({
   experimental: { cpus: buildWorkers },
   distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
   async redirects() {
-    return moved.map(([source, destination]) => ({ source, destination, permanent: false }));
+    return Object.entries(moved).map(([source, destination]) => ({ source, destination, permanent: false }));
   },
   // Phones must pick up a new service worker on the next visit, even behind a caching proxy or CDN.
   // Product photos keep their file names when they are replaced, so they are revalidated the same way.
