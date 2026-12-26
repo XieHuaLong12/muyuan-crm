@@ -22,7 +22,13 @@ export const openInbound = {answeredBy:null,message:{NOT:withdrawnWa}} satisfies
 const dateOnlyHistory={replyItems:{none:{}},whatsappMessages:{none:{direction:'INBOUND'}}} satisfies Prisma.CustomerWhereInput;
 
 // Assigned but nobody has contacted the customer yet.
-const PENDING_FIRST_CONTACT:Prisma.CustomerWhereInput={historyState:null,manualContactAt:null,replyItems:{none:openInbound},firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null};
+// Reject customers with no first-contact deadline or an existing touch before
+// probing the receipt ledger. On newly imported data a correlated anti-join
+// may otherwise scan the ledger once per customer if index stats are stale.
+const PENDING_FIRST_CONTACT:Prisma.CustomerWhereInput={
+ historyState:null,manualContactAt:null,firstContactDueAt:{not:null},firstContactAt:null,
+ contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null,replyItems:{none:openInbound},
+};
 const openTaskDueBefore=(at:Date):Prisma.CustomerWhereInput=>({tasks:{some:{deletedAt:null,status:{not:'DONE'},dueDate:{lt:at}}}});
 // Automated tasks that only restate the first-contact or follow-up date already shown on the row.
 const RESTATED_TASKS=['first-contact:','follow:'];

@@ -7,6 +7,7 @@ import { unifiedRooms } from '../../services/inbox-rooms-service';
 import { todayDesk } from '../../services/crm-today-service';
 import { customerWorkspace } from '../../services/customer-list-service';
 import { notificationFeed } from '../../services/notification-service';
+import { salesQueue } from '../../services/bos-sales-service';
 import { pendingReplies } from '../../services/crm-pending-reply-service';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
@@ -170,7 +171,14 @@ async function main() {
       const desk = await run(prefix + 'today', () => todayDesk(usr, {}));
       assert.equal(desk.rows.length, 20);
       await run(prefix + 'customers', () => customerWorkspace(usr, { filter: {} }));
-      await run(prefix + 'notifications', () => notificationFeed(usr));
+      const feed = await run(prefix + 'notifications', () => notificationFeed(usr));
+      assert.equal(feed.viewerId, usr.id);
+      assert.ok(feed.counts.unreadConversations >= 180);
+      if (usr.role === 'SALES' && trail === 0) {
+        const queue = await run(prefix + 'queue', () => salesQueue(usr, { queue: 'today' }, new Date(feed.at)));
+        assert.equal(feed.counts.today, queue.total);
+        assert.ok(queue.total >= 180 && feed.counts.todayOverdue <= queue.total);
+      }
     }
   }
   const f = await unifiedRooms(users[0], { platform: 'WHATSAPP', q: 'shipping probe 1195', limit: 1 });
