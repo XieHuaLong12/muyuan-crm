@@ -1,9 +1,9 @@
 /** Explicit offline load fixture and read-path checks. Never runs in builds, normal tests or migrations. */
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { db } from '../../lib/db';
-import { unifiedRooms } from '../../services/inbox-rooms-service';
+import { unifiedRooms, waStatsSql } from '../../services/inbox-rooms-service';
 import { todayDesk } from '../../services/crm-today-service';
 import { customerWorkspace } from '../../services/customer-list-service';
 import { notificationFeed } from '../../services/notification-service';
@@ -159,7 +159,26 @@ async function main() {
       pendingReplies({ sourceDetail: start, ...(usr.role === 'SALES' ? { ownerId: usr.id } : {}) }),
     );
     assert.equal([...a.values()].flat().length, usr.role === 'ADMIN' ? 360 : 180);
+    const rooms = await unifiedRooms(usr, {});
+    const readSet = async (onlyUnread: boolean) => {
+      const stats = waStatsSql(usr, Prisma.empty, undefined, onlyUnread);
+      return db.$queryRaw<
+        {
+          customerId: string;
+          conversationId: string | null;
+          newest: string;
+          unread: bigint;
+          ownerId: string | null;
+        }[]
+      >(Prisma.sql`
+        SELECT r.customerId, r.conversationId, r.newest, r.unread, c.ownerId FROM (${stats}) r
+        JOIN Customer c ON c.id=r.customerId WHERE r.unread>0 ORDER BY r.customerId,r.newest`);
+    };
     for (let trail = 0; trail < 3; trail++) {
+      const full = await run(prefix + 'unread-full', () => readSet(false));
+      const limited = await run(prefix + 'unread-optimized', () => readSet(true));
+      assert.deepEqual(limited, full);
+      assert.ok(full.length >= (usr.role === 'ADMIN' ? 360 : 180));
       const input = { platform: 'WHATSAPP', limit: 60 };
       const list = await run(prefix + 'inbox', () => unifiedRooms(usr, input));
       const matches = await run(prefix + 'filter', () => unifiedRooms(usr, { ...input, q: 'QA41Scale' }));
@@ -174,6 +193,7 @@ async function main() {
       const feed = await run(prefix + 'notifications', () => notificationFeed(usr));
       assert.equal(feed.viewerId, usr.id);
       assert.ok(feed.counts.unreadConversations >= 180);
+      assert.equal(feed.counts.unreadConversations, rooms.counts.unread);
       if (usr.role === 'SALES' && trail === 0) {
         const queue = await run(prefix + 'queue', () => salesQueue(usr, { queue: 'today' }, new Date(feed.at)));
         assert.equal(feed.counts.today, queue.total);

@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../lib/db';
 import { hashPassword, type Actor } from '../lib/auth';
 import { notificationFeed } from '../services/notification-service';
-import { unifiedRooms } from '../services/inbox-rooms-service';
+import { identityKey } from '../lib/contact-identity';
+import { businessKey } from '../services/wa-business-service';
+import { inboxUnreadSnapshot, unifiedRooms } from '../services/inbox-rooms-service';
 import { deleteTestCustomers } from './identity-test-cleanup';
 
 test('M01 角标与有权查看的未读会话一致，个人新来信提醒仍限负责人，查看与转交各自生效', async () => {
@@ -56,5 +58,92 @@ test('M01 角标与有权查看的未读会话一致，个人新来信提醒仍�
   } finally {
     await deleteTestCustomers({ where: { sourceDetail: key } });
     await db.user.delete({ where: { id: sales.id } });
+  }
+});
+
+test('M01 角标保留无回执会话的回复判定，混合回执时只计一次，撤权后不再计数', async () => {
+  const admin = await db.user.findUniqueOrThrow({
+    where: { email: 'admin@example.com' },
+    select: { id: true, email: true, name: true, role: true },
+  });
+  const prefix = randomUUID();
+  const asset = businessKey('cloud_api', prefix);
+  const before = (await inboxUnreadSnapshot(admin)).total;
+  const customer = await db.customer.create({ data: { name: prefix, ownerId: admin.id } });
+  try {
+    const key = identityKey(prefix, customer.id);
+    const contact = await db.whatsAppContact.create({
+      data: {
+        identityKey: key,
+        provider: 'cloud_api',
+        accountId: prefix,
+        peerId: prefix,
+        customerId: customer.id,
+        status: 'MANUAL',
+      },
+    });
+    const room = await db.whatsAppConversation.create({
+      data: { identityKey: key, contactId: contact.id, externalId: key },
+    });
+    const check = async (newest?: string) => {
+      const badge = await inboxUnreadSnapshot(admin);
+      const list = await unifiedRooms(admin, { platform: 'WHATSAPP', q: prefix, status: 'UNREAD' });
+      const expected = newest ? 1 : 0;
+      assert.equal(list.counts.total, expected);
+      assert.equal(badge.total, before + expected);
+      const here = badge.personal.filter((x) => x.customerId === customer.id);
+      assert.equal(here.length, expected);
+      if (newest) assert.ok(here[0].newest?.endsWith('|' + newest));
+    };
+    const at = Date.now() - 60000;
+    const add = async (i: number, inbound: boolean, status: string) =>
+      db.whatsAppMessage.create({
+        data: {
+          customerId: customer.id,
+          conversationId: room.id,
+          source: 'cloud_api',
+          providerAccountId: prefix,
+          direction: inbound ? 'INBOUND' : 'OUTBOUND',
+          status,
+          sentAt: new Date(at + i * 1000),
+          content: prefix + '-' + i,
+          raw: '{}',
+        },
+      });
+    const legacy = await add(1, true, 'RECEIVED');
+    await add(2, false, 'FAILED');
+    await check(legacy.id);
+    await add(3, false, 'SENT');
+    await check();
+    const tracked = await add(4, true, 'RECEIVED');
+    await db.crmInbound.create({
+      data: {
+        messageId: tracked.id,
+        customerId: customer.id,
+        conversationId: room.id,
+        receivedAt: tracked.sentAt,
+      },
+    });
+    const late = await add(5, false, 'DELIVERED');
+    await check(tracked.id);
+    await db.crmInbound.update({ where: { messageId: tracked.id }, data: { answeredBy: late.id } });
+    await check();
+    const fresh = await add(6, true, 'RECEIVED');
+    await check(fresh.id);
+    await db.inboxBusinessPolicy.create({
+      data: {
+        key: asset,
+        provider: 'cloud_api',
+        accountId: prefix,
+        mode: 'REVOKED',
+        brand: 'local',
+        alias: 'local',
+        updatedBy: admin.id,
+      },
+    });
+    await check();
+  } finally {
+    await db.inboxBusinessPolicy.deleteMany({ where: { key: asset } });
+    await deleteTestCustomers({ where: { id: customer.id } });
   }
 });

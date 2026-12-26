@@ -53,7 +53,7 @@ type RoomStat = {
 export async function waStats(user: Actor, filters: Prisma.Sql = Prisma.empty, match?: Prisma.Sql) {
   return db.$queryRaw<RoomStat[]>(waStatsSql(user, filters, match));
 }
-export function waStatsSql(user: Actor, filters: Prisma.Sql, match?: Prisma.Sql) {
+export function waStatsSql(user: Actor, filters: Prisma.Sql, match?: Prisma.Sql, onlyUnread = false) {
   // Evaluate matches on the same visible rows as preview and unread counts.
   // An older match selects the room, not just the matching message as its preview.
   // Group by the complete identity tuple before counting unseen messages.
@@ -72,7 +72,9 @@ export function waStatsSql(user: Actor, filters: Prisma.Sql, match?: Prisma.Sql)
         ci.messageId AS registered,ci.answeredBy,
         CASE WHEN m.direction='OUTBOUND' AND m.status IN ('SENT','DELIVERED','READ') AND COALESCE(m.countsReply,1)=1
           THEN m.sentAt END AS answered ${search}
-      FROM WhatsAppMessage m JOIN Customer c ON c.id=m.customerId
+      FROM WhatsAppMessage m
+      ${onlyUnread ? unreadCandidates : Prisma.empty}
+      JOIN Customer c ON c.id=m.customerId
       LEFT JOIN WhatsAppConversation conv ON conv.id=m.conversationId
       LEFT JOIN WhatsAppContact ct ON ct.id=conv.contactId
       LEFT JOIN WhatsAppReadState readState ON readState.customerId=m.customerId AND readState.userId=${user.id}
@@ -118,16 +120,33 @@ export function waStatsSql(user: Actor, filters: Prisma.Sql, match?: Prisma.Sql)
 export async function ownUnread(user: Actor) {
   return (await waStats(user, Prisma.sql`AND c.ownerId=${user.id}`)).filter((r) => Number(r.unread) > 0);
 }
+// The periodic badge needs neither the last preview nor the last activity date.
+// Keep every legacy message for its stable MIN(id) anchor, and the entire direct
+// conversation if even one inbound lacks a ledger row (outbounds can settle it).
+// Other inbound messages use only their own ledger pointer. UNION de-duplicates
+// overlapping cases. Scope, withdrawals, authorization and read state still run
+// in waStatsSql. Never use this subset to render the inbox list.
+const unreadCandidates = Prisma.sql`
+  JOIN (
+    SELECT archived.id FROM WhatsAppMessage archived WHERE archived.conversationId IS NULL
+    UNION
+    SELECT openItem.messageId FROM CrmInbound openItem WHERE openItem.answeredBy IS NULL
+    UNION
+    SELECT related.id FROM WhatsAppMessage related
+    WHERE related.conversationId IN (
+      SELECT incoming.conversationId FROM WhatsAppMessage incoming
+      LEFT JOIN CrmInbound ledger ON ledger.messageId=incoming.id
+      WHERE incoming.conversationId IS NOT NULL AND incoming.direction='INBOUND'
+        AND incoming.source IN ('cloud_api','gupshup') AND ledger.messageId IS NULL
+    )
+  ) candidate ON candidate.id=m.id`;
+
 type NoticeRoom = Pick<RoomStat, 'customerId' | 'newest'>;
 
 /** The inbox badge covers the viewer's whole unfiltered inbox. Only the owner
  * receives a new-message alert. Do not look up anyone else's message bodies. */
 export async function inboxUnreadSnapshot(user: Actor): Promise<{ total: number; personal: NoticeRoom[] }> {
-  if (user.role !== 'ADMIN') {
-    const personal = await ownUnread(user);
-    return { total: personal.length, personal };
-  }
-  const stats = waStatsSql(user, Prisma.empty);
+  const stats = waStatsSql(user, Prisma.empty, undefined, true);
   const rows = await db.$queryRaw<(NoticeRoom & { ownerId: string | null })[]>(Prisma.sql`
     SELECT r.customerId, r.newest, c.ownerId FROM (${stats}) r
     JOIN Customer c ON c.id=r.customerId WHERE r.unread>0`);
