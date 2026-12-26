@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { adSource } from './ad-owner-service';
 
 export type DealTimeSource = 'EXACT' | 'RECORDED_AT' | 'DATE_ONLY';
 
@@ -11,8 +12,10 @@ export async function freezeOrderAttribution(tx: Prisma.TransactionClient, order
     tx.customerLeadAttribution.findFirst({ where, orderBy: [{ occurredAt: 'asc' }, { leadKey: 'asc' }] }),
     tx.customerLeadAttribution.findFirst({ where, orderBy: [{ occurredAt: 'desc' }, { leadKey: 'desc' }] }),
   ]);
-  const dimension = last?.adId ? await tx.adDimension.findFirst({ where: { adId: last.adId }, orderBy: { syncedAt: 'desc' } }) : null;
-  const snapshot = JSON.parse(JSON.stringify({ at: orderDate, timeSource, firstTouch: first, lastTouch: last, ad: dimension,
+  const { accountId, dimension } = await adSource(tx, last?.adId, last?.accountId);
+  const verifiedAdAccount = accountId && !last?.accountId && !dimension
+    ? { adId: last?.adId, accountId, source: 'UNIQUE_AD_METRIC' } : undefined;
+  const snapshot = JSON.parse(JSON.stringify({ at: orderDate, timeSource, firstTouch: first, lastTouch: last, ad: dimension, verifiedAdAccount,
     rule: 'LAST_META_TOUCH_BEFORE_ORDER', missingSource: !last, phoneAtOrder: (await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { phoneE164: true } })).phoneE164 })) as Prisma.InputJsonValue;
   return tx.orderAttribution.create({ data: { orderId, status: last ? 'ATTRIBUTED' : 'UNATTRIBUTED',
     firstLeadKey: first?.leadKey, lastLeadKey: last?.leadKey, campaignId: last?.campaignId || dimension?.campaignId,

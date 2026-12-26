@@ -11,6 +11,32 @@ import { Header, Card, EmptyState, Badge } from '@/components/ui/bos';
 import { adminWorkspacePage } from '@/services/workspace-page';
 import { adIdentityChain } from '@/services/identity-chain-service';
 export const dynamic = 'force-dynamic';
+function sourceLabel(source: string, platform: string | null, formName: string | null, formId: string | null) {
+  if (source === 'CTWA') return '广告直达 WhatsApp';
+  const channel = /^(facebook|fb)$/i.test(platform || '')
+    ? 'Facebook'
+    : /^(instagram|ig)$/i.test(platform || '')
+      ? 'Instagram'
+      : '';
+  if (source === 'SOCIAL') return (channel || '社交') + ' 互动';
+  if (source === 'MANUAL') return '手工登记';
+  if (formName || formId) return [channel, formName || '表单 ' + formId].filter(Boolean).join(' · ');
+  return channel || '入口待核实';
+}
+function waLabel(provider: string) {
+  return (
+    (
+      {
+        meta: 'Meta',
+        whatsapp: 'WhatsApp',
+        gupshup: 'Gupshup',
+        web: '网页版',
+        whatsapp_web: '网页版',
+        legacy: '历史导入',
+      } as Record<string, string>
+    )[provider.toLowerCase()] || '其他渠道'
+  );
+}
 export default async function Page({
   params,
   searchParams,
@@ -21,14 +47,19 @@ export default async function Page({
   const { user, boot } = await adminWorkspacePage();
   const { adId } = await params;
   const search = await searchParams;
-  if (!/^[a-zA-Z0-9_.-]{1,191}$/.test(adId))
+  const validId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,191}$/.test(value);
+  const hasBadAccount = search.accountId !== undefined && search.accountId !== '' && !validId(search.accountId);
+  const hasBadDate =
+    !!(search.from || search.to) &&
+    (!adDate.safeParse(search.from).success || !adDate.safeParse(search.to).success || search.from! > search.to!);
+  if (!validId(adId) || hasBadAccount || hasBadDate)
     return (
       <BOSShell boot={boot}>
-        <EmptyState title="广告编号无法识别" description="请从广告效果页重新选择广告。" />
+        <EmptyState title="广告或日期范围无法识别" description="请从广告效果页重新选择账户、广告和日期。" />
       </BOSShell>
     );
   const page = Number(search.page) || 1;
-  const accountId = search.accountId && /^[a-zA-Z0-9_.-]{1,191}$/.test(search.accountId) ? search.accountId : undefined;
+  const accountId = search.accountId || undefined;
   const range =
     adDate.safeParse(search.from).success && adDate.safeParse(search.to).success
       ? { from: search.from, to: search.to }
@@ -71,18 +102,20 @@ export default async function Page({
           <p>{r.definition}。每页 25 条留资，报价和订单各显示最近 50 条。</p>
         </Card>
         {!r.leads.length ? (
-          <EmptyState title="暂无可访问的留资" description="检查广告 ID 或客户权限；不生成模拟客户。" />
+          <EmptyState title="暂无可访问的留资" description="请核对广告编号、留资时间和可查看的账户范围。" />
         ) : (
           r.leads.map((l) => (
-            <Card key={l.id}>
+            <Card key={l.id} className="mu-ad-touch">
               <h2>
                 <Link href={`/customers/${l.customer!.id}`}>{l.customer!.name}</Link>{' '}
                 <Badge>{stages[l.customer!.stage as keyof typeof stages] || l.customer!.stage}</Badge>{' '}
-                <Badge>{isQualified(l.customer!) ? '有效客户' : '未认定有效'}</Badge>{' '}
+                <Badge tone={isQualified(l.customer!) ? 'green' : 'neutral'}>
+                  {isQualified(l.customer!) ? '有效客户' : '未认定有效'}
+                </Badge>{' '}
                 <Badge>{buyerGroups[l.customer!.buyer]}</Badge>
               </h2>
               <p>
-                {l.leadKey} ·{' '}
+                {sourceLabel(l.source, l.platform, l.formName, l.formId)} ·{' '}
                 {l.occurredAt
                   ? new Intl.DateTimeFormat('zh-CN', {
                       timeZone: boot.settings.timezone,
@@ -90,16 +123,19 @@ export default async function Page({
                       timeStyle: 'short',
                     }).format(l.occurredAt)
                   : '原始留资时间未知'}{' '}
-                · {l.formName || l.formId || '未关联表单'}
+                · {l.accountId ? '账户 ' + l.accountId : '账户待核实'} · 留资尾号 {l.id.slice(-6)}
               </p>
               <p>
-                Campaign {l.campaignName || l.campaignId || '—'} → Ad Set {l.adsetName || l.adsetId || '—'} → Ad{' '}
-                {l.adName || l.adId || '—'} → Creative {l.creativeName || l.creativeId || '—'}
+                系列 {l.campaignName || l.campaignId || '未记录'} → 广告组 {l.adsetName || l.adsetId || '未记录'} →
+                广告 {l.adName || l.adId || '—'} → 素材 {l.creativeName || l.creativeId || '未记录'}
               </p>
               <p>
-                消息 {l.customer!._count.whatsappMessages} 条；
+                WhatsApp 消息 {l.customer!._count.whatsappMessages} 条 ·
                 {l
-                  .customer!.whatsappContacts.map((c) => `${c.provider} / ${c.status} / ${c._count.conversations} 个会话`)
+                  .customer!.whatsappContacts.map(
+                    (c) =>
+                      `${waLabel(c.provider)} · ${c.status === 'MATCHED' ? '已关联' : '待核实'} · ${c._count.conversations} 个会话`,
+                  )
                   .join(' · ') || '暂无绑定会话'}
               </p>
               <p>
@@ -107,7 +143,7 @@ export default async function Page({
                 {l.customer!.quotations.length
                   ? l.customer!.quotations.map((q) => (
                       <Link key={q.id} href={'/products/quotes/' + encodeURIComponent(q.id)}>
-                        {q.quoteNumber} ({q.status})　
+                        {q.quoteNumber}　
                       </Link>
                     ))
                   : '暂无'}
@@ -120,23 +156,32 @@ export default async function Page({
                         <Link href={`/orders/detail/${o.id}`}>{o.orderNo}</Link>{' '}
                         {o.deal
                           ? `${o.deal.currency} 销售额 ${o.deal.dealAmount} / 毛利 ${o.deal.grossProfit}`
-                          : '财务数据未登记'}
-                        ；
+                          : '财务数据未登记'}{' '}
                       </span>
                     ))
                   : '暂无'}
               </p>
-              <Link className="bos-text-link" href={`/customers/${l.customer!.id}`}>
-                查看完整档案
-              </Link>
-              　
-              <Link className="bos-text-link" href={'/messages?customer=' + encodeURIComponent(l.customer!.id)}>
-                打开会话
-              </Link>
-              　
-              <Link className="bos-text-link" href={'/products/quotes/new?customerId=' + encodeURIComponent(l.customer!.id)}>
-                准备报价
-              </Link>
+              <div className="mu-ad-actions">
+                <Link className="bos-button" href={`/customers/${l.customer!.id}`}>
+                  查看完整档案
+                </Link>
+                <Link
+                  className="bos-button bos-button-primary"
+                  href={
+                    l.socialThreadId
+                      ? '/messages?social=' + encodeURIComponent(l.socialThreadId)
+                      : '/messages?customer=' + encodeURIComponent(l.customer!.id)
+                  }
+                >
+                  打开会话
+                </Link>
+                <Link
+                  className="bos-button"
+                  href={'/products/quotes/new?customerId=' + encodeURIComponent(l.customer!.id)}
+                >
+                  准备报价
+                </Link>
+              </div>
             </Card>
           ))
         )}

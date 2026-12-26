@@ -6,6 +6,7 @@ import { type Actor, HttpError, requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { isQualified } from '@/lib/metrics';
 import { dayKey, localDate } from '@/lib/time';
+import { frozenAdOwner, inferredOwners } from './ad-owner-service';
 import { accountDay } from '@/lib/ad-account';
 import { verifiedAdBatch,metricKey } from './ad-spend-service';
 import { socialEvidence } from './crm-touch-service';
@@ -32,34 +33,6 @@ export type AdReconciliation = {
   accountId: string; timezone: string; from: string; to: string; page: number; pageSize: number; total: number;
   unassignedLeads: number; unassignedOrders: number; rows: AdReconciliationRow[]; notes: string[];
 };
-
-// A frozen order must never follow a later change to the customer's current leads.
-function frozenOwner(snapshot: Prisma.JsonValue, adId: string | null) {
-  const source = snapshot as { lastTouch?: { accountId?: unknown; adId?: unknown }; ad?: { accountId?: unknown; adId?: unknown } } | null;
-  for (const touch of [source?.lastTouch, source?.ad]) {
-    // A contradictory lock is not missing evidence. Do not infer a different account from the current directory.
-    if (touch?.adId && touch.adId !== adId) return '';
-    if (typeof touch?.accountId === 'string' && touch.accountId.trim()) return normalizeAccountId(touch.accountId);
-  }
-  return null;
-}
-
-// Some historical leads have only an ad ID. Never infer ownership from a query
-// already scoped to the selected account, which would hide ambiguous matches.
-async function inferredOwners(adIds: string[]) {
-  const owners = new Map<string, string | null>();
-  if (!adIds.length) return owners;
-  const where = { adId: { in: adIds } };
-  const [directory, facts] = await Promise.all([
-    db.adDimension.findMany({ where, select: { adId: true, accountId: true } }),
-    db.adDailyMetric.groupBy({ by: ['accountId', 'adId'], where: { ...where, grain: 'AD' } }),
-  ]);
-  for (const entry of [...directory, ...facts]) {
-    const owner = normalizeAccountId(entry.accountId);
-    if (owner) owners.set(entry.adId, owners.has(entry.adId) && owners.get(entry.adId) !== owner ? null : owner);
-  }
-  return owners;
-}
 
 const metricSelect = {
   metricDate: true, adId: true, accountId:true, syncedAt:true,currency: true, spend: true, leads: true, metaPurchases: true,
@@ -174,11 +147,11 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
     db.adVerifiedDay.findMany({where:{accountId:{in:aliases},metricDate}}),
   ]);
   const locked = orders.flatMap(({ deal, attribution, feedback }) => deal && attribution
-    ? [{ deal, adId: attribution.adId, owner: frozenOwner(attribution.snapshot, attribution.adId), feedback }] : []);
+    ? [{ deal, adId: attribution.adId, owner: frozenAdOwner(attribution.snapshot, attribution.adId, normalizeAccountId), feedback }] : []);
   const missingOwners = new Set<string>();
   for (const lead of leads) if (!lead.accountId && lead.adId) missingOwners.add(lead.adId);
   for (const order of locked) if (order.owner === null && order.adId) missingOwners.add(order.adId);
-  const owners = await inferredOwners([...missingOwners]);
+  const owners = await inferredOwners(db, [...missingOwners], normalizeAccountId);
   const sourceKey=(m:Pick<Metric,'accountId'|'metricDate'|'adId'|'currency'>)=>
     JSON.stringify([m.accountId,metricKey(m.metricDate),m.adId,m.currency]);
   const source=new Map(metrics.map(m=>[sourceKey(m),m]));

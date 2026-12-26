@@ -3,6 +3,8 @@ import {visibleLegacyFollowUps,legacyWaRows} from './wa-legacy-visibility';
 import {allowedUnmatched,allowedWaMessages,allowedWaContacts} from './wa-visibility';
 import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
 import {socialEvidence} from './crm-touch-service';
+import { frozenAdOwner } from './ad-owner-service';
+import { socialThreadScope } from './social-policy';
 import { adAccountKey,adAccountAliases } from '@/lib/ad-account';
 import { adDate,shiftAdDate } from '@/lib/ad-dates';
 import { localDate } from '@/lib/time';
@@ -32,16 +34,43 @@ export async function adIdentityChain(input:unknown,user:Actor){
     ...(q.accountId?{accountId:{in:adAccountAliases(q.accountId)}}:{}),
     ...(dates&&setting?{occurredAt:{gte:localDate(dates.from+'T00:00',setting.timezone),lt:localDate(shiftAdDate(dates.to,1)+'T00:00',setting.timezone)}}:{})};
   const [leads,total]=await Promise.all([
-    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},quotations:{where:{status:'SENT',sentAt:{not:null}},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},orders:{where:{status:{not:'CANCELLED'},attribution:{status:'ATTRIBUTED',adId:q.adId}},select:{id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},attribution:{select:{lastLeadKey:true}}},take:50,orderBy:{orderDate:'desc'}},whatsappContacts:{where:waContacts,select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:{where:waMessages}}}}}}}),
+    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},quotations:{where:{status:'SENT',sentAt:{not:null}},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},whatsappContacts:{where:waContacts,select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:{where:waMessages}}}}}}}),
     db.customerLeadAttribution.count({where}),
   ]);
+  const customerIds=Array.from(new Set(leads.flatMap(l=>l.customerId?[l.customerId]:[])));
+  const socialIds=leads.flatMap(l=>{
+    const ref=l.source==='SOCIAL' && l.answers && typeof l.answers==='object' && !Array.isArray(l.answers) && l.answers.reference;
+    return typeof ref==='string' ? [ref] : [];
+  });
+  // Apply the account filter before the per-customer limit. Never return the full private lock.
+  const [orders, sources] = await Promise.all([
+    db.order.findMany({
+      where:{customerId:{in:customerIds},customer:scope(user),status:{not:'CANCELLED'},attribution:{status:'ATTRIBUTED',adId:q.adId}},
+      orderBy:[{orderDate:'desc'},{id:'desc'}],take:10001,
+      select:{customerId:true,id:true,orderNo:true,deal:{select:{dealAmount:true,grossProfit:true,currency:true}},
+        attribution:{select:{lastLeadKey:true,snapshot:true}}},
+    }),
+    socialIds.length ? db.socialMessage.findMany({
+      where:{id:{in:socialIds},direction:'INBOUND',deletedAt:null,thread:{AND:[socialThreadScope(user),{purgePending:false,asset:{purgePending:false}}]}},
+      select:{id:true,threadId:true,thread:{select:{assetId:true,visitor:{select:{customerId:true}}}}},
+    }) : [],
+  ]);
+  if(orders.length>10000)throw new HttpError(400,'该广告在本页客户中超过 10000 笔订单，请缩小账户或留资范围');
+  const byKey=new Map(sources.map(m=>['social:'+identityKey(m.thread.assetId,m.threadId,m.id),m]));
+  const evidence=orders.map(o=>({customerId:o.customerId,owner:frozenAdOwner(o.attribution?.snapshot,q.adId),
+    order:{id:o.id,orderNo:o.orderNo,deal:o.deal,attribution:o.attribution?{lastLeadKey:o.attribution.lastLeadKey}:null}}));
   for (const lead of leads) hideClickId(lead.answers);
   const safe=leads.map(lead=>{
-    if (!lead.customer) return {...lead,customer:null};
+    const m=byKey.get(lead.leadKey);
+    const socialThreadId=(lead.source==='SOCIAL'&&m&&m.thread.visitor.customerId===lead.customerId)?m.threadId:null;
+    if (!lead.customer) return {...lead,socialThreadId:null,customer:null};
     const {manualFields,purchaseType,demandFields,intelligence,...customer}=lead.customer;
-    return {...lead,customer:{...customer,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
+    const account=q.accountId||adAccountKey(lead.accountId||'');
+    const linked=evidence.filter(e=>e.customerId===customer.id && (account ? e.owner===account :
+      e.owner!=='' && e.order.attribution?.lastLeadKey===lead.leadKey)).slice(0,50).map(e=>e.order);
+    return {...lead,socialThreadId,customer:{...customer,orders:linked,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
   });
-  return {query:q,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'留资可重复；报价是该客户历史事实，订单仅列固定归属于本广告的记录'};
+  return {query:q,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'同一客户可多次留资。报价按客户展示，订单按成交时锁定的广告和账户展示。缺少账户的留资只匹配订单锁定的同一条记录'};
 }
 export async function identityReview(input:unknown,user:Actor) {
   const q=z.object({q:z.string().trim().max(120).default(''),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(input);

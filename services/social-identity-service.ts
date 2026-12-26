@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { type Actor, HttpError, scope } from '@/lib/auth';
-import { adAccountKey } from '@/lib/ad-account';
+import { adSource } from './ad-owner-service';
 import { canonicalPhone, identityKey } from '@/lib/contact-identity';
 import { db } from '@/lib/db';
 import { safeEqual } from '@/lib/secret';
@@ -104,10 +104,7 @@ async function attachInquiry(tx: Tx, t: Thread, v: Input, customerId: string) {
   const existing = await tx.customerLeadAttribution.findUnique({ where: { leadKey: key } });
   if (existing?.customerId && existing.customerId !== customerId)
     throw new HttpError(409, '此次互动已关联其他客户，请先撤销错误关联');
-  const candidates = msg.adId
-    ? await tx.adDimension.findMany({ where: { adId: msg.adId }, orderBy: { syncedAt: 'desc' }, take: 10 })
-    : [];
-  const dim = new Set(candidates.map((x) => adAccountKey(x.accountId))).size === 1 ? candidates[0] : null;
+  const { accountId, dimension: dim } = await adSource(tx, msg.adId);
   const record = await tx.customerLeadAttribution.upsert({
     where: { leadKey: key },
     create: {
@@ -121,7 +118,7 @@ async function attachInquiry(tx: Tx, t: Thread, v: Input, customerId: string) {
       occurredAt: msg.sentAt,
       adId: msg.adId,
       adName: msg.adName || dim?.adName,
-      accountId: dim?.accountId,
+      accountId,
       adsetId: dim?.adsetId,
       adsetName: dim?.adsetName,
       campaignId: dim?.campaignId,

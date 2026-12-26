@@ -6,6 +6,7 @@ import { contactTurns } from '@/lib/contact-turns';
 import { loadContactEvents } from './contact-window-service';
 import { authorizedReplies } from './crm-queue-service';
 import { socialEvidence } from './crm-touch-service';
+import { frozenAdOwner } from './ad-owner-service';
 import { adAccountKey, adAccountAliases, accountDay } from '@/lib/ad-account';
 import { verifiedAdBatch,metricKey } from './ad-spend-service';
 import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
@@ -155,7 +156,15 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   if(dimensions.length>10000||storedMetrics.length>100000)throw new HttpError(400,'范围过大，请选择单个账户或缩短日期');
   // A campaign/ad filter must not inherit gaps from unrelated accounts.
   // A day with zero returned ads still has coverage, and a failed date can have no facts at all.
-  const dim = new Map(dimensions.map(d => [d.adId, d]));
+  // The same external ID can exist in multiple local accounts (imports and migrations).
+  // An unscoped lookup must not select whichever copy happened to sync last.
+  const ownerByAd = new Map<string, string | null>();
+  function noteOwner({adId,accountId}:{adId:string;accountId:string}) {
+    const key=adAccountKey(accountId);
+    ownerByAd.set(adId, ownerByAd.has(adId) && ownerByAd.get(adId)!==key ? null : key);
+  }
+  dimensions.forEach(noteOwner);
+  metrics.forEach(noteOwner);
   const byAccount = new Map(dimensions.map(d => [JSON.stringify([adAccountKey(d.accountId), d.adId]), d]));
   const scopedMetrics = metrics.filter(m => {
     const d = byAccount.get(JSON.stringify([adAccountKey(m.accountId), m.adId]));
@@ -185,8 +194,9 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   const daily=new Map<string,Prisma.Decimal>();
 
   const grouping=(v:{adId:string|null;accountId?:string|null;campaignId?:string|null;adsetId?:string|null;creativeId?:string|null})=>{
-    const ad=v.adId?(v.accountId?byAccount.get(JSON.stringify([adAccountKey(v.accountId),v.adId])):dim.get(v.adId)):null;
-    if(q.group==='account')return adAccountKey(v.accountId||ad?.accountId||'')||'UNATTRIBUTED';
+    const owner=v.accountId==null ? ownerByAd.get(v.adId || '') : adAccountKey(v.accountId);
+    const ad=v.adId&&owner ? byAccount.get(JSON.stringify([owner,v.adId])) : null;
+    if(q.group==='account')return adAccountKey(v.accountId||'')||'UNATTRIBUTED';
     return q.group==='campaign'?v.campaignId||ad?.campaignId||'UNATTRIBUTED':q.group==='adset'?v.adsetId||ad?.adsetId||'UNATTRIBUTED':q.group==='creative'?v.creativeId||'UNKNOWN_CREATIVE':v.adId||'UNATTRIBUTED';
   };
   type Row = AdFinancials & {
@@ -211,6 +221,10 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   };
   // Match the actual ad before grouping: another ad in the same campaign can have a different currency.
   const spendByAd = new Map<string, Map<string, Row>>();
+  function costsFor(adId: string, accountId: string | null) {
+    const owner = accountId == null && q.group !== 'account' ? ownerByAd.get(adId) : adAccountKey(accountId || '');
+    return owner ? spendByAd.get(JSON.stringify([owner,adId])) : undefined;
+  }
   for (const m of scopedMetrics) {
     const d = byAccount.get(JSON.stringify([adAccountKey(m.accountId), m.adId]));
     const g=grouping({...d,accountId:m.accountId,adId:m.adId,creativeId:q.group==='creative'?d?.creativeId:null});
@@ -231,8 +245,9 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     row.impressions += m._sum.impressions || 0;
     row.clicks += m._sum.clicks || 0;
     row.platformLeads += m._sum.leads || 0;
-    if (!spendByAd.has(m.adId)) spendByAd.set(m.adId, new Map());
-    spendByAd.get(m.adId)!.set(m.currency, row);
+    const adKey = JSON.stringify([adAccountKey(m.accountId),m.adId]);
+    if (!spendByAd.has(adKey)) spendByAd.set(adKey, new Map());
+    spendByAd.get(adKey)!.set(m.currency, row);
   }
   const zeroDays=checks.filter(c=>c.rowCount===0&&knownDays.has(accountDay(c.accountId,c.metricDate))).map(c=>({
     accountId:adAccountKey(c.accountId),date:metricKey(c.metricDate),syncedAt:c.syncedAt.toISOString(),
@@ -249,8 +264,8 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
       item.verified??=new Prisma.Decimal(0);
     }
   }
-  const currencyFor = (adId: string | null) => {
-    const currencies = adId ? spendByAd.get(adId) : null;
+  const currencyFor = ({ adId, accountId }: { adId: string | null; accountId: string | null }) => {
+    const currencies = adId ? costsFor(adId, accountId) : null;
     return currencies?.size === 1 ? currencies.keys().next().value ?? null : null;
   };
   const touches = new Map<string, { day:string;ad:string;channel:string;group:string;id:string;at:string;
@@ -258,7 +273,7 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     currency: string | null; selected: boolean }[]>();
   for (const lead of leads) {
     const group = grouping(lead);
-    const currency = currencyFor(lead.adId);
+    const currency = currencyFor(lead);
     get(group, currency,q.group==='account'?batch.byAccount.get(group)?.name:q.group === 'campaign' ? lead.campaignName || '' : q.group === 'adset' ? lead.adsetName || ''
       : q.group === 'creative' ? lead.creativeName || '' : lead.adName || '').leads++;
     if (!lead.customerId) continue;
@@ -272,7 +287,7 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     touches.set(lead.customerId, list);
   }
   const [communication,restricted]=await Promise.all([pairedContacts(user,[...cohort.keys()]),restrictedWaHistory([...cohort.keys()])]);
-  for(const [customerId,lead] of cohort){const row=get(grouping(lead),currencyFor(lead.adId));const c=lead.customer!;row.customers.add(customerId);row.customerIds.push(customerId);
+  for(const [customerId,lead] of cohort){const row=get(grouping(lead),currencyFor(lead));const c=lead.customer!;row.customers.add(customerId);row.customerIds.push(customerId);
     if((!restricted.has(customerId)&&(c.contactedAt||c.firstContactAt))||c.manualContactAt||communication.get(customerId)?.contacted)row.contacted.add(customerId);if(communication.get(customerId)?.replied)row.replied.add(customerId);if(isQualified(c))row.qualified.add(customerId);
     const final=!restricted.has(c.id)&&c.intelligence?.aiAnalysis?finalIntelligence(c.intelligence.aiAnalysis,c.intelligence.humanOverrides):null;
     const type=final?.customerType&&final.customerType!=='UNKNOWN'?final.customerType:c.purchaseType;
@@ -290,13 +305,13 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
     db.workflowEvent.findMany({where:{customerId:{in:[...cohort.keys()]},kind:'SAMPLE_SENT',happenedAt:{lte:new Date()}},select:{id:true,customerId:true,happenedAt:true}}),
   ]);
   if(orders.length>10000)throw new HttpError(400,'此范围超过 10000 笔订单，请缩短日期范围');
-  for(const quote of quotes){const lead=cohort.get(quote.customerId)!;get(grouping(lead),currencyFor(lead.adId)).quoted.add(quote.customerId);}
-  for(const sample of samples){const lead=cohort.get(sample.customerId)!;get(grouping(lead),currencyFor(lead.adId)).sampled.add(sample.customerId);}
+  for(const quote of quotes){const lead=cohort.get(quote.customerId)!;get(grouping(lead),currencyFor(lead)).quoted.add(quote.customerId);}
+  for(const sample of samples){const lead=cohort.get(sample.customerId)!;get(grouping(lead),currencyFor(lead)).sampled.add(sample.customerId);}
   for(const order of orders){const a=order.attribution;
     if(q.buyer&&confirmedBuyer(order.customer)!==q.buyer)continue;
     const locked=a?.snapshot as {lastTouch?:{accountId?:string;source?:string;formId?:string};ad?:{accountId?:string}}|null;
     if(q.entry!=='ALL'&&entryKind(locked?.lastTouch||{})!==q.entry)continue;
-    const lockedAccount=adAccountKey(locked?.lastTouch?.accountId||locked?.ad?.accountId||'');
+    const lockedAccount=frozenAdOwner(a?.snapshot, a?.adId || null);
     if(q.accountId&&lockedAccount!==q.accountId)continue;
     if(q.adId&&a?.adId!==q.adId||q.campaignId&&a?.campaignId!==q.campaignId||q.adsetId&&a?.adsetId!==q.adsetId||q.creativeId&&a?.creativeId!==q.creativeId)continue;
     // Order conversion is locked last-touch. Alternative cohort first-touch does not relabel orders.
@@ -311,7 +326,7 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
       orders: 1, revenue: order.deal?.dealAmount ?? null, profit: order.deal?.grossProfit ?? null,
     });
     if (adId && canUseSpend) {
-      const costs = spendByAd.get(adId);
+      const costs = costsFor(adId,lockedAccount);
       if (!costs) row.missingSpend = true;
       else for (const [spendCurrency, spendRow] of costs) {
         if (spendCurrency !== currency) row.currencyMismatch = spendRow.currencyMismatch = true;
@@ -372,7 +387,7 @@ async function periodAds(user:Actor,q:z.infer<typeof analyticsQuery>,window:Retu
   }
   const people = [...cohort].map(([id, lead]) => {
     const c = lead.customer!;
-    const row = get(grouping(lead), currencyFor(lead.adId));
+    const row = get(grouping(lead), currencyFor(lead));
     const history = touches.get(id)!;
     const touch = history.find(t => t.selected)!;
     return { id, name: c.name, day: touch.day, channel: touch.channel,

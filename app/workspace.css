@@ -955,3 +955,44 @@ body {
     padding: 8px;
   }
 }
+
+.bos.muyuan .mu-ad-touch :is(h2, p) {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  margin: 0 0 8px;
+}
+.bos.muyuan .mu-ad-touch p > a,
+.bos.muyuan .mu-ad-touch p > span a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--mu-action);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.bos.muyuan .mu-ad-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.bos.muyuan .mu-ad-actions .bos-button {
+  min-height: 44px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .bos.muyuan .mu-ad-actions {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr 1fr;
+    gap: 5px;
+  }
+  .bos.muyuan .mu-ad-actions .bos-button {
+    padding-inline: 2px;
+    font-size: 12px;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+  }
+}
