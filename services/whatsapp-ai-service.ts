@@ -1,3 +1,4 @@
+import { singleMessageScope } from './inbox-context-service';
 import { runAi } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -35,7 +36,6 @@ HOW TO WRITE
 - Answer what the customer actually asked first. Do not volunteer information they did not ask for.
 - Use what we already know: formAnswers (the ad form the customer filled in) and the customer profile. Never ask again for something they already told us; show we read it instead (e.g. "I saw you're a wholesaler planning a full container").
 - customer.name: greet them by first name only when it is clearly a person's first name.
-- internalNotes are for you only; never quote or reveal them.
 - No filler or corporate phrases ("we are delighted to count you among our contacts", "do not hesitate to contact us", "we are a leading manufacturer"). No sign-off or signature. At most one emoji.
 
 WHAT TO SAY WHEN
@@ -95,10 +95,11 @@ function verifyTerms(reply:string,catalog:Awaited<ReturnType<typeof catalogFacts
 }
 
 export async function getConversation(customerId: string, user?: Actor, conversationId?:string) {
+  const room=await singleMessageScope(customerId,user,conversationId);
   const customer = await db.customer.findFirst({ where: { id: customerId, ...(user ? scope(user) : { deletedAt: null }) },
     include: { owner: { select: { name: true } },
       submissions: { orderBy: { ordinal: 'desc' }, take: 1, select: { raw: true } },
-      whatsappMessages: { where: { conversationId, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
+      whatsappMessages: { where: { ...room, status: { notIn: ['FAILED', 'PENDING', 'UNKNOWN', 'ENQUEUED'] } },
         orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 20 } } });
   if (!customer) throw new HttpError(404, '客户不存在或无访问权限');
   if (!customer.whatsappMessages.length) throw new HttpError(400, '暂无聊天记录，请先接收客户消息');
@@ -126,7 +127,6 @@ export async function generateWhatsAppReply(customerId: string, user: Actor, pre
       productInterest: customer.productInterest, productModel: customer.productModel, quantity: customer.quantity, purchaseType: customer.purchaseType,
       purchaseTimeline: customer.purchaseTimeline, shippingCountry: customer.shippingCountry, currency: customer.currency, stage: customer.stage, leadGrade: customer.leadGrade },
     formAnswers: customer.submissions[0] ? formAnswers(customer.submissions[0].raw).slice(0, 20) : [],
-    internalNotes: customer.aiSummary.slice(0, 800),
     styleExamples: await styleExamples(customerScriptLanguage(customer.language, countryCodeOf(customer))),
     catalog: await catalogFacts(),
     messages: messages.map(m => ({ direction: m.direction, content: m.content.slice(0, 4096), messageType: m.messageType, at: m.sentAt.toISOString() })),
@@ -148,7 +148,8 @@ export async function generateWhatsAppReply(customerId: string, user: Actor, pre
   const models = await knownModels();
   const quoteItems = result.quoteItems.flatMap(item => { const model = models.get(item.model.trim().toLowerCase()); return model ? [{ model, quantity: item.quantity }] : []; });
   if(meta.configVersion>0)verifyTerms(result.reply,context.catalog);
-  await getConversation(customerId,user,conversationId);
+  if((await getConversation(customerId,user,conversationId)).whatsappMessages[0].id!==customer.whatsappMessages[0].id)
+    throw new HttpError(409,'会话有新消息，请重新生成');
   return { meta,model:meta.model,language:customer.language,reply: result.reply, replyZh: result.replyZh, nextStep: result.nextStep, warnings: problems.map(p => p.zh),
     quoteItems, quoteHref: quoteItems.length ? `/products/quotes/new?customerId=${encodeURIComponent(customerId)}&items=${encodeURIComponent(quoteItems.map(i => `${i.model}:${i.quantity}`).join(','))}` : null,
     basedOnMessageId: customer.whatsappMessages[0].id };

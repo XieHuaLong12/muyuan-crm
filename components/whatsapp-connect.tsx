@@ -5,6 +5,7 @@ import { CheckCircle2, Link2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/client';
 
 type ConnectionStatus = {
+  authorizedNumber?:string; additional?:boolean;
   configured: boolean;
   missing: string[];
   appId: string;
@@ -156,7 +157,8 @@ export function WhatsAppConnect() {
           businessId: session.businessId,
         });
         setStatus(next);
-        setInfo('WhatsApp 已连接到 CRM，Webhook 已订阅。');
+        setInfo((next.authorizedNumber||'WhatsApp')+' 已连接，Webhook 已订阅。收发能力仍需测试。');
+        window.dispatchEvent(new Event('crm:wa-business'));
       } catch (e) {
         setError((e as Error).message);
       } finally {
@@ -196,8 +198,8 @@ export function WhatsAppConnect() {
         <div className="target-item"><div className="between"><strong>连接模式</strong><Link2 size={18}/></div><small>WhatsApp Business App + Cloud API 共存</small></div>
         {connected && <>
           <div className="target-item"><strong>{connection.displayPhoneNumber || '已连接号码'}</strong><small>{connection.verifiedName || 'WhatsApp Business'}</small></div>
-          <div className="target-item"><strong>Phone Number ID</strong><small>{connection.phoneNumberId}</small></div>
-          <div className="target-item"><strong>WABA ID</strong><small>{connection.wabaId}</small></div>
+          <div className="target-item"><strong>Phone Number ID</strong><small>{'•••• '+connection.phoneNumberId.slice(-4)}</small></div>
+          <div className="target-item"><strong>WABA ID</strong><small>{'•••• '+connection.wabaId.slice(-4)}</small></div>
           <div className="target-item"><div className="between"><strong>Webhook 订阅</strong><CheckCircle2 size={18}/></div><small>{connection.subscribedAt ? '已完成' : '等待确认'}</small></div>
         </>}
       </div>
@@ -208,7 +210,7 @@ export function WhatsAppConnect() {
 
       <div className="actions">
         <button className="primary" disabled={!status.configured || !sdkReady || busy} onClick={connect}>
-          {busy ? <RefreshCw size={17}/> : <Link2 size={17}/>}{connected ? '重新连接 WhatsApp' : '连接现有 WhatsApp'}
+          {busy ? <RefreshCw size={17}/> : <Link2 size={17}/>}{connected ? '添加或重新授权业务号' : '连接现有 WhatsApp'}
         </button>
         <button disabled={busy} onClick={()=>void refresh()}><RefreshCw size={17}/>刷新状态</button>
       </div>

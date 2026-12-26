@@ -1,3 +1,5 @@
+import { assertWaSend, businessKey } from './wa-business-service';
+import { templateHoles } from '@/lib/inbox-guard';
 import { bindSend } from './crm-reply-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -155,9 +157,10 @@ export function firstTouchTemplate(customer: { source: string; language: string 
 }
 
 export async function listTemplates(user: Actor, input: unknown) {
-  const { customerId, refresh } = z.object({ customerId: z.string().trim().min(1).max(191), refresh: z.enum(['1']).optional() }).parse(input);
+  const { customerId, refresh,conversationId,businessKey:selected } = z.object({conversationId:z.string().min(1).max(191).optional(),businessKey:z.string().length(64).optional(), customerId: z.string().trim().min(1).max(191), refresh: z.enum(['1']).optional() }).parse(input);
   await accessible(customerId, user);
   if (!templatesConfigured()) return { status: 'NOT_CONNECTED' as const, templates: [], suggestion: null, fills: {} as Record<string, VariableFill[]> };
+  await checkTemplateAccount(customerId,conversationId,selected);
   const [templates, customer, setting] = await Promise.all([approvedTemplates(!!refresh), db.customer.findUniqueOrThrow({ where: { id: customerId },
     select: { name: true, source: true, sourceDetail: true, productInterest: true, productModel: true, language: true, firstContactAt: true, lastOutboundAt: true, outreachNext: true,
       owner: { select: { name: true } },
@@ -182,17 +185,26 @@ export async function listTemplates(user: Actor, input: unknown) {
     outreach: assigned ? { position: customer.outreachNext, scriptCode: assigned.script.code, templateId: rotated?.id ?? null } : null };
 }
 
-export const templateSendSchema = z.object({ conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
+async function checkTemplateAccount(customerId:string,conversationId?:string,selected?:string,version?:number){
+  const accountId=gupshupSource()!;
+  if(selected&&selected!==businessKey('gupshup',accountId))throw new HttpError(409,'当前业务号不支持模板发送，不会切换到其他业务号');
+  if(conversationId&&!await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{provider:'gupshup',accountId,customerId,status:{in:['MATCHED','MANUAL']}}},select:{id:true}}))throw new HttpError(409,'模板与当前业务号码不匹配');
+  await assertWaSend('gupshup',accountId,version);
+}
+
+export const templateSendSchema = z.object({businessKey:z.string().length(64).optional(),businessVersion:z.number().int().optional(),basedOnMessageId:z.string().min(1).max(191).nullable().optional(), conversationId:z.string().min(1).max(191).optional(), customerId: z.string().trim().min(1).max(191), templateId: z.string().trim().min(1).max(100),
   params: z.array(z.string().trim().min(1, '请填写模板中的每个变量').max(1000)).max(20).default([]), requestId: z.string().uuid() });
 
 export async function sendTemplateMessage(input: unknown, user: Actor) {
   const v = templateSendSchema.parse(input);
   const customer = await accessible(v.customerId, user);
   if (!templatesConfigured()) throw new HttpError(503, '尚未配置 Gupshup 模板发送（需要 GUPSHUP_APP_ID 等配置）');
+  await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,v.businessVersion);
   const template = (await approvedTemplates()).find(item => item.id === v.templateId);
   if (!template) throw new HttpError(404, '模板不存在或尚未审核通过');
   if (v.params.length !== template.variables) throw new HttpError(400, `这个模板需要填写 ${template.variables} 个变量`);
   const content = renderTemplate(template.body, v.params);
+  if(templateHoles(content))throw new HttpError(409,'模板仍有未填写的变量');
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId: v.requestId } });
   if (existing) {
     if (existing.sentById!==user.id||(v.conversationId&&existing.conversationId!==v.conversationId)||existing.sendTemplateId!==v.templateId || existing.customerId !== v.customerId || existing.content !== content) throw new HttpError(409, '发送请求编号已使用');
@@ -208,7 +220,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   try {
     message = await bindSend(user,{ customerId: v.customerId, requestId: v.requestId, waId: destination, source: provider, providerAccountId,
       sourcePhone: canonicalPhone(source, undefined, true), destinationPhone: canonicalPhone(destination, undefined, true), direction: 'OUTBOUND', sender: source, sentById: user.id, content,
-      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId);
+      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language } }) },'manual',v.conversationId,v.templateId,v.basedOnMessageId);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId: v.requestId } });

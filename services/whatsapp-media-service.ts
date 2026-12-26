@@ -55,7 +55,7 @@ function cleanMime(value:unknown){
 const record=(value:unknown)=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
 const text=(value:unknown)=>typeof value==='string'&&value.trim()?value.trim():undefined;
 
-type MediaMessage={id:string;source:string;messageType:string;mediaUrl:string|null;mimeType:string|null;fileName:string|null;raw:string};
+type MediaMessage={id:string;source:string;providerAccountId?:string|null;messageType:string;mediaUrl:string|null;mimeType:string|null;fileName:string|null;raw:string};
 /** Where the provider keeps this message's file: Gupshup V2 `payload.url`, V3/Cloud `<type>.url` or a Cloud media id. */
 export function providerMediaRef(message:MediaMessage){
   if(!LIVE_SOURCES.has(message.source)||!MEDIA_MESSAGE_TYPES.has(message.messageType.toUpperCase()))return null;
@@ -93,13 +93,14 @@ async function download(url:URL,headers:Record<string,string>={}){
     const location=response.status>=300&&response.status<400?response.headers.get('location'):null;
     if(!location)return response;
     let next:URL;try{next=new URL(location,current);}catch{throw new HttpError(502,'媒体文件地址不安全，已拒绝下载');}
-    if(next.protocol!=='https:'||next.username||next.password||/^(localhost|\[.*\]|[\d.]+)$/i.test(next.hostname))throw new HttpError(502,'媒体文件地址不安全，已拒绝下载');
+    if(!trustedUrl(next.toString()))throw new HttpError(502,'媒体文件地址不安全，已拒绝下载');
     current=next;
   }
   throw new HttpError(502,'媒体文件重定向次数过多，已停止下载');
 }
-async function cloudAccessToken(){
-  const integration=await db.whatsAppIntegration.findUnique({where:{id:'primary'},select:{status:true,encryptedAccessToken:true}});
+async function cloudAccessToken(accountId?:string|null){
+  if(!accountId||process.env.CRM_BLOCK_EXTERNAL==='1')return '';
+  const integration=await db.whatsAppIntegration.findFirst({where:{phoneNumberId:accountId,OR:[{tokenExpiresAt:null},{tokenExpiresAt:{gt:new Date()}}]},select:{status:true,encryptedAccessToken:true}});
   if(integration?.status!=='CONNECTED'||!integration.encryptedAccessToken)return '';
   const {decryptWhatsAppAccessToken}=await import('./whatsapp-connect-service');
   try{return decryptWhatsAppAccessToken(integration.encryptedAccessToken);}catch{return '';}
@@ -116,7 +117,7 @@ async function fetchProviderMedia(message:MediaMessage,ref:NonNullable<ReturnTyp
     return {buffer:await readCapped(response),mimeType:cleanMime(response.headers.get('content-type'))};
   }
   if(message.source!=='cloud_api'||!ref.mediaId||!/^[\w-]{1,128}$/.test(ref.mediaId))throw unavailable;
-  const token=await cloudAccessToken();if(!token)throw unavailable;
+  const token=await cloudAccessToken(message.providerAccountId);if(!token)throw unavailable;
   const meta=await fetch(`https://graph.facebook.com/${graphVersion()}/${ref.mediaId}`,{headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal:AbortSignal.timeout(20_000)})
     .catch(()=>{throw new HttpError(502,'暂时无法连接 WhatsApp 媒体服务器，请稍后重试');});
   const body=await meta.json().catch(()=>({})) as {url?:string;mime_type?:string};
@@ -128,7 +129,7 @@ async function fetchProviderMedia(message:MediaMessage,ref:NonNullable<ReturnTyp
 
 /** Copies a message's photo, video, voice note or document into storage; returns the asset id (idempotent). */
 export async function archiveMessageMedia(messageId:string){
-  const message=await db.whatsAppMessage.findUnique({where:{id:messageId},select:{id:true,customerId:true,source:true,messageType:true,mediaUrl:true,mimeType:true,fileName:true,raw:true}});
+  const message=await db.whatsAppMessage.findUnique({where:{id:messageId},select:{id:true,customerId:true,source:true,providerAccountId:true,messageType:true,mediaUrl:true,mimeType:true,fileName:true,raw:true}});
   if(!message)throw new HttpError(404,'消息不存在');
   if(archived(message.mediaUrl))return message.mediaUrl!.slice('/api/whatsapp/media/'.length);
   const ref=providerMediaRef(message);

@@ -181,7 +181,7 @@ async function storeMessage(input: Incoming, result: WhatsAppWebhookResult) {
       // Legacy customers can match through raw contacts before canonical fields exist.
       await rememberCustomerContacts(tx,linked.customerId,'WHATSAPP_INBOUND');
     }
-    if(ad&&input.referral)await recordCtwaAttribution(tx,{provider:input.source||'cloud_api',accountId:input.accountId||'primary',messageId:input.id,
+    if(ad&&input.referral)await recordCtwaAttribution(tx,{created:delta.createdCustomers>0,provider:input.source||'cloud_api',accountId:input.accountId||'primary',messageId:input.id,
       customerId:linked.customerId,phoneRaw:input.phone,phoneE164:validPhone,at:input.providerOccurredAt||null,referral:input.referral,status:linked.status});
     if(linked.customerId&&input.source==='gupshup'&&await exactCrossSourceMessage(tx,{nativeId:input.id,accountPhone:input.accountId||'',peerPhone:input.phone,direction,source:'gupshup',customerId:linked.customerId})){
       await tx.whatsAppUnmatchedMessage.create({data:{sourceKey:key,provider:'gupshup',providerAccountId:input.accountId,userId:owner.id,
@@ -313,6 +313,7 @@ async function ingest(input: unknown): Promise<WhatsAppWebhookResult> {
   if (root.object !== 'whatsapp_business_account') {
     const parsed = parseGupshup(input);
     const accountId=gupshupSource()||'primary';
+    if(await db.inboxBusinessPolicy.findFirst({where:{provider:'gupshup',accountId,mode:'REVOKED'}}))return result;
     if (parsed.kind === 'message') await storeMessage({...parsed,source:'gupshup',accountId}, result);
     if (parsed.kind === 'status') result.statusesUpdated = await recordWhatsAppReceipt({...parsed,provider:'gupshup',accountId});
     return result;
@@ -320,12 +321,14 @@ async function ingest(input: unknown): Promise<WhatsAppWebhookResult> {
   const payload:WhatsAppWebhookPayload = cloudWebhookSchema.parse(input);
   const gupshupV3=typeof root.gs_app_id==='string';
   let recordFailures=0;
+  const stopped=await db.inboxBusinessPolicy.findMany({where:{mode:'REVOKED'},select:{provider:true,accountId:true}});
   for (const entry of payload.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value;
       if (!value) continue;
       const provider=gupshupV3?'gupshup':'cloud_api';
       const accountId=gupshupV3?gupshupSource():value.metadata?.phone_number_id||'primary';
+      if(stopped.some(p=>p.provider===provider&&p.accountId===accountId))continue;
       if(gupshupV3&&(!accountId||canonicalPhone(value.metadata?.display_phone_number,undefined,true)!==accountId))throw new HttpError(400,'Gupshup 回调业务号码与服务器配置不一致');
       if (change.field === 'messages') {
         for (const status of value.statuses || []) {

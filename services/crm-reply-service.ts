@@ -17,6 +17,7 @@ export async function bindSend(
   kind: SendKind,
   conversationId?: string,
   templateId?: string,
+  basedOnMessageId?: string | null,
 ) {
   return retryTransaction(() =>
     db.$transaction(async (tx) => {
@@ -57,6 +58,11 @@ export async function bindSend(
         throw new HttpError(409, '号码归属待核对');
       if (!templateId && serviceWindow(channel?.lastCustomerMessageAt ?? null).conversationWindowStatus !== 'OPEN')
         throw new HttpError(409, '该会话窗口未开启，请使用已审核模板');
+      if (basedOnMessageId !== undefined) {
+        const latest=channel?await tx.whatsAppMessage.findFirst({where:{customerId:c.id,conversationId:channel.id},
+          orderBy:[{sentAt:'desc'},{id:'desc'}],select:{id:true}}):null;
+        if ((latest?.id??null)!==basedOnMessageId) throw new HttpError(409,'会话有新消息，已保留草稿，请重新核对后发送');
+      }
       // A new browser UUID must not silently re-send an unresolved request.
       const outstanding = await tx.whatsAppMessage.findFirst({
         where: {

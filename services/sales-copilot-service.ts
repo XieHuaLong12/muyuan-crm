@@ -1,3 +1,4 @@
+import {singleMessageScope} from './inbox-context-service';
 import { runAi } from './ai/gateway';
 import { z } from 'zod';
 import { db } from '@/lib/db';
@@ -66,15 +67,17 @@ const translated = z.object({ translation: z.string().trim().min(1).max(4000), l
 
 /** The salesperson writes Chinese; the customer reads their own language. The result goes into the input box, not out. */
 export async function translateForCustomer(user: Actor, input: unknown) {
-  const { customerId, text,operationId } = z.object({ operationId:z.string().trim().min(1).max(128).optional(),customerId: z.string().trim().min(1).max(191), text: z.string().trim().min(1, '请先输入要翻译的内容').max(2000) }).parse(input);
+  const { customerId, text,operationId,conversationId } = z.object({conversationId:z.string().min(1).max(191).optional(), operationId:z.string().trim().min(1).max(128).optional(),customerId: z.string().trim().min(1).max(191), text: z.string().trim().min(1, '请先输入要翻译的内容').max(2000) }).parse(input);
 
-  await accessible(customerId, user);
+  await accessible(customerId,user);
+  const room=await singleMessageScope(customerId,user,conversationId);
   const customer = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { language: true, country: true,
-    whatsappMessages: { where: { direction: 'INBOUND' }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 5, select: { content: true } } } });
+    whatsappMessages: { where: { ...room,direction: 'INBOUND' }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 5, select: { content: true } } } });
   const {data:result} = await runAi({scene:'translate_out',actorId:user.id,operationId,systemPrompt:TRANSLATE_PROMPT,context:{
     text, customerLanguage: customer.language, customerCountry: customer.country,
     recentCustomerMessages: customer.whatsappMessages.map(m => m.content.slice(0, 500)).filter(content => content && !/^\[[^\]]*\]$/.test(content)),
-  },parse:value => translated.parse(value),timeoutMs:20000,before:async()=>{await accessible(customerId,user);}});
+  },parse:value => translated.parse(value),timeoutMs:20000,before:async()=>{await singleMessageScope(customerId,user,conversationId);}});
+  await singleMessageScope(customerId,user,conversationId);
   return { text: result.translation, language: result.language };
 }
 

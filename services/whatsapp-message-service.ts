@@ -1,3 +1,5 @@
+import { assertWaSend, businessKey, gupshupUsable, waAccountForRoom } from './wa-business-service';
+import { templateHoles } from '@/lib/inbox-guard';
 import { canonicalPhone } from '@/lib/contact-identity';
 import { lockIdentity, resolveActiveContact } from './contact-identity-service';
 import { ensureConversation } from './conversation-identity-service';
@@ -17,37 +19,46 @@ import { serviceWindow, customerServiceWindow, requireOpenWindow } from './whats
 import { replayWhatsAppReceipts } from './whatsapp-webhook-service';
 
 export const sendMessageSchema = z.object({ customerId: z.string().min(1).max(191),
-  conversationId:z.string().min(1).max(191).optional(),sendKind:z.enum(['manual','draft','quick']).default('manual'),
+  businessKey:z.string().length(64).optional(),businessVersion:z.number().int().nonnegative().optional(),
+  basedOnMessageId:z.string().min(1).max(191).nullable().optional(),conversationId:z.string().min(1).max(191).optional(),sendKind:z.enum(['manual','draft','quick']).default('manual'),
   content: z.string().trim().max(4096).default(''), mediaAssetId: z.string().min(1).optional(), requestId: z.string().uuid(),
   // The Chinese the salesperson wrote before 译成客户语言 (or a quick reply's Chinese), kept with the message.
   original: z.string().trim().max(4000).default('') }).refine(v=>v.content.length>0||!!v.mediaAssetId,'请输入消息或选择附件');
 export const messageSelect = { id: true, customerId: true, waMessageId: true, source: true, sourceMessageId: true, attachmentMetadata: true, content: true,
   mediaUrl: true, mimeType: true, fileName: true, sender: true, direction: true, messageType: true, status: true, sentAt: true, createdAt: true, updatedAt: true } as const;
 
-export const gupshupReady = () => !!(process.env.GUPSHUP_API_KEY?.trim() && gupshupSource() && process.env.GUPSHUP_APP_NAME?.trim());
+export const gupshupReady=gupshupUsable;
 
-export async function listWhatsAppMessages(customerId: string, user: Actor, before?: string,conversationId?:string) {
+export async function listWhatsAppMessages(customerId: string, user: Actor, before?: string,conversationId?:string,requestedKey?:string,archive?:Prisma.WhatsAppMessageWhereInput,first=false) {
   const customer = await accessible(customerId, user);
   const room=conversationId?await db.whatsAppConversation.findFirst({where:{id:conversationId,contact:{customerId,status:{in:['MATCHED','MANUAL']}}},include:{contact:true}}):null;
   if(conversationId&&!room)throw new HttpError(404,'会话不可用');
-  const cursor = before ? await db.whatsAppMessage.findFirst({ where: { id: before, customerId,conversationId } }) : null;
+  const requested=await waAccountForRoom(user,customerId,conversationId,requestedKey);
+  const filter=archive||{conversationId,...(first?{id:{in:[] as string[]}}:{})};
+  const cursor = before ? await db.whatsAppMessage.findFirst({ where: { customerId,...filter, id: before } }) : null;
   if (before && !cursor) throw new HttpError(400, '无效的聊天分页位置');
-  const messages = await db.whatsAppMessage.findMany({ where: { customerId,conversationId }, select: messageSelect,
+  const messages = await db.whatsAppMessage.findMany({ where: { customerId,...filter }, select: messageSelect,
     orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51, ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}) });
-  const integration = await db.whatsAppIntegration.findUnique({ where: { id: 'primary' },
-    select: { status: true, phoneNumberId: true, encryptedAccessToken: true } });
-  const hasMore = messages.length > 50;
-  const page = messages.slice(0, 50);
-  const metaReady = integration?.status === 'CONNECTED' && !!integration.phoneNumberId && !!integration.encryptedAccessToken;
-  const window = await customerServiceWindow(customerId,user,gupshupReady()?undefined:{provider:'cloud_api',accountId:integration?.phoneNumberId||'NOT_CONNECTED'});
-  const correct=!room||(room.contact.provider===window.provider&&room.contact.accountId===window.providerAccountId);
-  return { recipient:room?.contact.phoneE164??null,messages: page.reverse(), nextCursor: hasMore ? page[0].id : null, stage: customer.stage,
-    lastInboundAt: customer.lastInboundAt, configured: correct&&(metaReady || gupshupReady()), ...window,...(room?{...serviceWindow(room.lastCustomerMessageAt),provider:room.contact.provider,providerAccountId:room.contact.accountId,conversationId:room.id}:{}) };
+  const primary = requested||archive||first?null:await db.whatsAppIntegration.findUnique({where:{id:'primary'},
+    select:{status:true,phoneNumberId:true,encryptedAccessToken:true,tokenExpiresAt:true}});
+  const fallback = !archive&&!first&&gupshupReady()?{provider:'gupshup',accountId:gupshupSource()!}:{provider:'cloud_api',accountId:primary?.phoneNumberId||'NOT_CONNECTED'};
+  const business = requested??(fallback.accountId==='NOT_CONNECTED'?null:await waAccountForRoom(user,customerId,undefined,businessKey(fallback.provider,fallback.accountId)));
+  const hasMore=messages.length>50,page=messages.slice(0,50);
+  const account=business||fallback;
+  const window=room?{...serviceWindow(room.lastCustomerMessageAt),provider:room.contact.provider,providerAccountId:room.contact.accountId,conversationId:room.id}
+    :await customerServiceWindow(customerId,user,account);
+  const blocked=room?.contact.phoneE164?await db.crmChannel.findFirst({where:{customerId,normalized:room.contact.phoneE164,OR:[{blocked:true},{valid:false},{available:false}]},select:{id:true}}):null;
+  const reason=archive?'历史消息没有可核实的会话归属，仅供查看':blocked?'该号码已禁联或不可用':business?.reason||(!business?'请先选择已连接的业务号':'');
+  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:page.reverse(),nextCursor:hasMore?page[0].id:null,stage:customer.stage,
+    lastInboundAt:customer.lastInboundAt,configured:!reason&&!!business?.canSend,businessKey:business?.key??null,
+    businessVersion:business?.version??0,alias:business?.alias||'',brand:business?.brand||'',reason,
+    templates:!!business?.templates&&!reason,...window};
 }
 
 export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: string) {
-  const { customerId, content, requestId, mediaAssetId, original, conversationId, sendKind } = sendMessageSchema.parse(input);
+  const { customerId, content, requestId, mediaAssetId, original, conversationId, sendKind,businessKey:requestedKey,businessVersion,basedOnMessageId } = sendMessageSchema.parse(input);
   const customer = await accessible(customerId, user);
+  if(templateHoles(content))throw new HttpError(400,'还有未替换的变量，请核对后发送');
   const asset = mediaAssetId ? await db.mediaAsset.findFirst({where:{id:mediaAssetId,customerId}}) : null;
   if(mediaAssetId && !asset)throw new HttpError(404,'附件不存在或不属于此客户');
   const mediaUrl=asset?`/api/whatsapp/media/${asset.id}`:null;
@@ -57,7 +68,18 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
     return { message: existing };
   }
 
-  const integration = await db.whatsAppIntegration.findUnique({ where: { id: 'primary' } });
+  const business=await waAccountForRoom(user,customerId,conversationId,requestedKey);
+  if(business&&!business.canSend)throw new HttpError(409,business.reason);
+  if(!business){
+    const [connected,rooms]=await Promise.all([
+      db.whatsAppIntegration.count({where:{status:'CONNECTED'}}),
+      db.whatsAppConversation.count({where:{contact:{customerId,status:{in:['MANUAL','MATCHED']}}}}),
+    ]);
+    if(connected+Number(gupshupReady())>1||rooms>1)throw new HttpError(409,'有多个业务号或会话，请明确选择后发送');
+  }
+  const integration=business?.provider==='cloud_api'?await db.whatsAppIntegration.findFirst({where:{phoneNumberId:business.accountId,status:'CONNECTED'}})
+    :await db.whatsAppIntegration.findUnique({where:{id:'primary'}});
+  if(business?.provider==='cloud_api'&&!integration)throw new HttpError(409,'当前业务号未连接，不能借用其他号码');
   let transport: 'META' | 'GUPSHUP';
   let source = '';
   let accessToken = '';
@@ -65,7 +87,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   let gupshupApiKey = '';
   let gupshupAppName = '';
 
-  if (!gupshupReady() && integration?.status === 'CONNECTED') {
+  if ((business?business.provider==='cloud_api':!gupshupReady()) && integration?.status === 'CONNECTED') {
     if (!integration.phoneNumberId || !integration.encryptedAccessToken) {
       throw new HttpError(503, 'Meta WhatsApp 连接信息不完整，请重新连接 WhatsApp');
     }
@@ -90,6 +112,8 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   }
 
   const provider=transport==='META'?'cloud_api':'gupshup', providerAccountId=transport==='META'?phoneNumberId:gupshupSource()!;
+  if(business&&businessKey(provider,providerAccountId)!==business.key)throw new HttpError(409,'发送身份发生变化，请核对');
+  await assertWaSend(provider,providerAccountId,businessVersion);
   const destination = await recipientNumber(customer, provider, providerAccountId,conversationId);
   await requireOpenWindow(customerId,user,{provider,accountId:providerAccountId});
   if(customer.whatsappOptInStatus==='OPTED_OUT')throw new HttpError(409,'客户已明确退订，请先人工核对后续沟通许可');
@@ -103,7 +127,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   try {
     message = await bindSend(user,{ customerId, requestId, waId: destination, source: provider,providerAccountId,
       sourcePhone:canonicalPhone(source,undefined,true),destinationPhone:canonicalPhone(destination,undefined,true),
-      direction: 'OUTBOUND', sender: source, sentById: user.id, content, mediaUrl, mimeType:asset?.mimeType, fileName:asset?.fileName, messageType: kind.toUpperCase(), status: 'PENDING', sentAt: new Date(), raw: '{}' },sendKind,conversationId);
+      direction: 'OUTBOUND', sender: source, sentById: user.id, content, mediaUrl, mimeType:asset?.mimeType, fileName:asset?.fileName, messageType: kind.toUpperCase(), status: 'PENDING', sentAt: new Date(), raw: '{}' },sendKind,conversationId,undefined,basedOnMessageId);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId } });
@@ -114,6 +138,12 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
   }
   if (original) await (await import('./message-translation-service')).keepOriginal(message.id, original).catch(() => undefined);
 
+  try{
+    await assertWaSend(provider,providerAccountId,businessVersion);
+    if(transport==='META'&&!await db.whatsAppIntegration.findFirst({where:{phoneNumberId,status:'CONNECTED',updatedAt:integration?.updatedAt},select:{id:true}}))throw new HttpError(409,'业务号授权已变化，请重新核实');
+  }catch{
+    return {message:await db.whatsAppMessage.update({where:{id:message.id},data:{status:'FAILED'}}),error:'授权或发件身份发生变化，没有提交消息'};
+  }
   let providerMessageId = '';
   try {
     if (transport === 'META') {
@@ -142,7 +172,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
         };
       }
       const response = await fetch(endpoint, {
-        method: 'POST',
+        method: 'POST',redirect:'error',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(outbound),
         signal: AbortSignal.timeout(20_000),
@@ -154,12 +184,12 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
       providerMessageId = body.messages?.[0]?.id || '';
       if (!response.ok || !providerMessageId) {
         const code = body.error?.code ? ` [${body.error.code}]` : '';
-        const detail = body.error?.message || 'Meta WhatsApp 未接受此消息';
+        const detail = 'Meta WhatsApp 未接受此消息，请核对权限、号码与会话窗口';
         return { message: await db.whatsAppMessage.update({ where: { id: message.id }, data: { status: 'FAILED' } }),
           error: `发送失败${code}：${detail}` };
       }
     } else {
-      const response = await fetch('https://api.gupshup.io/wa/api/v1/msg', { method: 'POST',
+      const response = await fetch('https://api.gupshup.io/wa/api/v1/msg', { method: 'POST',redirect:'error',
         headers: { apikey: gupshupApiKey, 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': gupshupAppName,
           message: JSON.stringify(asset ? (kind==='image'?{type:kind,originalUrl:signedMediaUrl(asset.id,mediaOrigin!),previewUrl:signedMediaUrl(asset.id,mediaOrigin!),caption:content}:{type:kind,url:signedMediaUrl(asset.id,mediaOrigin!),...(kind==='file'?{filename:asset.fileName}:{}),...(kind!=='audio'?{caption:content}:{})}):{type:'text',text:content}) }),
