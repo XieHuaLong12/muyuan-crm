@@ -5,13 +5,12 @@ import { managedEnabled } from './ai/config';
 import { cache } from 'react';
 import { db } from '@/lib/db';
 import { Actor } from '@/lib/auth';
-import { retryDbRead } from '@/lib/db-runtime';
 
 export const workspaceSettingFields = {
   id:true,companyName:true,currency:true,timezone:true,firstContactHours:true,leadAssignMode:true,adLeadFirstContactMinutes:true,
   usdCnyRate:true,eurCnyRate:true,workStartHour:true,workEndHour:true,crmPolicy:true,outreachConfig:true,outreachStartedAt:true,
 } as const;
-export const workspaceBootstrap = cache(async (user: Actor) => retryDbRead('workspace.settings', async () => {
+export const workspaceBootstrap = cache(async (user: Actor) => {
   const [users, settings, aiScenes] = await Promise.all([
     db.user.findMany({
       where: user.role === 'ADMIN' ? {} : { id: user.id },
@@ -26,5 +25,5 @@ export const workspaceBootstrap = cache(async (user: Actor) => retryDbRead('work
     webhookConfigured: !!process.env.WEBHOOK_SECRET, deepseekConfigured: !!process.env.DEEPSEEK_API_KEY,
     assistant: assistantFlags(), aiScenes, aiManagement: user.role === 'ADMIN' && managedEnabled(),
   };
-}));
+});
 export const customerDetail = cache((id:string,user:Actor) => legacyCustomerDetail(id,user));
