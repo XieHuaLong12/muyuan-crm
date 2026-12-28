@@ -23,6 +23,10 @@ export function runtimeDatabaseUrl(raw: string | undefined, production: boolean)
 export function readConnectionFailure(error: unknown) {
   const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code
     : error instanceof Prisma.PrismaClientInitializationError ? error.errorCode : undefined;
+  // The first real query in Prisma 6 can lose the engine's errorCode while
+  // rewrapping the initialization error. Only accept its specific reachability line.
+  if (!code && error instanceof Prisma.PrismaClientInitializationError &&
+      /(?:^|\n)\s*Can't reach database server at `[^`\r\n]+`/.test(error.message)) return 'P1001';
   return code === 'P1001' || code === 'P1017' ? code : undefined;
 }
 

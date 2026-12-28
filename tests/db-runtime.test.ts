@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { runtimeDatabaseUrl, retryDbRead, readConnectionFailure } from '../lib/db-runtime';
 import { HttpError } from '../lib/auth';
 
@@ -54,4 +54,22 @@ test('permission, validation, capacity and transaction errors are not replayed',
     await assert.rejects(retryDbRead('test', async () => { calls++; throw e; }, async () => assert.fail()), err => err === e);
     assert.equal(calls, 1);
   }
+});
+
+test('a real Prisma first query to a closed local port is classified without relying on errorCode', async () => {
+  const offline = new PrismaClient({ datasourceUrl: 'mysql://offline:offline@127.0.0.1:1/isolated_test?connect_timeout=1' });
+  try {
+    await assert.rejects(offline.user.findFirst({ select: { id: true } }).then(value => value),
+      err => readConnectionFailure(err) === 'P1001');
+  } finally {
+    await offline.$disconnect();
+  }
+});
+
+test('only the specific unnumbered Prisma initialization error is eligible', () => {
+  const failed = "Can't reach database server at `127.0.0.1:3306`";
+  assert.equal(readConnectionFailure(new Prisma.PrismaClientInitializationError(failed, '6.19.0')), 'P1001');
+  assert.equal(readConnectionFailure(new Prisma.PrismaClientInitializationError(failed, '6.19.0', 'P1000')), undefined);
+  assert.equal(readConnectionFailure(new Prisma.PrismaClientInitializationError('Authentication failed', '6.19.0')), undefined);
+  assert.equal(readConnectionFailure(new Error(failed)), undefined);
 });
