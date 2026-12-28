@@ -33,9 +33,10 @@ import {
   type Stage,
   type PivotMetric,
 } from '@/lib/report-values';
+import { isNamedMarket } from '@/lib/report-brief';
 import { reportLink } from '@/lib/report-links';
 import { chartLines, type ChartMode } from './report-charts';
-import { reportTime, reportSummary, type Panel, type SwitchQuery } from './report-controls';
+import { adReading, reportTime, reportSummary, type Panel, type SwitchQuery } from './report-controls';
 
 type Detail = ReportDetails['current'];
 type Props = {
@@ -178,14 +179,93 @@ function Breakdown({ d, s }: { d: AdminReport; s: ReportSide }) {
         </p>
       ))}
       <p>
-        人数按客户跨币种去重。金额只展示所选原币，不做自动换汇。两种视角可能包含同一笔成交，不能相加，也不能据此直接认定广告贡献。
+        人数按客户跨币种去重。成交额仅统计所选原币，广告换算汇率不适用于成交额。两种视角可能包含同一笔成交，不能相加，也不能据此直接认定广告贡献。
       </p>
     </>
   );
 }
+function SpendCell({ s, currency }: { s: ReportSide; currency: string }) {
+  const a = s.ads;
+  if (a?.spend != null)
+    return (
+      <>
+        {cash(a.spend, currency)}
+        {a.fx.length > 0 && <small> 含折算</small>}
+      </>
+    );
+  return (
+    <div className="rp-amount">
+      {adReading(a)}
+      <small>{a?.native.length ? '账户当地已核实小计' : a?.reason.split('、')[0] || '缺少同步记录'}</small>
+    </div>
+  );
+}
+
+function Ledger({ s, currency }: { s: ReportSide; currency: string }) {
+  const a = s.ads;
+  if (!a) return <p>广告来源暂不可用</p>;
+  return (
+    <>
+      <p>
+        匹配广告的有效客户 {visible(a.qualified)} 位，未归因 {visible(a.unattributed)} 位。
+        {a.corrected > 0 && '已依据广告记录纠偏 ' + a.corrected + ' 位。'}
+        {a.conflicts > 0 && '归属冲突 ' + a.conflicts + ' 位，暂不计算获客成本。'}
+      </p>
+      {a.reason && <p>{a.reason}</p>}
+      {a.accounts.map((row) => (
+        <div className="rp-line rp-ledger" key={row.accountId}>
+          <div>
+            {link(
+              reportLink(
+                '/analytics/ads/reconcile',
+                { startKey: row.from, endKey: row.to },
+                { accountId: row.accountId },
+              ),
+              row.name,
+            )}
+            <small>
+              {row.accountId} · {row.timezone || '时区待核实'} · {row.currency || '币种待核实'} ·{' '}
+              {row.connection}
+            </small>
+            <small>
+              当地已核实 {row.confirmed}/{row.expected} 天{row.through && ' · 最后核实日 ' + row.through}
+            </small>
+            {row.required && <small>对齐报表需当地 {row.required}</small>}
+            <small>{row.reason || '覆盖完整'}</small>
+          </div>
+          <div>
+            <strong>{row.amount === null ? '待核实' : row.currency + ' ' + visible(row.amount)}</strong>
+            <small>当地原币小计</small>
+            {row.currency !== currency && row.converted != null && (
+              <small>
+                折合 {currency} {visible(row.converted)}
+              </small>
+            )}
+            {row.retained != null && (
+              <small>
+                另保留上次值 {row.currency} {visible(row.retained)}
+              </small>
+            )}
+            {row.aligned !== null && (
+              <small>
+                报表时段 {currency} {visible(row.aligned)}
+              </small>
+            )}
+          </div>
+        </div>
+      ))}
+      {a.fx.map((r) => (
+        <p key={r.from + r.to + r.date}>
+          1 {r.from} = {r.rate} {r.to}　{r.date} 生效 · {r.source}
+        </p>
+      ))}
+      <p>{a.scope}</p>
+    </>
+  );
+}
+
 function Full({ d, ai }: { d: AdminReport; ai: ReportAi }) {
-  const f = d.current.funnel,
-    a = d.current.ads;
+  const f = d.current.funnel;
   const { real, main, lines } = reportSummary(d, ai);
   return (
     <article className="rp-print">
@@ -193,26 +273,36 @@ function Full({ d, ai }: { d: AdminReport; ai: ReportAi }) {
         <Printer size={15} />
         打印报告
       </Button>
-      <h3>{real ? 'AI 经营摘要' : '数据摘要'}</h3>
+      <h3>{real ? 'AI 经营简报' : '经营简报 · 数据摘要'}</h3>
       <strong>{main?.title}</strong>
       <p>
         摘要生成于 {reportTime(ai.generatedAt ?? d.asOf, d.timezone, true)} · {ai.reason || '已核对报告依据'}
       </p>
       {lines.map((e) => (
-        <p key={e.id}>{e.text}</p>
+        <p key={e.label}>
+          <b>{e.label}</b>　{e.text}
+        </p>
       ))}
-      <h3>经营结果 · {d.currency}</h3>
+      <h3>经营结果 · 报表币种 {d.currency}</h3>
       <Table caption="经营结果" headings={['指标', '本期', '对比期', '变化']}>
         {metricIds.map((k) => {
           const n = d.current.values[k],
             b = d.previous.values[k];
           const can = sameAge(k, d.query),
             diff = comparableMetric(k, d) ? compareRate(n, b) : null;
+          const reading = (side: ReportSide) =>
+            k === 'spend' ? (
+              <SpendCell s={side} currency={d.currency} />
+            ) : k === 'cost' && side.values.cost == null ? (
+              '暂不可算'
+            ) : (
+              metricValue(k, side.values[k], d.currency)
+            );
           return (
             <tr key={k}>
               <td>{metricNames[k]}</td>
-              <td>{metricValue(k, n, d.currency)}</td>
-              <td>{can ? metricValue(k, b, d.currency) : '观察期不同'}</td>
+              <td>{reading(d.current)}</td>
+              <td>{can ? reading(d.previous) : '观察期不同'}</td>
               <td>{diff == null ? '—' : signed(diff) + '%'}</td>
             </tr>
           );
@@ -234,10 +324,16 @@ function Full({ d, ai }: { d: AdminReport; ai: ReportAi }) {
           。有效率 {percent(f.qualified, f.leads)}，资格按当前状态核对。各节点独立取证。
         </p>
       )}
-      <p>
-        同范围广告消耗 {cash(a?.spend, d.currency)}，匹配广告的有效客户 {visible(a?.qualified)} 位，未归因{' '}
-        {visible(a?.unattributed)} 位。{a?.reason}
-      </p>
+      <h3>广告消耗与归属</h3>
+      <Ledger s={d.current} currency={d.currency} />
+      {!!d.previous.ads?.fx.length && (
+        <p>
+          对比期汇率　
+          {d.previous.ads.fx
+            .map((r) => '1 ' + r.from + ' = ' + r.rate + ' ' + r.to + ' · ' + r.date + ' ' + r.source)
+            .join(' / ')}
+        </p>
+      )}
       <Breakdown d={d} s={d.current} />
       {typeof d.query.window === 'number' && (
         <p>
@@ -249,9 +345,10 @@ function Full({ d, ai }: { d: AdminReport; ai: ReportAi }) {
       <p>
         有效客户最多的市场　
         {d.current.markets.country
+          .filter(isNamedMarket)
           .slice(0, 5)
           .map((r) => r.name + ' ' + r.count + ' 位')
-          .join('，') || '没有有效客户记录'}
+          .join('，') || '暂无已知国家记录'}
       </p>
       <p>
         客户需求　
@@ -260,17 +357,14 @@ function Full({ d, ai }: { d: AdminReport; ai: ReportAi }) {
         。{d.current.demand?.note}
       </p>
       <h3>风险与机会</h3>
-      {d.evidence
-        .filter((e) => e !== main && !lines.includes(e))
-        .map((e) => (
-          <p key={e.id}>
-            <b>{e.title}</b>　{e.text} {e.reason} {e.check}
-          </p>
-        ))}
+      {d.evidence.map((e) => (
+        <p key={e.id}>
+          <b>{e.title}</b>　{e.localText ?? e.text} {e.reason} {e.check}
+        </p>
+      ))}
       <h3>证据与数据限制</h3>
       <p>
         本期与对比期的客户采用首次询盘时间，缺失时以建档时间标注估算。有效成交排除关联取消订单。日汇总不能还原分时消耗。
-        {d.current.ads?.scope}
       </p>
       {['本期', '对比期'].map((title, i) => (
         <p key={title}>
@@ -382,26 +476,18 @@ function Cost({ d, s, detail }: { d: AdminReport; s: ReportSide; detail: Detail 
   return (
     <>
       <h3>确认消耗 ÷ 广告归属有效客户</h3>
-      <strong>
-        {label(d, a.spend)} ÷ {visible(a.qualified)} 位 = {label(d, a.cost)}
-      </strong>
-      <p>
-        {a.reason}　未归因 {visible(a.unattributed)} 位。{a.scope}
-      </p>
-      <p>已核对小计 {label(d, a.subtotal)}。缺失或未结算的日期不按零消费计算。</p>
-      {a.accounts.map((row) => (
-        <div key={row.accountId} className="rp-line">
-          <div>
-            {link(reportLink('/analytics/ads', s, { accountId: row.accountId }), row.name)}
-            <small>
-              {row.timezone} · {row.reason || '覆盖完整'}
-            </small>
-          </div>
-          <span>
-            {row.confirmed}/{row.expected} 天　{label(d, row.amount)}
-          </span>
+      {a.cost !== null ? (
+        <strong>
+          {label(d, a.spend)} ÷ {visible(a.qualified)} 位 = {label(d, a.cost)}
+        </strong>
+      ) : (
+        <div>
+          广告消耗 <SpendCell s={s} currency={d.currency} />
+          　获客成本暂不可算
         </div>
-      ))}
+      )}
+      <Ledger s={s} currency={d.currency} />
+      {link(reportLink('/analytics/ads/reconcile', s), '逐日核对消耗与同步缺口')}　
       {link(reportLink('/analytics/ads', s), '查看同期广告分析')}
       <h3>核对广告有效客户</h3>
       {detail.ads.map((row) => (
@@ -478,6 +564,9 @@ function SeriesTable({ d, choice }: { d: AdminReport; choice: ChartMode }) {
   );
 }
 function Evidence({ d, detail, id, all }: { d: AdminReport; detail: Detail; id?: string; all: boolean }) {
+  const group = !all && d.evidence.find((e) => e.id === id)?.group;
+  const ids = group ? detail.operations[group] : null;
+  const matched = new Set(ids ?? []);
   return (
     <>
       {d.evidence
@@ -485,12 +574,12 @@ function Evidence({ d, detail, id, all }: { d: AdminReport; detail: Detail; id?:
         .map((e) => (
           <section key={e.id}>
             <h3>{e.title}</h3>
-            <p>数据依据　{e.text}</p>
+            <p>数据依据　{e.localText ?? e.text}</p>
             <p>可能原因　{e.reason}</p>
             <p>验证建议　{e.check}</p>
             {e.id === 'needs'
               ? link(reportLink('/command-center/messages', d.current), '核对同期消息与时段')
-              : ['ads', 'coverage'].includes(e.id)
+              : ['ads', 'coverage', 'attribution'].includes(e.id)
                 ? link(reportLink('/analytics/ads', d.current), '核对同期广告')
                 : link(reportLink('/command-center/customers', d.current), '核对同期客户分析')}
           </section>
@@ -506,10 +595,21 @@ function Evidence({ d, detail, id, all }: { d: AdminReport; detail: Detail; id?:
           />
         </>
       )}
-      {!all && (id === 'ads' || id === 'coverage') && <Cost d={d} s={d.current} detail={detail} />}
+      {!all && ['ads', 'coverage', 'attribution'].includes(id ?? '') && (
+        <Cost d={d} s={d.current} detail={detail} />
+      )}
       {!all && id === 'needs' && <Demand s={d.current} detail={detail} />}
-      {!all && ['quality', 'change', 'quotes'].includes(id ?? '') && (
-        <People d={d} rows={detail.people.filter((p) => (id === 'quotes' ? p.quoted : p.qualified))} />
+      {group &&
+        (ids ? (
+          <People d={d} rows={detail.people.filter((p) => matched.has(p.id))} />
+        ) : (
+          <p>客户明细暂不可用</p>
+        ))}
+      {!all && !group && ['quality', 'change', 'quotes'].includes(id ?? '') && (
+        <People
+          d={d}
+          rows={detail.people.filter((p) => id === 'quality' || (id === 'quotes' ? p.quoted : p.qualified))}
+        />
       )}
     </>
   );

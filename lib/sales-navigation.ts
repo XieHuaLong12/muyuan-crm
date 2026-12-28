@@ -23,7 +23,7 @@ export const salesLabels: Record<SalesOrigin, string> = {
   orders: '返回订单筛选',
 };
 const allowed: Record<SalesOrigin, string[]> = {
-  ad: ['accountId', 'from', 'to', 'page'],
+  ad: ['accountId', 'from', 'to', 'page', 'calendar'],
   analytics: [
     'accountId',
     'from',
@@ -97,6 +97,7 @@ export function salesLocation(source: URL, top = 0, now = Date.now()): SalesLoca
   for (const k of allowed[kind]) {
     const value = source.searchParams.get(k);
     if (!validId(value)) continue;
+    if (k === 'calendar' && value !== 'account') continue;
     // Only catalog model codes are safe to preserve as a search term.
     if (k === 'q' && !/^[a-z]{1,6}-?\d{1,5}[a-z0-9-]{0,12}$/i.test(value)) continue;
     if (['from', 'to'].includes(k) && !/^\d{4}-\d{2}-\d{2}$/.test(value)) continue;

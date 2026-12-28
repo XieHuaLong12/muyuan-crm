@@ -1,9 +1,9 @@
-import { syncAds } from './meta-ads-service';
+import { syncConfiguredAds } from './meta-ads-service';
 import { syncLeadForms } from './meta-form-service';
 
 /** Manual sync, scheduled sync and the CLI report the same result, even for a mixed ads/forms run. */
 export async function syncMeta(kind: 'ads' | 'forms' | 'all') {
-  const ads = kind === 'forms' ? undefined : await syncAds();
+  const ads = kind === 'forms' ? undefined : await syncConfiguredAds();
   const forms = kind === 'ads' ? undefined : await syncLeadForms();
   const results = { ads, forms };
   const errors = [

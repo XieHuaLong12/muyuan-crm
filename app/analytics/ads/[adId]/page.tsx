@@ -66,12 +66,13 @@ export default async function Page({
     );
   const page = Number(raw.page) || 1;
   const accountId = raw.accountId || undefined;
+  const calendar = raw.calendar === 'account' && accountId ? 'account' : 'company';
   const range =
     adDate.safeParse(search.from).success && adDate.safeParse(search.to).success
       ? { from: search.from, to: search.to }
       : undefined;
   const [r, creative] = await Promise.all([
-    adIdentityChain({ adId, accountId, ...range, page: Math.max(1, Math.min(10000, Math.floor(page))) }, user),
+    adIdentityChain({ adId, accountId, calendar, ...range, page: Math.max(1, Math.min(10000, Math.floor(page))) }, user),
     creativeOverview({ adId, accountId }, user),
   ]);
   const ledger = ledgerReturn(search);
@@ -82,6 +83,7 @@ export default async function Page({
   const report = new URLSearchParams(base);
   report.set('adId', adId);
   if (range) report.set('preset', 'custom');
+  if (calendar === 'account') base.set('calendar', calendar);
   for (const [key, value] of Object.entries(ledger.params)) base.set(key, value);
   return (
     <BOSShell boot={boot}>
@@ -105,7 +107,7 @@ export default async function Page({
         />
         <AdCreative data={creative} zone={boot.settings.timezone} />
         <Card>
-          <p>{r.definition}。每页 25 条留资，报价和订单各显示最近 50 条。</p>
+          <p>{r.timezone && `留资时间按 ${r.timezone} 展示。`}{r.definition}。每页 25 条留资，报价和订单各显示最近 50 条。</p>
         </Card>
         {!r.leads.length ? (
           <EmptyState title="暂无可访问的留资" description="请核对广告编号、留资时间和可查看的账户范围。" />
@@ -124,12 +126,16 @@ export default async function Page({
                 {sourceLabel(l.source, l.platform, l.formName, l.formId)} ·{' '}
                 {l.occurredAt
                   ? new Intl.DateTimeFormat('zh-CN', {
-                      timeZone: boot.settings.timezone,
+                      timeZone: r.timezone || boot.settings.timezone,
                       dateStyle: 'medium',
                       timeStyle: 'short',
                     }).format(l.occurredAt)
                   : '原始留资时间未知'}{' '}
-                · {l.accountId ? '账户 ' + l.accountId : '账户待核实'} · 留资尾号 {l.id.slice(-6)}
+                · {l.accountId ? '账户 ' + l.accountId : '账户待核实'}{' '}
+                {l.ownerStatus === 'CORRECTED' && <Badge>已按同步证据纠正</Badge>}
+                {l.ownerStatus === 'INFERRED' && <Badge>唯一广告归属</Badge>}
+                {l.ownerStatus === 'CONFLICT' && <Badge tone="warning">归属冲突</Badge>}
+                {' '}· 留资尾号 {l.id.slice(-6)}
               </p>
               <p>
                 系列 {l.campaignName || l.campaignId || '未记录'} → 广告组 {l.adsetName || l.adsetId || '未记录'} →

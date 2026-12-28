@@ -26,5 +26,5 @@ export async function recordCtwaAttribution(tx:Prisma.TransactionClient,input:{p
     phoneRaw:input.phoneRaw,phoneE164:input.phoneE164,platform:'META',accountId,
     adId,adName:dimension?.adName||null,campaignId:dimension?.campaignId||null,campaignName:dimension?.campaignName||null,
     adsetId:dimension?.adsetId||null,adsetName:dimension?.adsetName||null,creativeId:dimension?.creativeId||null,creativeName:dimension?.creativeName||null,
-    answers:{referral,dimensionSyncedAt:dimension?.syncedAt?.toISOString()||null,availability:dimension?'SNAPSHOT_FROM_SYNCED_META':'DATA_UNAVAILABLE'} as Prisma.InputJsonValue});
+    answers:{referral,ownerEvidence:dimension?'DIMENSION':accountId?'UNIQUE_AD_METRIC':'MISSING',dimensionSyncedAt:dimension?.syncedAt?.toISOString()||null,availability:dimension?'SNAPSHOT_FROM_SYNCED_META':'DATA_UNAVAILABLE'} as Prisma.InputJsonValue});
 }

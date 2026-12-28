@@ -3,7 +3,7 @@ import { useState, useRef, useEffect } from 'react';
 import { CalendarDays, ChevronDown, Check } from 'lucide-react';
 import { Button, Input } from '@/components/ui/bos';
 import { rangeLabels, reportRanges, type ReportQuery, type ReportRange } from '@/lib/report-contract';
-import type { ReportAi } from '@/services/report-ai';
+export { executiveBrief as reportSummary } from '@/lib/report-brief';
 import type { AdminReport } from '@/services/admin-report-service';
 
 export type SwitchQuery = (patch: Partial<ReportQuery>) => void;
@@ -190,12 +190,12 @@ export function rangeText(d: AdminReport['period']) {
     (to === '24:00' ? '' : ' ' + to)
   );
 }
-export function reportSummary(d: AdminReport, ai: ReportAi) {
-  const real = ai.status === 'ready' && ai.reportId === d.id;
-  const byId = (id: string) => d.evidence.find((e) => e.id === id);
-  const main = real ? byId(ai.headlineId) : d.evidence[0];
-  const lines = [...new Set(real ? ai.evidenceIds.map(byId) : [main, byId('lag') || byId('quality')])].filter(
-    (e) => e != null,
+export function adReading(ads: AdminReport['current']['ads'], compact = false) {
+  if (!ads) return '暂不可用';
+  const amounts = ads.native.map(
+    (n) => n.currency + ' ' + n.amount.toLocaleString('zh-CN', { maximumFractionDigits: 2 }),
   );
-  return { real, main, lines };
+  if (!amounts.length) return '待核实';
+  if (compact && amounts.length > 1) return amounts[0] + ' 等 ' + amounts.length + ' 币种';
+  return amounts.join(' / ');
 }

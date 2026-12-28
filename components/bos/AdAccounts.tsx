@@ -35,7 +35,7 @@ export function AdAccounts({ accounts, active, tab, zone, ledger }: Props) {
   return (
     <Card>
       <h2>账户与同步记录</h2>
-      <p>近 30 个已结束的账户日。核实账户只检查账户资料，广告明细与素材权限分别核对。</p>
+      <p>按各账户最近 30 个已结束的自然日核对。资料核验不代表消耗已同步，历史账户须单独加入同步。</p>
       <Table
         caption="广告账户授权与最近同步"
         headings={['账户', '时区与原币', '授权与同步', '上次核实日消耗', '可核对日期', '操作']}
@@ -49,13 +49,15 @@ export function AdAccounts({ accounts, active, tab, zone, ledger }: Props) {
             <td>
               {a.timezone || '时区待核实'}
               <small>{a.currency || '币种待核实'}</small>
+              {a.today && <small>{a.today} 尚未结束</small>}
             </td>
             <td>
-              <Badge tone={!a.configured || !a.authorizedAt || a.resumeFrom ? 'warning' : 'neutral'}>{a.state}</Badge>
+              <Badge tone={!a.configured || !a.authorizedAt || a.resumeFrom || a.recoverAt || a.coverage?.gaps.length || a.failureAt ? 'warning' : 'neutral'}>{a.state}</Badge>
               <small>
-                {a.configured ? '已配置凭据' : '仅查看已同步资料'}
-                {a.authorizedAt && ' · ' + dateTimeText(a.authorizedAt, zone)}
+                {a.configured ? '已配置凭据' : a.listed ? '待配置独立凭据' : '仅保留历史资料'}
+                {a.authorizedAt && ' · 资料核验 ' + dateTimeText(a.authorizedAt, zone)}
               </small>
+              {a.recoverAt && <small>可重试时间 {dateTimeText(a.recoverAt, zone)}</small>}
             </td>
             <td>
               {a.lastSuccessAt ? dateTimeText(a.lastSuccessAt, zone) : '暂无成功记录'}
@@ -70,7 +72,7 @@ export function AdAccounts({ accounts, active, tab, zone, ledger }: Props) {
               {a.coverage ? (
                 <details>
                   <summary>
-                    {a.coverage.confirmed}/{a.coverage.total} 天已核实
+                    日消耗 {a.coverage.confirmed}/{a.coverage.total} 天
                   </summary>
                   {a.coverage.gaps.map((g) => (
                     <Button key={g.from} variant="ghost" onClick={() => select(a.accountId, g.from, g.to)}>
@@ -82,6 +84,13 @@ export function AdAccounts({ accounts, active, tab, zone, ledger }: Props) {
               ) : (
                 '待核实时区'
               )}
+              {a.hourlyCoverage && <details>
+                <summary>小时明细 {a.hourlyCoverage.confirmed}/{a.hourlyCoverage.total} 天</summary>
+                {a.hourlyCoverage.gaps.map(g => <Button key={g.from} variant="ghost" onClick={() => select(a.accountId, g.from, g.to)}>
+                  {g.from} – {g.to} · {g.status === 'FAILED' ? '失败' : g.status === 'PARTIAL' ? '部分' : '缺失'}
+                </Button>)}
+                {!a.hourlyCoverage.gaps.length && <small>本期无缺口</small>}
+              </details>}
             </td>
             <td>
               <div className="bos-actions">

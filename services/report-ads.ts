@@ -1,17 +1,19 @@
-import { Prisma, type AdHourlyMetric, type MetaAdCoverage } from '@prisma/client';
-import { accountDay, adAccountKey, distinctFacts, latestChecks } from '@/lib/ad-account';
+import { Prisma } from '@prisma/client';
+import { accountDay, adAccountKey, latestChecks } from '@/lib/ad-account';
 import { adDayCount, shiftAdDate } from '@/lib/ad-dates';
-import { accountCoverage } from '@/lib/ad-quality';
+import { parseReportFx, reportFx, type ReportFx } from './report-ad-fx';
 import { requireAdmin, type Actor } from '@/lib/auth';
 import { db } from '@/lib/db';
 import type { ReportPeriod } from '@/lib/report-contract';
 import { dayKey, localDate } from '@/lib/time';
-import { adAttempt, metricKey, readMediaFacts } from './ad-spend-service';
+import { buildLedger, reconcileHours, type Hourly } from './ad-hour-reconciliation';
+import { readMediaFacts } from './ad-spend-service';
+import { adsEnv, configuredAdIds } from './meta-ads-service';
 import type { ReportPerson } from './report-sales';
 
 type Acquisition = Pick<
   ReportPerson,
-  'id' | 'inquiryAt' | 'estimated' | 'qualified' | 'adId' | 'accountId' | 'touchAt'
+  'id' | 'inquiryAt' | 'estimated' | 'qualified' | 'adId' | 'accountId' | 'ownerStatus' | 'touchAt'
 >;
 type AdPoint = {
   spend: number | null;
@@ -21,6 +23,10 @@ type AdPoint = {
 };
 export type ReportAds = AdPoint & {
   subtotal: number | null;
+  native: { currency: string; amount: number }[];
+  fx: ReportFx[];
+  conflicts: number;
+  corrected: number;
   unattributed: number | null;
   currencies: string[];
   scope: string;
@@ -32,6 +38,14 @@ export type ReportAds = AdPoint & {
     currency: string;
     amount: number | null;
     confirmed: number;
+    retained: number | null;
+    converted: number | null;
+    aligned: number | null;
+    required: string;
+    through: string | null;
+    connection: string;
+    from: string;
+    to: string;
     expected: number;
     reason: string;
   }[];
@@ -40,15 +54,8 @@ export type ReportAds = AdPoint & {
 
 type Media = Pick<
   Awaited<ReturnType<typeof readMediaFacts>>,
-  'accepted' | 'unique' | 'scopedChecks' | 'byAccount' | 'today'
+  'accepted' | 'unique' | 'scopedChecks' | 'byAccount' | 'today' | 'retained'
 >;
-type Hourly = {
-  checks: Pick<MetaAdCoverage, 'accountId' | 'metricDate' | 'status' | 'rowCount' | 'syncedAt'>[];
-  rows: Pick<
-    AdHourlyMetric,
-    'accountId' | 'metricDate' | 'adId' | 'hour' | 'currency' | 'spend' | 'syncedAt'
-  >[];
-};
 type Resolution = { adId: string; accountId: string };
 type Range = Omit<ReportPeriod, 'buckets'>;
 const zero = () => new Prisma.Decimal(0);
@@ -58,17 +65,19 @@ const amountOf = (amount: Prisma.Decimal | null) => amount?.toDecimalPlaces(2).t
 // A retained subtotal is evidence for reconciliation, never a complete KPI or cost numerator.
 async function reportMedia(period: ReportPeriod, now: Date): Promise<Media> {
   const parts: Media[] = [];
-  for (let from = period.startKey; from <= period.endKey; from = shiftAdDate(from, 92)) {
+  const end = shiftAdDate(period.endKey, 2);
+  for (let from = shiftAdDate(period.startKey, -2); from <= end; from = shiftAdDate(from, 92)) {
     const last = shiftAdDate(from, 91);
-    const { byAccount, today, accepted, unique, scopedChecks } = await readMediaFacts(
-      { from, to: last < period.endKey ? last : period.endKey },
+    const { byAccount, today, accepted, unique, scopedChecks, retained } = await readMediaFacts(
+      { from, to: last < end ? last : end },
       db,
       now,
     );
-    parts.push({ byAccount, today, accepted, unique, scopedChecks });
+    parts.push({ byAccount, today, accepted, unique, scopedChecks, retained });
   }
   return {
     byAccount: parts[0].byAccount,
+    retained: new Set(parts.flatMap((p) => [...p.retained])),
     today: parts[0].today,
     accepted: parts.flatMap((p) => p.accepted),
     unique: parts.flatMap((p) => p.unique),
@@ -76,31 +85,25 @@ async function reportMedia(period: ReportPeriod, now: Date): Promise<Media> {
   };
 }
 
-async function adOwners(unresolved: string[]): Promise<Resolution[]> {
-  const rows: Resolution[] = [];
-  for (let i = 0; i < unresolved.length; i += 1000) {
-    const matches = await db.adDimension.findMany({
-      where: { adId: { in: unresolved.slice(i, i + 1000) } },
-      select: { adId: true, accountId: true },
-    });
-    rows.push(...matches);
-  }
-  return rows;
-}
-
 const hour = 3_600_000;
-// Meta's advertiser-local hour (0–23) cannot identify a repeated DST hour.
-function singleClosedDay(period: ReportPeriod) {
-  return (
-    period.startKey === period.endKey &&
-    period.buckets.length === 24 &&
-    +period.end - +period.start === 24 * hour
-  );
-}
-
-async function hourlyMedia(period: ReportPeriod): Promise<Hourly | undefined> {
-  if (!singleClosedDay(period)) return;
-  const metricDate = new Date(period.startKey);
+async function hourlyMedia(
+  period: ReportPeriod,
+  timezone: string,
+  batch: Media,
+): Promise<Hourly | undefined> {
+  // Only fetch the account days that must be split at a report (or chart) boundary.
+  const dates = new Set<number>();
+  const zones = new Set([...batch.byAccount.values()].map((a) => a.timezone));
+  for (const zone of zones) {
+    if (!validZone(zone)) continue;
+    if (zone === timezone && period.buckets.length < 2 && +period.end - +period.start === 24 * hour) continue;
+    for (const edge of [period.start, ...period.buckets.map((b) => b.end), period.end]) {
+      const key = dayKey(edge, zone);
+      if (+edge !== midnight(key, zone)) dates.add(Date.parse(key));
+    }
+  }
+  if (!dates.size) return;
+  const metricDate = { in: [...dates].map((t) => new Date(t)) };
   const checks = await db.metaAdCoverage.findMany({
     where: { grain: 'HOURLY', metricDate },
     select: { accountId: true, metricDate: true, status: true, rowCount: true, syncedAt: true },
@@ -122,55 +125,17 @@ async function hourlyMedia(period: ReportPeriod): Promise<Hourly | undefined> {
   return rows.length > 100000 ? undefined : { checks, rows };
 }
 
-// Hourly rows are an optional breakdown. Verify them per ad against the
-// confirmed expense ledger. They never add spend or make an open day final.
-function reconcileHours(
-  period: ReportPeriod,
-  batch: Media,
-  hourly: Hourly,
-  selected: string[],
-  currency: string,
-  facts: Media['accepted'],
-) {
-  const date = new Date(period.startKey);
-  const attempts = latestChecks(hourly.checks);
-  const owners = new Set(selected);
-  const ads = new Map<string, Prisma.Decimal>();
-  const key = (owner: string, ad: string) => JSON.stringify([owner, ad]);
-  for (const fact of facts) {
-    if (fact.currency === currency && fact._sum.spend != null)
-      ads.set(key(adAccountKey(fact.accountId), fact.adId), fact._sum.spend);
+function validZone(zone: string) {
+  if (!zone) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
   }
-  const counts = new Map<string, number>();
-  const observed = new Map<string, Prisma.Decimal>();
-  const hours = Array.from({ length: 24 }, zero);
-  for (const row of hourly.rows) {
-    const id = adAccountKey(row.accountId);
-    if (!owners.has(id)) continue;
-    const check = attempts.get(accountDay(id, date));
-    if (!check || +row.syncedAt !== +check.syncedAt || +row.metricDate !== +date) continue;
-    if (row.currency !== currency || !Number.isInteger(row.hour) || !hours[row.hour]) return;
-    const ad = key(id, row.adId),
-      identity = ad + ':' + row.hour;
-    if (!ads.has(ad)) return;
-    const prior = observed.get(identity);
-    if (prior) {
-      if (!prior.equals(row.spend)) return;
-      continue;
-    }
-    observed.set(identity, row.spend);
-    counts.set(id, (counts.get(id) || 0) + 1);
-    ads.set(ad, ads.get(ad)!.sub(row.spend));
-    hours[row.hour] = hours[row.hour].add(row.spend);
-  }
-  for (const id of selected) {
-    const check = attempts.get(accountDay(id, date));
-    if (!check || check.rowCount !== (counts.get(id) ?? 0)) return;
-    const verified = adAttempt(check, batch.byAccount.get(id)?.timezone, batch.today(id));
-    if (!['OK', 'COMPLETE'].includes(verified.status)) return;
-  }
-  if ([...ads.values()].some((remaining) => !remaining.isZero())) return;
-  return hours;
+}
+function midnight(day: string, zone: string) {
+  return +localDate(day + 'T00:00', zone);
 }
 
 export async function reportAds(
@@ -182,17 +147,38 @@ export async function reportAds(
   people: Acquisition[] | null,
 ): Promise<ReportAds> {
   requireAdmin(user);
-  const unresolved = new Set(
-    (people ?? []).flatMap((p) => (p.qualified && p.adId && !p.accountId ? [p.adId] : [])),
+  const batch = await reportMedia(period, now);
+  const listed = new Set(configuredAdIds());
+  for (const id of listed) {
+    if (!batch.byAccount.has(id))
+      batch.byAccount.set(id, { externalId: id, timezone: '', currency: '', name: id });
+  }
+  const hourly = await hourlyMedia(period, timezone, batch).catch(() => undefined);
+  const result = summarizeReportAds(
+    period,
+    timezone,
+    currency,
+    people,
+    batch,
+    [],
+    hourly,
+    parseReportFx(process.env.REPORT_AD_FX_RATES),
   );
-  const [batch, owners, hourly] = await Promise.all([
-    reportMedia(period, now),
-    adOwners([...unresolved]),
-    hourlyMedia(period).catch(() => undefined),
-  ]);
-  return summarizeReportAds(period, timezone, currency, people, batch, owners, hourly);
+  for (const a of result.accounts) {
+    a.connection = !listed.has(a.accountId)
+      ? '未加入同步'
+      : adsEnv(a.accountId).missing.length
+        ? '待配置凭据'
+        : '已配置凭据';
+  }
+  return result;
 }
 
+function joinReasons(reasons: Set<string>) {
+  return [...reasons]
+    .filter((r) => r !== '账户日界不同' || !reasons.has('账户日界不同，分时未对齐'))
+    .join('、');
+}
 const issue = {
   FAILED: '同步失败',
   PARTIAL: '同步不完整',
@@ -200,12 +186,7 @@ const issue = {
   MISSING: '缺少同步记录',
   OPEN: '今日未结算',
 };
-function ownDate(date: string, zone: string) {
-  return +localDate(date + 'T00:00', zone);
-}
 
-// Take only the already permission-checked first touch from the acquisition cohort.
-// No post -> ad inference, no order reattribution, no customer or name sent to a model.
 export function summarizeReportAds(
   period: ReportPeriod,
   timezone: string,
@@ -214,6 +195,7 @@ export function summarizeReportAds(
   batch: Media,
   dimensions: Resolution[] = [],
   hourly?: Hourly,
+  rates: ReportFx[] | null = [],
 ): ReportAds {
   const accountCurrencies = new Map<string, Set<string>>();
   const ownerByAd = new Map<string, string | null>();
@@ -231,119 +213,135 @@ export function summarizeReportAds(
   dimensions.forEach(recordOwner);
   batch.byAccount.forEach((a, id) => recordCurrency(id, a.currency));
   batch.scopedChecks.forEach((c) => recordCurrency(c.accountId));
-  for (const f of batch.unique) {
+  const ledger = buildLedger(batch.accepted);
+  for (const f of batch.accepted) {
     recordCurrency(f.accountId, f.currency);
     recordOwner(f);
   }
-  const currencies = [...new Set([...accountCurrencies.values()].flatMap((s) => [...s]))].sort();
-  const selected = [...accountCurrencies]
-    .filter(([, codes]) => codes.has(currency))
-    .map(([id]) => id)
-    .sort();
-  const daily = new Map<string, Map<string, Prisma.Decimal>>();
-  // The daily fact reader deduplicates active rows before appending retained
-  // snapshots. A historical account may have a snapshot under both aliases.
-  const accepted = distinctFacts(batch.accepted);
-  for (const fact of accepted) {
-    if (fact.currency !== currency || fact._sum.spend == null) continue;
-    const id = adAccountKey(fact.accountId);
-    const date = metricKey(fact.metricDate);
-    const values = daily.get(id) ?? new Map<string, Prisma.Decimal>();
-    values.set(date, (values.get(date) ?? zero()).add(fact._sum.spend));
-    daily.set(id, values);
+  // Legacy imports without account metadata or coverage are gaps too.
+  for (const row of batch.unique) {
+    const date = row.metricDate.toISOString().slice(0, 10);
+    if (
+      date >= period.startKey &&
+      date <= period.endKey &&
+      !batch.byAccount.has(adAccountKey(row.accountId))
+    ) {
+      recordCurrency(row.accountId, row.currency);
+    }
   }
-
-  const totalDays = adDayCount(period.startKey, period.endKey);
-  const days = Array.from({ length: totalDays }, (_, i) => shiftAdDate(period.startKey, i));
-  const coverage = accountCoverage(selected, batch.scopedChecks, period.startKey, totalDays, batch.today);
-  const byDay = new Map<string, { amount: Prisma.Decimal | null; reason: string }>(
-    days.map((d) => [d, { amount: null, reason: '' }]),
-  );
+  const checks = latestChecks(batch.scopedChecks);
+  const hours = reconcileHours(batch, ledger, hourly);
+  const fx = reportFx(rates, currency);
+  const currencies = [...new Set([...accountCurrencies.values()].flatMap((s) => [...s]))].sort();
+  const selected = [...accountCurrencies.keys()].sort();
+  const days = adDayCount(period.startKey, period.endKey);
+  const native = new Map<string, Prisma.Decimal>();
   const accounts: ReportAds['accounts'] = [];
-  const periodEnd = ownDate(shiftAdDate(period.endKey, 1), timezone);
-  const partial = +period.end < periodEnd;
-  for (const row of coverage) {
-    const id = row.accountId,
-      meta = batch.byAccount.get(id);
+  let subtotal: Prisma.Decimal | null = null;
+  const contexts = selected.map((id) => {
+    const meta = batch.byAccount.get(id);
     const zone = meta?.timezone ?? '';
-    const gaps = new Map<string, string>();
-    for (const g of row.gaps) {
-      for (let d = g.from; d <= g.to; d = shiftAdDate(d, 1)) gaps.set(d, issue[g.status]);
+    const codes = accountCurrencies.get(id)!;
+    const code = codes.size === 1 ? [...codes][0] : '';
+    const reason = !code
+      ? codes.size
+        ? '账户币种有变化'
+        : '账户币种未确认'
+      : !validZone(zone)
+        ? '账户时区未确认'
+        : '';
+    const today = batch.today(id);
+    function gap(day: string, key: string) {
+      if (day >= today) return issue.OPEN;
+      const check = checks.get(key);
+      if (!check) return issue.MISSING;
+      if (check.status === 'OK' || check.status === 'COMPLETE') return '';
+      return issue[check.status as keyof typeof issue] || issue.UNKNOWN;
     }
-    let amount: Prisma.Decimal | null = null;
-    let confirmed = 0;
+    // These amounts use the account's own calendar labels, not report-time
+    // boundaries. Never roll failed attempts into a confirmed native subtotal.
+    let amount: Prisma.Decimal | null = null,
+      retained: Prisma.Decimal | null = null;
+    let converted: Prisma.Decimal | null = null,
+      missingRate = false;
+    let confirmed = 0,
+      through: string | null = null;
     const reasons = new Set<string>();
-    for (const day of days) {
-      const target = byDay.get(day)!;
-      const cutoff = partial && day === period.endKey;
-      const gap = gaps.get(day);
-      const sameClock =
-        zone === timezone ||
-        (zone &&
-          ownDate(day, zone) === ownDate(day, timezone) &&
-          ownDate(shiftAdDate(day, 1), zone) === ownDate(shiftAdDate(day, 1), timezone));
-      const reason =
-        accountCurrencies.get(id)!.size > 1
-          ? '账户币种有变化'
-          : !zone
-            ? '账户时区未确认'
-            : !sameClock
-              ? '账户日界不同'
-              : gap || (cutoff ? '日汇总不可分时' : '');
-      if (reason) {
-        reasons.add(reason);
-        target.reason ||= reason;
+    if (reason) reasons.add(reason);
+    for (let i = 0; i < days; i++) {
+      const day = shiftAdDate(period.startKey, i);
+      const key = accountDay(id, new Date(day));
+      const problem = gap(day, key);
+      const value = ledger.get(key)?.total ?? zero();
+      if (problem) {
+        reasons.add(problem);
+        if (code && batch.retained.has(key)) retained = (retained ?? zero()).add(value);
+        continue;
       }
-      if (cutoff) continue;
-      if (!gap) confirmed++;
-      // Verified zero rows are real zeroes. With missing coverage there is no zero.
-      const known = daily.get(id)?.get(day) ?? (gap ? null : zero());
-      if (known !== null) {
-        amount = (amount ?? zero()).add(known);
-        target.amount = (target.amount ?? zero()).add(known);
-      }
+      if (!code || (day === period.endKey && +period.end < midnight(shiftAdDate(day, 1), timezone))) continue;
+      confirmed++;
+      through = day;
+      amount = (amount ?? zero()).add(value);
+      const normalized = fx.convert(value, code, day);
+      if (normalized === null) missingRate = true;
+      else converted = (converted ?? zero()).add(normalized);
     }
-    accounts.push({
+    if (amount !== null) native.set(code, (native.get(code) ?? zero()).add(amount));
+    if (missingRate) reasons.add(fx.issue);
+    if (!missingRate && converted !== null) subtotal = (subtotal ?? zero()).add(converted);
+    if (code === currency && retained !== null) subtotal = (subtotal ?? zero()).add(retained);
+    const account: ReportAds['accounts'][number] = {
       accountId: id,
-      currency,
       name: meta?.name || id,
       timezone: zone,
+      currency: code,
       amount: amountOf(amount),
+      retained: amountOf(retained),
+      converted: missingRate ? null : amountOf(converted),
+      aligned: null,
       confirmed,
-      expected: totalDays,
-      reason: [...reasons].join('、'),
-    });
-  }
+      expected: days,
+      through,
+      required: '',
+      reason: '',
+      connection: '',
+      from: period.startKey,
+      to: period.endKey,
+    };
+    accounts.push(account);
+    return { id, account, zone, code, reason, gap, reasons };
+  });
 
   const attributed: ReportAds['people'] = [];
-  const denominators = new Map<string, number>();
-  const unverified = new Set<string>();
-  const hourlyCounts = Array<number>(24).fill(0);
-  const unverifiedHours = new Set<number>();
   const seen = new Set<string>();
-  let unattributed = 0;
+  const resolved: number[] = [],
+    unverified: number[] = [];
+  let unattributed = 0,
+    conflicts = 0,
+    corrected = 0;
   for (const p of people ?? []) {
     if (!p.qualified || seen.has(p.id)) continue;
     const at = new Date(p.inquiryAt);
     if (!(at >= period.start && at < period.end)) continue;
     seen.add(p.id);
-    const day = dayKey(at, timezone);
     if (!p.adId || !p.touchAt || p.estimated || +new Date(p.touchAt) !== +at) {
       unattributed++;
       continue;
     }
-    const id = adAccountKey(p.accountId || '') || ownerByAd.get(p.adId);
-    const codes = id && accountCurrencies.get(id);
-    const index = Math.floor((+at - +period.start) / hour);
-    if (!id || !codes || codes.size !== 1) {
+    // An explicit conflict or a missing owner in the global ledger may never be
+    // resolved by evidence scoped down to one report window.
+    const id =
+      p.ownerStatus === 'CONFLICT' || p.ownerStatus === 'MISSING'
+        ? null
+        : adAccountKey(p.accountId || '') || ownerByAd.get(p.adId);
+    if (!id || accountCurrencies.get(id)?.size !== 1) {
+      if (p.ownerStatus === 'CONFLICT') conflicts++;
       unattributed++;
-      unverified.add(day);
-      if (hourly) unverifiedHours.add(index);
+      unverified.push(+at);
       continue;
     }
-    if (!codes.has(currency)) continue;
-    denominators.set(day, (denominators.get(day) ?? 0) + 1);
-    if (hourly) hourlyCounts[index]++;
+    if (p.ownerStatus === 'CORRECTED') corrected++;
+    resolved.push(+at);
     const query = new URLSearchParams({ accountId: id, from: period.startKey, to: period.endKey });
     attributed.push({
       id: p.id,
@@ -353,79 +351,104 @@ export function summarizeReportAds(
     });
   }
 
-  const currencyGap = [...accountCurrencies.values()].some((s) => !s.size);
-  const missing = currencyGap
-    ? '账户币种未确认'
-    : !selected.length
-      ? currencies.length
-        ? '无该币种消耗，未换汇'
-        : '未取得广告数据'
-      : '';
-  function point(amount: Prisma.Decimal | null, count: number, gap: string, attributedGap: boolean): AdPoint {
+  function aggregate(range: Range, overall = false): AdPoint {
+    let sum = zero();
+    const issues = new Set<string>();
+    if (!contexts.length) issues.add('未取得广告数据');
+    for (const { account, id, zone, code, reason, gap, reasons } of contexts) {
+      if (reason) {
+        issues.add(reason);
+        if (overall) account.reason = joinReasons(reasons);
+        continue;
+      }
+      const first = dayKey(range.start, zone);
+      const last = dayKey(+range.end > +range.start ? new Date(+range.end - 1) : range.start, zone);
+      if (overall) {
+        account.from = first;
+        account.to = last;
+        account.required = first === last ? first : first + ' 至 ' + last;
+      }
+      const failures = new Set<string>();
+      let amount = zero();
+      for (let day = first; day <= last; day = shiftAdDate(day, 1)) {
+        const key = accountDay(id, new Date(day));
+        const problem = gap(day, key);
+        const start = midnight(day, zone),
+          end = midnight(shiftAdDate(day, 1), zone);
+        const from = (Math.max(+range.start, start) - start) / hour;
+        const to = (Math.min(+range.end, end) - start) / hour;
+        const split = from !== 0 || to * hour !== end - start;
+        const offset = zone !== timezone && midnight(day, timezone) !== start;
+        if (problem) {
+          if (split && offset) failures.add('账户日界不同');
+          failures.add(problem);
+          continue;
+        }
+        let value = ledger.get(key)?.total ?? zero();
+        if (split) {
+          const hourlyDay = hours.get(key);
+          const exact =
+            end - start === 24 * hour && Number.isInteger(from) && Number.isInteger(to) && to > from;
+          if (exact && hourlyDay) {
+            value = hourlyDay.slice(from, to).reduce((n, v) => n.add(v), zero());
+          } else if (!(offset && value.isZero() && checks.get(key)?.rowCount === 0 && to > from)) {
+            failures.add(
+              offset ? '账户日界不同，分时未对齐' : hourly && exact ? '小时消耗未核实' : '日汇总不可分时',
+            );
+            continue;
+          }
+        }
+        const converted = fx.convert(value, code, day);
+        if (converted == null) failures.add(fx.issue);
+        else amount = amount.add(converted);
+      }
+      for (const msg of failures) {
+        issues.add(msg);
+        if (overall) reasons.add(msg);
+      }
+      if (overall) {
+        account.reason = joinReasons(reasons);
+        if (!failures.size) account.aligned = amountOf(amount);
+      }
+      sum = sum.add(amount);
+    }
+    const inRange = (v: number) => v >= +range.start && v < +range.end;
+    const count = resolved.filter(inRange).length;
     const blocked = !people
       ? '客户来源暂不可用'
-      : attributedGap
+      : unverified.some(inRange)
         ? '归属账户待核对'
         : !count
           ? '无归属有效客户'
           : '';
+    if (overall && issues.size) for (const a of contexts) for (const msg of a.reasons) issues.add(msg);
     return {
-      spend: gap ? null : amountOf(amount),
+      spend: issues.size ? null : amountOf(sum),
+      cost: issues.size || blocked ? null : amountOf(sum.div(count)),
       qualified: people ? count : null,
-      cost: gap || blocked || !amount ? null : amountOf(amount.div(count)),
-      reason: gap || blocked,
+      reason:
+        joinReasons(issues) + (issues.size && blocked === '归属账户待核对' ? '、' + blocked : '') || blocked,
     };
   }
-  function aggregate(range: Range): AdPoint & { subtotal: number | null } {
-    const expected = adDayCount(range.startKey, range.endKey);
-    let gap = missing,
-      attributedGap = false;
-    let amount: Prisma.Decimal | null = null;
-    let count = 0;
-    for (let i = 0; i < expected; i++) {
-      const key = shiftAdDate(range.startKey, i);
-      const data = byDay.get(key);
-      gap ||= data?.reason || (data?.amount == null ? '缺少确认消耗' : '');
-      if (data?.amount != null) amount = (amount ?? zero()).add(data.amount);
-      count += denominators.get(key) ?? 0;
-      attributedGap ||= unverified.has(key);
-    }
-    return { ...point(amount, count, gap, attributedGap), subtotal: amountOf(amount) };
-  }
-  const total = aggregate(period);
-  const hours =
-    hourly && total.spend !== null && singleClosedDay(period)
-      ? reconcileHours(period, batch, hourly, selected, currency, accepted)
-      : undefined;
+  // Recompute the complete interval directly. Internal chart boundaries can lack
+  // hourly data even when both edges and every full day are verifiable.
+  const total = aggregate(period, true);
+  const points = period.buckets.map((b) => aggregate(b));
   return {
     ...total,
     accounts,
     currencies,
     people: attributed,
+    conflicts,
+    corrected,
+    points,
+    subtotal: amountOf(subtotal),
+    native: [...native]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([currency, n]) => ({ currency, amount: amountOf(n)! })),
+    fx: fx.evidence(),
     unattributed: people ? unattributed : null,
     scope:
-      '仅计同币种账户已核实自然日消耗。分母为首次询盘与广告首触时间一致的去重有效客户。未归因含自然获客和待核实来源。保留小计不用于比较。' +
-      (hours ? '小时明细已逐条广告核对日账。' : ''),
-    points: period.buckets.map((b, i) => {
-      if (hours) return point(hours[i], hourlyCounts[i], '', unverifiedHours.has(i));
-      if (
-        +b.start !== ownDate(b.startKey, timezone) ||
-        +b.end !== ownDate(shiftAdDate(b.endKey, 1), timezone)
-      ) {
-        return {
-          spend: null,
-          qualified: null,
-          cost: null,
-          reason:
-            b.startKey === b.endKey && byDay.get(b.endKey)?.reason === issue.OPEN
-              ? issue.OPEN
-              : hourly
-                ? '小时消耗未核实'
-                : '日汇总不可分时',
-        };
-      }
-      const { spend, qualified, cost, reason } = aggregate(b);
-      return { spend, qualified, cost, reason };
-    }),
+      '按报表时区对齐起止时刻。跨日边界仅采用逐广告核对日账后的整点数据。原币小计按账户当地同名日期，排除未结算及失败日，不用于比较。按消耗日生效汇率折算，分母只计首次询盘与广告首触一致的去重有效客户。',
   };
 }

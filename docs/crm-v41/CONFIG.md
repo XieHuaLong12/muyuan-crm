@@ -39,7 +39,7 @@
 |社交 OAuth|`SOCIAL_LOGIN_CONFIG_ID`、`SOCIAL_OAUTH_REDIRECT_URI`|前者是可选的 Facebook Login for Business 数字配置 ID。后者是完整 HTTPS 原点加 `/api/inbox/social/oauth/callback`，不得携带额外参数|
 |社交启用|`SOCIAL_GRAPH_ENABLED`、`SOCIAL_SEND_ENABLED`|默认 false。只有显式 true 并满足资产、成员、动作、版本、窗口和回调条件才可发送，第一项控制读取|
 |表单|`META_LEAD_WEBHOOK_SECRET`、`META_LEAD_VERIFY_TOKEN`、`META_PAGE_ID`、`META_PAGE_ACCESS_TOKEN`|前两者为 challenge 新旧配置名。回调签名使用应用密钥。原表单目录和读取仍用已有主页 ID 与独立 Page token，不能用广告令牌代替|
-|广告|`META_AD_ACCOUNT_ID`、`META_ADS_ACCESS_TOKEN`、`META_AD_ACCOUNTS`、`META_ADS_ACCESS_TOKEN_<数字ID>`|旧账号保持原配置。附加账户用逗号列 ID，按数字 ID 分别置入只读令牌。去除 act_ 后的编号不可串用，未配置不借主账号。默认旧调度仍指原广告账户，新增账户在核对页按户补拉|
+|广告|`META_AD_ACCOUNT_ID`、`META_ADS_ACCESS_TOKEN`、`META_AD_ACCOUNTS`、`META_ADS_ACCESS_TOKEN_<数字ID>`|旧账号保持原配置。附加账户用逗号列 ID，按数字 ID 分别置入只读令牌。去除 act_ 后的编号不可串用，未配置不借主账号。原调度逐一读取已配置账户最近 30 个已结束日，历史登记账户不自动加入。详见[广告消耗同步与核对](../ad-sync-fix.md)|
 |服务器任务|`META_SYNC_SECRET`|经 `x-cron-secret` 请求头传入，不写配置示例 URL。未创建、停止或修改任何生产任务|
 |WhatsApp Cloud|`META_EMBEDDED_SIGNUP_CONFIG_ID`、`WHATSAPP_VERIFY_TOKEN`、`WHATSAPP_PREFERRED_PHONE_NUMBER_ID`|使用企业嵌入式注册配置，校验 WABA 与具体 Phone Number ID。多号无唯一证据时明确选择。额外官方号码独立加密，保留历史 primary|
 |Gupshup|`GUPSHUP_API_KEY`、`GUPSHUP_APP_ID`、`GUPSHUP_APP_NAME`、`GUPSHUP_SOURCE_NUMBER` 或 `GUPSHUP_SOURCE`、`GUPSHUP_WEBHOOK_SECRET`、`WHATSAPP_DEFAULT_OWNER_EMAIL`|两个来源变量只选一个，前者优先。原供应商单应用凭据和获准模板仅用于匹配业务号。历史本地同步不当作官方外发权限|

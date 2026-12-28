@@ -230,7 +230,7 @@ async function desktop() {
         d.period.end,
         d.comparison.start,
         d.comparison.end,
-        d.evidence[0].text,
+        d.evidence[0].localText ?? d.evidence[0].text,
         d.label,
       ])
         assert(doc.includes(t), t);
@@ -251,7 +251,10 @@ async function desktop() {
       const reply = p.waitForResponse(
         (r) => r.url().includes('/api/assistant/turns') && r.request().method() === 'POST',
       );
-      await btn('成交来自哪些客户？').click();
+      const suggested = loc('.ma-start button').first();
+      const question = await suggested.innerText();
+      assert(d.evidence.some((e) => e.question === question) || !d.evidence.some((e) => e.question));
+      await suggested.click();
       const response = await reply,
         answer = await response.json();
       assert.equal(response.status(), 200, answer.error);

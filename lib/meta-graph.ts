@@ -18,7 +18,10 @@ export async function graphGet<T>(path: string, token: string, params: Record<st
   for (const [key,value] of Object.entries(params)) if(key!=='access_token')url.searchParams.set(key,value);
   try {
     const response = await fetch(url,{cache:'no-store',headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.timeout(20000)});
-    const parsed = await response.json() as T & GraphErrorBody;
+    const parsed = await response.json().catch(error => {
+      if (response.status === 429) return {};
+      throw error;
+    }) as T & GraphErrorBody;
     if(!response.ok)return {ok:false,error:graphFailure(response.status,parsed,token)};
     return {ok:true,data:parsed};
   } catch { return {ok:false,error:'GRAPH_NETWORK_OR_RESPONSE_ERROR'}; }
@@ -34,6 +37,9 @@ export async function pagedGraphGet<T>(path:string,token:string,params:Record<st
     const next=result.data.paging?.next;if(!next)return {rows};
     let url:URL;try{url=new URL(next);}catch{return {rows,error:'GRAPH_INVALID_PAGING_URL'};}
     if(url.protocol!=='https:'||url.hostname!=='graph.facebook.com')return {rows,error:'GRAPH_UNTRUSTED_PAGING_URL'};
+    // An ads page may carry a new cursor, never a different account or endpoint.
+    const resource = (value:string) => value.replace(/^\/?v\d+\.\d+\//,'').replace(/^\//,'').replace(/\/$/,'');
+    if(resource(path).startsWith('act_') && resource(url.pathname)!==resource(path))return {rows,error:'GRAPH_AD_ACCOUNT_PAGE_MISMATCH'};
     current={path:url.pathname,params:Object.fromEntries([...url.searchParams].filter(([key])=>key!=='access_token'))};
   }
   return {rows,error:'GRAPH_PAGE_LIMIT_REACHED'};

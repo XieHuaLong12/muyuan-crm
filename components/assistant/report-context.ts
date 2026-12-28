@@ -7,6 +7,7 @@ export type ReportAssistantContext = {
   asOf: string;
   query: ReportQuery;
   label: string;
+  questions?: string[];
 };
 
 export const REPORT_ASSISTANT_EVENT = 'bos:report-assistant';
