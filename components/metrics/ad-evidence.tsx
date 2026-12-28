@@ -14,7 +14,7 @@ type Report = Awaited<ReturnType<typeof adsAnalytics>>;
 type Query = Report['query'];
 type Options = Awaited<ReturnType<typeof adOptions>>;
 type Facts = Awaited<ReturnType<typeof adFactDetail>>;
-export type Drill = { currency?: string; groupId?: string; date?: string; name?: string };
+export type Drill = { rowAccountId?: string; currency?: string; groupId?: string; date?: string; name?: string };
 export const entries: Record<string, string> = {
   FORM: '广告表单',
   CTWA: '直达 WhatsApp',

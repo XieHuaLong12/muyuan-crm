@@ -538,6 +538,7 @@ export function CrmPanel({
             {leads.map((l,i)=><article className="v-plan" key={l.leadKey}>
               <strong>{i+1} · {l.platform||l.source}　{fmt(l.occurredAt)}</strong>
               <p>{[l.formName,l.campaignName,l.adsetName].filter(Boolean).join(' / ')}</p>
+              {admin&&l.adId&&<small>{l.accountId?'账户 '+l.accountId:'账户待核实'}{l.ownerStatus==='CORRECTED'?' · 已按同步证据纠正':l.ownerStatus==='CONFLICT'?' · 归属冲突':''}</small>}
               {l.manual?<><p>人工标记 · {l.manual.description}</p>
                 <small>{[l.manual.utmSource,l.manual.utmMedium,l.manual.utmCampaign,l.manual.utmContent,l.manual.utmTerm].filter(Boolean).join(' / ')}</small>
                 <ManualSource id={id} tz={tz} original={l.manual} onChange={()=>changed('来源已更正')}/></>:

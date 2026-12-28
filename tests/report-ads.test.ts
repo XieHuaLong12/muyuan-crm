@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Prisma } from '@prisma/client';
+import { parseReportFx } from '../services/report-ad-fx';
 import { reportCalendar } from '../lib/report-period';
 import { verifiedAdBatch } from '../services/ad-spend-service';
 import { reportAds, summarizeReportAds } from '../services/report-ads';
@@ -137,7 +138,7 @@ test('R06 · 同帖多个广告各计一次，客户首触只计一次，排除�
   assert.equal(result.people[0].accountId, '127');
 });
 
-test('R06 · 同名广告跨账户不猜归属，多币种不换算，后续触点不补首询，时间错位收起结论', () => {
+test('R06 · 同名广告跨账户不猜归属，缺汇率保留原币，后续触点不补首询，时间错位收起结论', () => {
   const mixed = verifiedAdBatch(
     [fact('125.20'), fact('1.23', '456', 'USD')],
     [check(), check('act_456')],
@@ -153,8 +154,13 @@ test('R06 · 同名广告跨账户不猜归属，多币种不换算，后续触�
   const cny = summarizeReportAds(yesterday, timezone, 'CNY', known, mixed);
   const usd = summarizeReportAds(yesterday, timezone, 'USD', known, mixed);
   assert.deepEqual(cny.currencies, ['CNY', 'USD']);
-  assert.deepEqual([cny.spend, cny.cost, cny.qualified, cny.unattributed], [125.2, 125.2, 1, 2]);
-  assert.deepEqual([usd.spend, usd.cost, usd.qualified, usd.unattributed], [1.23, 1.23, 1, 2]);
+  assert.deepEqual([cny.spend, cny.cost, cny.qualified, cny.unattributed], [null, null, 2, 2]);
+  assert.deepEqual([usd.spend, usd.cost, usd.qualified, usd.unattributed], [null, null, 2, 2]);
+  assert.deepEqual(cny.native, [
+    { currency: 'CNY', amount: 125.2 },
+    { currency: 'USD', amount: 1.23 },
+  ]);
+  assert.match(usd.reason, /汇率/);
   const ambiguous = summarizeReportAds(
     yesterday,
     timezone,
@@ -280,5 +286,167 @@ test('R03/R06 · 仅已完成分时同步且逐广告核对通过的自然日提
     const report = summarize(data);
     assert.equal(report.spend, 100);
     assert.ok(report.points.every((p) => p.spend === null && p.reason === '小时消耗未核实'));
+  }
+});
+
+test('汇率按消耗日选取，按原币保留且只在最后舍入，反向换算可复算', () => {
+  const first = '2026-12-24';
+  const period = reportCalendar(
+    { range: 'custom', startDate: first, endDate: date },
+    timezone,
+    'CNY',
+    now,
+  ).period;
+  const entry = { date: first, from: 'USD', to: 'CNY', rate: '7.125', source: '验收' };
+  const rates = [entry, { ...entry, date, rate: '7.25' }, { ...entry, date: '2026-12-26', rate: '8' }];
+  const batch = verifiedAdBatch(
+    [
+      fact('0.01', '456', 'USD', first),
+      fact('0.02', '456', 'USD'),
+      fact('2'),
+      fact('5', '127', 'CNY', first),
+    ],
+    [check(), check('456'), check('act_456', 'OK', 1, first), check('127', 'OK', 1, first)],
+    [account(), account('456', 'USD')],
+    now,
+  );
+  const q = (code: string, data: unknown) =>
+    summarizeReportAds(
+      period,
+      timezone,
+      code,
+      [acquisition('c'), acquisition('u', '456')],
+      batch,
+      [],
+      undefined,
+      parseReportFx(JSON.stringify(data)),
+    );
+  const cny = q('CNY', rates);
+  assert.deepEqual([cny.spend, cny.cost, cny.qualified], [7.22, 3.61, 2]);
+  assert.deepEqual(
+    cny.fx.map((r) => r.date),
+    [date, first],
+  );
+  assert.equal(cny.accounts[1].converted, 0.22);
+  assert.equal(q('USD', rates).spend, 1.01);
+  for (const bad of [
+    rates.slice(1),
+    [{ ...entry, rate: '0' }],
+    [entry, entry],
+    [entry, { ...entry, from: 'CNY', to: 'USD' }],
+  ]) {
+    const r = q('CNY', bad);
+    assert.equal(r.spend, null);
+    assert.match(r.reason, /汇率/);
+    assert.equal(r.native.length, 2);
+  }
+  assert.equal(parseReportFx('['), null);
+});
+
+test('上海报表与洛杉矶跨日，准确截取两端小时并核对中间整日，不重复加总', () => {
+  const first = '2026-12-23',
+    second = '2026-12-24';
+  const period = reportCalendar(
+    { range: 'custom', startDate: second, endDate: date },
+    timezone,
+    'CNY',
+    now,
+  ).period;
+  const days = [first, second, date];
+  const batch = verifiedAdBatch(
+    days.map((d, i) => fact(String(10 * (i + 1)), '127', 'USD', d)),
+    days.map((d) => check('act_127', 'OK', 1, d)),
+    [account('127', 'USD', 'America/Los_Angeles')],
+    now,
+  );
+  const row = (d: string, hour: number, n: number) => ({
+    accountId: '127',
+    currency: 'USD',
+    metricDate: new Date(d),
+    adId: 'ad-1',
+    hour,
+    spend: new Prisma.Decimal(n),
+    syncedAt: now,
+  });
+  const data = {
+    checks: [first, date].map((d) => check('127', 'COMPLETE', 2, d)),
+    rows: [row(first, 7, 3), row(first, 8, 7), row(date, 7, 1), row(date, 8, 29)],
+  };
+  const q = (h: typeof data) =>
+    summarizeReportAds(period, timezone, 'CNY', [acquisition('p')], batch, [], h, [
+      { date: first, from: 'USD', to: 'CNY', rate: '7', source: '验收' },
+    ]);
+  const r = q(data);
+  assert.deepEqual([r.spend, r.cost, r.accounts[0].aligned], [196, 196, 196]);
+  assert.deepEqual(r.native, [{ currency: 'USD', amount: 50 }]);
+  assert.ok(r.points.every((p) => p.spend === null));
+  const all = q({
+    checks: [...data.checks, check('127', 'OK', 2, second)],
+    rows: [...data.rows, row(second, 1, 5), row(second, 9, 15)],
+  });
+  assert.deepEqual(
+    all.points.map((p) => p.spend),
+    [84, 112],
+  );
+  for (const bad of [
+    data.rows.slice(1),
+    [...data.rows, row(date, 8, 31)],
+    [...data.rows.slice(0, 3), row(date, 8, 30)],
+  ]) {
+    const partial = q({ ...data, rows: bad });
+    assert.equal(partial.spend, null);
+    assert.match(partial.reason, /日界/);
+    assert.equal(partial.accounts[0].amount, 50);
+  }
+});
+
+test('半小时时区、重复小时及无效时区保留原币，不把未知归属回填给报告中唯一广告', () => {
+  const batch = verifiedAdBatch([fact('4')], [check()], [account()], now);
+  const r = summarizeReportAds(
+    yesterday,
+    timezone,
+    'CNY',
+    [
+      { ...acquisition('p'), ownerStatus: 'CORRECTED' },
+      { ...acquisition('q', null), ownerStatus: 'CONFLICT' },
+      { ...acquisition('z', null), ownerStatus: 'MISSING' },
+    ],
+    batch,
+  );
+  assert.deepEqual(
+    [r.spend, r.cost, r.qualified, r.corrected, r.conflicts, r.unattributed],
+    [4, null, 1, 1, 1, 2],
+  );
+  for (const [day, zone] of [
+    [date, 'Asia/Kolkata'],
+    ['2026-11-01', 'America/Los_Angeles'],
+    ['2026-12-23', 'Invalid/Zone'],
+  ]) {
+    const prior = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+    const period = reportCalendar(
+      { range: 'custom', startDate: day, endDate: day },
+      timezone,
+      'CNY',
+      now,
+    ).period;
+    const checks = [prior, day].map((d) => check('127', 'OK', 1, d));
+    const data = verifiedAdBatch(
+      [prior, day].map((d) => fact('5', '127', 'CNY', d)),
+      checks,
+      [account('127', 'CNY', zone)],
+      now,
+    );
+    const h = {
+      checks,
+      rows: checks.map((c) => ({
+        ...c,
+        currency: 'CNY',
+        adId: 'ad-1',
+        hour: 10,
+        spend: new Prisma.Decimal(5),
+      })),
+    };
+    const result = summarizeReportAds(period, timezone, 'CNY', [], data, [], h);
+    assert.deepEqual([result.spend, result.accounts[0].amount], [null, 5]);
   }
 });

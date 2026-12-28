@@ -6,7 +6,7 @@ import { type Actor, HttpError, requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { isQualified } from '@/lib/metrics';
 import { dayKey, localDate } from '@/lib/time';
-import { frozenAdOwner, inferredOwners } from './ad-owner-service';
+import { frozenAdOwner, inferredOwners, resolveLeadOwners } from './ad-owner-service';
 import { accountDay } from '@/lib/ad-account';
 import { verifiedAdBatch,metricKey } from './ad-spend-service';
 import { socialEvidence } from './crm-touch-service';
@@ -31,7 +31,7 @@ export type AdReconciliationRow = {
 };
 export type AdReconciliation = {
   accountId: string; timezone: string; from: string; to: string; page: number; pageSize: number; total: number;
-  unassignedLeads: number; unassignedOrders: number; rows: AdReconciliationRow[]; notes: string[];
+  unassignedLeads: number; unassignedOrders: number; correctedLeads: number; conflictingLeads: number; rows: AdReconciliationRow[]; notes: string[];
 };
 
 const metricSelect = {
@@ -128,10 +128,10 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
     }),
     db.customerLeadAttribution.findMany({
       where: { ...ad, occurredAt: range, AND: [visible,
-        { OR: [{ accountId: { in: [...aliases, ''] } }, { accountId: null }] },
+        { OR: [{ accountId: { in: [...aliases, ''] } }, { accountId: null }, { source: 'CTWA' }] },
         { OR: [{ customerId: null }, { customer: { deletedAt: null } }] },
       ] },
-      select: { occurredAt: true, accountId: true, adId: true, status: true, customerId: true,
+      select: { occurredAt: true, accountId: true, adId: true, source: true, answers: true, status: true, customerId: true,
         customer: { select: { stage: true, isQualified: true } } },
     }),
     db.order.findMany({
@@ -149,9 +149,11 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
   const locked = orders.flatMap(({ deal, attribution, feedback }) => deal && attribution
     ? [{ deal, adId: attribution.adId, owner: frozenAdOwner(attribution.snapshot, attribution.adId, normalizeAccountId), feedback }] : []);
   const missingOwners = new Set<string>();
-  for (const lead of leads) if (!lead.accountId && lead.adId) missingOwners.add(lead.adId);
   for (const order of locked) if (order.owner === null && order.adId) missingOwners.add(order.adId);
-  const owners = await inferredOwners(db, [...missingOwners], normalizeAccountId);
+  const [owners, resolved] = await Promise.all([
+    inferredOwners(db, [...missingOwners], normalizeAccountId),
+    resolveLeadOwners(db, leads, normalizeAccountId),
+  ]);
   const sourceKey=(m:Pick<Metric,'accountId'|'metricDate'|'adId'|'currency'>)=>
     JSON.stringify([m.accountId,metricKey(m.metricDate),m.adId,m.currency]);
   const source=new Map(metrics.map(m=>[sourceKey(m),m]));
@@ -180,11 +182,13 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
       day.metric=source.get(sourceKey(m));
     }
   }
-  let unassignedLeads = 0, unassignedOrders = 0;
-  for (const lead of leads) {
-    const owner = lead.accountId ? normalizeAccountId(lead.accountId) : owners.get(lead.adId ?? '');
+  let unassignedLeads = 0, unassignedOrders = 0, correctedLeads = 0, conflictingLeads = 0;
+  for (const lead of resolved) {
+    const owner = lead.accountId;
+    if (lead.ownerStatus === 'CONFLICT') conflictingLeads++;
     if (owner && owner !== accountId) continue;
     if (!owner || !lead.adId || !idPattern.test(lead.adId) || !lead.occurredAt) { unassignedLeads++; continue; }
+    if (lead.ownerStatus === 'CORRECTED') correctedLeads++;
     const row = group(dayKey(lead.occurredAt, timezone), lead.adId);
     row.crmLeads++;
     if (lead.status === 'MATCHED' && lead.customer && lead.customerId) {
@@ -214,7 +218,7 @@ export async function adReconciliation(input: unknown, user: Actor, requestedId?
   const rows = [...groups.values()].flatMap(day => rowsOf(day, currencyCode(account.currency)))
     .sort((a, b) => b.date.localeCompare(a.date) || a.adId.localeCompare(b.adId) || (a.currency ?? '').localeCompare(b.currency ?? ''));
   return {
-    accountId, timezone, from, to, page, pageSize, total: rows.length, unassignedLeads, unassignedOrders,
+    accountId, timezone, from, to, page, pageSize, total: rows.length, unassignedLeads, unassignedOrders, correctedLeads, conflictingLeads,
     rows: rows.slice((page - 1) * pageSize, page * pageSize),
     notes: [
       'Meta 按曝光日及广告组归因设置统计，CRM 按留资日和成交日统计。差额为 Meta 减 CRM，单日差异仅供核对。',

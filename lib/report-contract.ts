@@ -24,7 +24,35 @@ export type ReportQuery = {
 };
 export type ReportBucket = { start: Date; end: Date; label: string; startKey: string; endKey: string };
 export type ReportPeriod = Omit<ReportBucket, 'label'> & { buckets: ReportBucket[] };
-export type ReportEvidence = { id: string; title: string; text: string; reason: string; check: string };
+export type ReportGroup =
+  | 'highGrade'
+  | 'firstContact'
+  | 'unassigned'
+  | 'overdue'
+  | 'promises'
+  | 'uncontacted'
+  | 'noReply'
+  | 'unquoted'
+  | 'quotedOpen'
+  | 'missingDate'
+  | 'marketCountry'
+  | 'marketChannel'
+  | 'marketProduct';
+export type ReportEvidence = {
+  id: string;
+  title: string;
+  text: string;
+  reason: string;
+  check: string;
+  // Ordered on the server. Older evidence receipts have no presentation metadata.
+  role?: 'result' | 'issue' | 'context';
+  priority?: number;
+  question?: string;
+  group?: ReportGroup;
+  dimension?: 'country' | 'channel' | 'product';
+  // Authenticated local rendering only. Excluded from model input and archived rule snapshots.
+  localText?: string;
+};
 export type ReportFacts = {
   id: string;
   dataVersion: string;

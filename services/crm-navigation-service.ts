@@ -2,7 +2,8 @@ import { allowedWaContacts, allowedWaMessages } from './wa-visibility';
 import { z } from 'zod';
 import { scope, type Actor } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { adAccountAliases } from '@/lib/ad-account';
+import { adAccountKey } from '@/lib/ad-account';
+import { resolveLeadOwners } from './ad-owner-service';
 import { validatedLocation, type SalesLocation } from '@/lib/sales-navigation';
 import { socialThreadScope } from './social-policy';
 import { socialEvidence } from './crm-touch-service';
@@ -41,19 +42,11 @@ export async function approvedReturns(user: Actor, input: unknown) {
       const adId = url.pathname.split('/').at(-1)!;
       const account = q.get('accountId');
       const access = await socialEvidence(user, [customerId]);
-      if (
-        await db.customerLeadAttribution.findFirst({
-          where: {
-            customerId,
-            customer,
-            adId,
-            ...(account ? { accountId: { in: adAccountAliases(account) } } : {}),
-            status: 'MATCHED',
-            AND: [access.leads],
-          },
-          select: { id: true },
-        })
-      )
+      const touches = await db.customerLeadAttribution.findMany({
+        where: { customerId, customer, adId, status: 'MATCHED', AND: [access.leads] },
+        select: { accountId: true, adId: true, source: true, answers: true },
+      });
+      if (touches.length && (!account || (await resolveLeadOwners(db, touches)).some(t => t.accountId === adAccountKey(account))))
         approved.push(row);
     } else if (row.kind === 'analytics' && user.role === 'ADMIN') approved.push(row);
     else if (row.kind === 'chat') {

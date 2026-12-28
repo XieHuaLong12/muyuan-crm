@@ -15,7 +15,7 @@ function Comparison({ row,accountId,ledger }: { row: AdReconciliationRow;account
   return <tr>
     <td>
       <time dateTime={row.date}>{row.date}</time>
-      <small><Link href={'/analytics/ads/'+encodeURIComponent(row.adId)+'?'+new URLSearchParams({...ledger,accountId,from:row.date,to:row.date})}>{row.adId}</Link></small>
+      <small><Link href={'/analytics/ads/'+encodeURIComponent(row.adId)+'?'+new URLSearchParams({...ledger,accountId,calendar:'account',from:row.date,to:row.date})}>{row.adId}</Link></small>
       <Badge tone={row.coverage === 'OK' ? 'green' : 'warning'}>{coverage[row.coverage]}</Badge>
     </td>
     <td>
@@ -91,8 +91,9 @@ export function AdReconciliationPanel({ from, to, adId = '',accountId,ledger }: 
         </div>
         <Badge>{report.total} 条</Badge>
       </div>
+      {report.correctedLeads > 0 && <p role="status">已按同步证据纠正 {report.correctedLeads} 条 WhatsApp 历史留资的账户归属。原记录和已锁定订单保持不变。</p>}
       {(report.unassignedLeads > 0 || report.unassignedOrders > 0) && <p>
-        <Badge tone="warning">归属待核对</Badge> 另有 {report.unassignedLeads} 条留资、{report.unassignedOrders} 笔订单未计入广告明细。
+        <Badge tone="warning">归属待核对</Badge> 另有 {report.unassignedLeads} 条留资、{report.unassignedOrders} 笔订单未计入广告明细。{report.conflictingLeads > 0 && `其中 ${report.conflictingLeads} 条留资的广告账户证据有冲突。`}
       </p>}
       {report.rows.length ? <>
         <p>差额为 Meta 减 CRM，缺失值显示为“—”。平台接收回传后仍需匹配和归因。</p>

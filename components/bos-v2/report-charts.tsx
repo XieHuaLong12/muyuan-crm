@@ -19,7 +19,7 @@ import {
   type Stage,
   type MarketDimension,
 } from '@/lib/report-values';
-import { reportTime, type OpenPanel } from './report-controls';
+import { reportSummary, reportTime, type OpenPanel } from './report-controls';
 
 type Base = { d: AdminReport; open: OpenPanel };
 export type ChartMode = Metric | 'pair';
@@ -510,8 +510,9 @@ export function Insights({
   setDimension,
 }: Base & { ai: ReportAi; dimension: MarketDimension; setDimension: (k: MarketDimension) => void }) {
   const demand = d.current.demand;
-  const exclude = ai.status === 'ready' ? [ai.headlineId, ...ai.evidenceIds] : [d.evidence[0]?.id, 'lag'];
-  const ranked = [...new Set([...ai.insightIds, 'change', 'coverage', 'quotes', 'ads', 'needs', 'quality'])]
+  const { real, main, lines } = reportSummary(d, ai);
+  const exclude = [main?.id, ...lines.map((line) => line.id), 'lag', 'review'];
+  const ranked = [...new Set([...(real ? ai.insightIds : []), ...d.evidence.map((e) => e.id)])]
     .map((id) => d.evidence.find((e) => e.id === id))
     .filter((e) => e && !exclude.includes(e.id))
     .slice(0, 3);

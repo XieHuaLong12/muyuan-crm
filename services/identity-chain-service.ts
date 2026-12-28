@@ -3,7 +3,7 @@ import {visibleLegacyFollowUps,legacyWaRows} from './wa-legacy-visibility';
 import {allowedUnmatched,allowedWaMessages,allowedWaContacts} from './wa-visibility';
 import { buyerEvidenceSelect,confirmedBuyer } from '@/lib/analytics-buyer';
 import {socialEvidence,visibleClickRooms} from './crm-touch-service';
-import { frozenAdOwner } from './ad-owner-service';
+import { frozenAdOwner, resolveLeadOwners } from './ad-owner-service';
 import { socialThreadScope } from './social-policy';
 import { adAccountKey,adAccountAliases } from '@/lib/ad-account';
 import { adDate,shiftAdDate } from '@/lib/ad-dates';
@@ -26,17 +26,38 @@ import { mapLeadFields, type LeadField } from '@/lib/meta-lead-fields';
 
 const id = z.string().trim().min(1).max(191);
 export async function adIdentityChain(input:unknown,user:Actor){
-  const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1),accountId:id.optional().transform(v=>v?adAccountKey(v):''),from:adDate.optional(),to:adDate.optional()}).parse(input);
+  const q=z.object({adId:id,page:z.coerce.number().int().min(1).max(10000).default(1),accountId:id.optional().transform(v=>v?adAccountKey(v):''),from:adDate.optional(),to:adDate.optional(),calendar:z.enum(['account','company']).default('company')}).parse(input);
   const dates=q.from&&q.to&&q.from<=q.to?{from:q.from,to:q.to}:null;
-  const setting=dates?await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}}):null;
+  const setting = !dates ? null : q.calendar === 'account'
+    ? q.accountId && user.role === 'ADMIN' ? await db.metaAdAccount.findFirst({
+        where:{ externalId:{ in:adAccountAliases(q.accountId) } },
+        orderBy:[{syncedAt:'desc'},{updatedAt:'desc'}],select:{timezone:true},
+      }) : null
+    : await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
+  const timezone = setting?.timezone.trim();
+  if (dates) {
+    if (!timezone) throw new HttpError(400, '请核对广告账户和时区');
+    try { new Intl.DateTimeFormat('en', {timeZone:timezone}); }
+    catch { throw new HttpError(400, '请核对广告账户时区'); }
+  }
   const [permitted,waContacts,waMessages]=await Promise.all([socialEvidence(user),allowedWaContacts(),allowedWaMessages()]);
-  const where={adId:q.adId,status:'MATCHED',customer:scope(user),AND:[permitted.leads],
-    ...(q.accountId?{accountId:{in:adAccountAliases(q.accountId)}}:{}),
-    ...(dates&&setting?{occurredAt:{gte:localDate(dates.from+'T00:00',setting.timezone),lt:localDate(shiftAdDate(dates.to,1)+'T00:00',setting.timezone)}}:{})};
-  const [leads,total]=await Promise.all([
-    db.customerLeadAttribution.findMany({where,orderBy:[{occurredAt:'desc'},{leadKey:'desc'}],skip:(q.page-1)*25,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},quotations:{where:{status:'SENT',sentAt:{not:null}},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},whatsappContacts:{where:waContacts,select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:{where:waMessages}}}}}}}),
-    db.customerLeadAttribution.count({where}),
+  const where:Prisma.CustomerLeadAttributionWhereInput={adId:q.adId,status:'MATCHED',customer:scope(user),AND:[permitted.leads],
+    ...(dates&&timezone?{occurredAt:{gte:localDate(dates.from+'T00:00',timezone),lt:localDate(shiftAdDate(dates.to,1)+'T00:00',timezone)}}:{})};
+  const orderBy:Prisma.CustomerLeadAttributionOrderByWithRelationInput[]=[{occurredAt:'desc'},{leadKey:'desc'}];
+  const skip=(q.page-1)*25;
+  // Resolve before counting or paginating. Selecting the old account first would
+  // hide corrected CTWA records and shift every subsequent page.
+  const scoped=q.accountId ? (await resolveLeadOwners(db, await db.customerLeadAttribution.findMany({
+    where,orderBy,select:{id:true,accountId:true,adId:true,source:true,answers:true},
+  }))).filter(t=>t.accountId===q.accountId) : null;
+  const page=scoped?.slice(skip,skip+25);
+  const [records,total]=await Promise.all([
+    db.customerLeadAttribution.findMany({where:{...where,...(page?{id:{in:page.map(t=>t.id)}}:{})},orderBy,
+      skip:page?0:skip,take:25,include:{customer:{select:{id:true,name:true,phoneE164:true,stage:true,isQualified:true,...buyerEvidenceSelect,intelligence:{select:{humanOverrides:true}},quotations:{where:{status:'SENT',sentAt:{not:null}},select:{id:true,quoteNumber:true,status:true,sentAt:true},take:50,orderBy:{createdAt:'desc'}},whatsappContacts:{where:waContacts,select:{provider:true,status:true,_count:{select:{conversations:true}}}},_count:{select:{whatsappMessages:{where:waMessages}}}}}}}),
+    scoped?.length ?? db.customerLeadAttribution.count({where}),
   ]);
+  const owners=new Map((page??await resolveLeadOwners(db,records)).map(t=>[t.id,t]));
+  const leads=records.map(t=>({...t,accountId:owners.get(t.id)?.accountId??null,ownerStatus:owners.get(t.id)?.ownerStatus}));
   const customerIds=Array.from(new Set(leads.flatMap(l=>l.customerId?[l.customerId]:[])));
   const socialIds=leads.flatMap(l=>{
     const ref=l.source==='SOCIAL' && l.answers && typeof l.answers==='object' && !Array.isArray(l.answers) && l.answers.reference;
@@ -71,7 +92,7 @@ export async function adIdentityChain(input:unknown,user:Actor){
       e.owner!=='' && e.order.attribution?.lastLeadKey===lead.leadKey)).slice(0,50).map(e=>e.order);
     return {...lead,socialThreadId,conversationId:clicks.get(lead.leadKey)||null,customer:{...customer,orders:linked,buyer:confirmedBuyer({manualFields,purchaseType,demandFields,intelligence})}};
   });
-  return {query:q,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'同一客户可多次留资。报价按客户展示，订单按成交时锁定的广告和账户展示。缺少账户的留资只匹配订单锁定的同一条记录'};
+  return {query:q,timezone,total,leads:safe,limits:{leads:25,quotesPerCustomer:50,ordersPerCustomer:50},definition:'同一客户可多次留资。报价按客户展示，订单按成交时锁定的广告和账户展示。缺少账户的留资只匹配订单锁定的同一条记录'};
 }
 export async function identityReview(input:unknown,user:Actor) {
   const q=z.object({q:z.string().trim().max(120).default(''),page:z.coerce.number().int().min(1).max(10000).default(1)}).parse(input);
@@ -114,7 +135,7 @@ export async function identityChain(input: unknown, user: Actor) {
   for (const lead of leads) hideClickId(lead.answers);
   for (const item of orders) hideClickId(item.attribution?.snapshot);
   hideClickId(order?.attribution?.snapshot);
-  return {intelligence:intelligence?{...intelligence,final:intelligence.aiAnalysis?finalIntelligence(intelligence.aiAnalysis,intelligence.humanOverrides):null}:null,followUps, customer, timeline,contacts, leads, conversations, messages: messages.slice(0, 50),
+  return {intelligence:intelligence?{...intelligence,final:intelligence.aiAnalysis?finalIntelligence(intelligence.aiAnalysis,intelligence.humanOverrides):null}:null,followUps, customer, timeline,contacts, leads:await resolveLeadOwners(db,leads), conversations, messages: messages.slice(0, 50),
     nextCursor:messages.length>50?messages[49].id:null,
     nextBefore: messages.length > 50 ? messages[49].sentAt.toISOString() : null, quotations, orders, events, selectedOrder: order,
     limits: { leads: 100, conversations: 50, quotations: 50, orders: 50, events: 50 },

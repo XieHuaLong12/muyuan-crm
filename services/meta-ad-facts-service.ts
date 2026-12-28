@@ -5,7 +5,7 @@ import { adAccountAliases,adAccountKey,latestChecks } from '@/lib/ad-account';
 import { closedAdDay,metricKey } from './ad-spend-service';
 import { adDayCount, shiftAdDate } from '@/lib/ad-dates';
 import {
-  dailyFields, defaultMetaRange, leadCountFromActions, META_AD_ATTRIBUTION, metaInsightParams,
+  accountRow, type AdReadScope, dailyFields, defaultMetaRange, leadCountFromActions, META_AD_ATTRIBUTION, metaInsightParams,
   metricDay, readMetaRows, summarizeMetaRows, syncMetaRows, type MetaSyncRange,
 } from './meta-sync-rows';
 
@@ -19,8 +19,8 @@ const adSchema = z.object({
 const breakdowns = {
   AD: '', PLATFORM: 'publisher_platform', COUNTRY: 'country', HOURLY: 'hourly_stats_aggregated_by_advertiser_time_zone',
 } as const;
-type Grain = keyof typeof breakdowns;
-type Batch = { accountId: string; runId: string; range: MetaSyncRange; params: ReturnType<typeof metaInsightParams> };
+export type Grain = keyof typeof breakdowns;
+type Batch = { scope?: AdReadScope; accountId: string; runId: string; range: MetaSyncRange; params: ReturnType<typeof metaInsightParams> };
 class DuplicateMetricError extends Error {}
 
 const amounts = (limit: number) => z.array(z.object({
@@ -168,22 +168,25 @@ async function saveBatch(batch: Batch, grain: Grain, rows: AdMetric[], status: '
 async function syncBreakdown(batch: Batch, grain: Grain, token: string) {
   const { accountId, range } = batch;
   const breakdown = breakdowns[grain];
-  const schema = adMetric.refine(row =>
+  const schema = adMetric.extend({
+    account_id: accountRow(batch.scope),
+    account_currency: dailyFields.shape.account_currency.refine(value => !batch.scope || batch.scope.currency === value),
+  }).refine(row =>
     row.date_start >= range.from && row.date_start <= range.to && (!row.date_stop || row.date_stop === row.date_start)
     && !!row.publisher_platform === (grain === 'PLATFORM') && !!row.country === (grain === 'COUNTRY')
     && !!row.hourly_stats_aggregated_by_advertiser_time_zone === (grain === 'HOURLY')
   );
-  const base = 'ad_id,date_start,account_currency,spend,impressions,clicks,actions' + (grain === 'HOURLY' ? '' : ',reach');
+  const base = 'account_id,ad_id,date_start,date_stop,account_currency,spend,impressions,clicks,actions' + (grain === 'HOURLY' ? '' : ',reach');
   const read = (purchases: boolean) => readMetaRows(grain, `act_${accountId}/insights`, token, {
     level: 'ad', ...batch.params, fields: base + (purchases ? ',action_values,purchase_roas' : ''),
     ...(breakdown ? { breakdowns: breakdown } : {}),
-  }, schema);
+  }, schema, batch.scope);
 
   let error = '', failed = 1;
   try {
     let result = await read(grain === 'AD');
     // A field/permission error may only affect purchase reporting. Do not retry a token, network or paging failure.
-    if (!result.ok && grain === 'AD' && (
+    if (!result.ok && !batch.scope?.blocked && grain === 'AD' && (
       /GRAPH_ERROR HTTP 4\d\d code (?:100|10|2\d\d)\b/.test(result.error)
       || /^(?:action_values|purchase_roas)\b/.test(result.field ?? '')
     )) {
@@ -207,7 +210,7 @@ async function syncBreakdown(batch: Batch, grain: Grain, token: string) {
 }
 
 /** Each breakdown is a separate Graph query. Never mix its counts with another grain. */
-export async function syncAdFacts(token: string, accountId: string, range?: MetaSyncRange) {
+export async function syncAdFacts(token: string, accountId: string, range?: MetaSyncRange, scope?: AdReadScope, repair?: Grain[]) {
   const account = `act_${accountId}`;
   const requestedRange = range ?? defaultMetaRange((await db.metaAdAccount.findFirst({
     where: { externalId: { in: [account, accountId] } }, select: { timezone: true }, orderBy: { syncedAt: 'desc' },
@@ -215,10 +218,10 @@ export async function syncAdFacts(token: string, accountId: string, range?: Meta
   const params = metaInsightParams(requestedRange);
   const run = await db.syncJob.create({ data: { provider: 'META', jobType: 'AD_FACTS', status: 'RUNNING' } });
   const results = [];
-  try {
+  if (!repair) try {
     results.push(await syncMetaRows('DIRECTORY', `${account}/ads`, token, {
-      fields: 'id,name,adset_id,campaign_id,adset{name},campaign{name},creative{id,name}',
-    }, adSchema, async ad => {
+      fields: 'account_id,id,name,adset_id,campaign_id,adset{name},campaign{name},creative{id,name}',
+    }, adSchema.extend({ account_id: accountRow(scope) }), async ad => {
       const data = {
         adName: ad.name, adsetId: ad.adset_id, adsetName: ad.adset?.name || '',
         campaignId: ad.campaign_id, campaignName: ad.campaign?.name || '',
@@ -226,16 +229,16 @@ export async function syncAdFacts(token: string, accountId: string, range?: Meta
       };
       await db.adDimension.upsert({ where: { accountId_adId: { accountId, adId: ad.id } },
         create: { accountId, adId: ad.id, ...data }, update: data });
-    }));
+    }, scope));
   } catch {
     results.push({ grain: 'DIRECTORY', succeeded: 0, failed: 1, error: 'DIRECTORY: 广告目录同步失败' });
   }
-  const batch = { accountId, runId: run.id, range: requestedRange, params };
-  for (const grain of Object.keys(breakdowns) as Grain[]) results.push(await syncBreakdown(batch, grain, token));
+  const batch = { scope, accountId, runId: run.id, range: requestedRange, params };
+  for (const grain of repair ?? Object.keys(breakdowns) as Grain[]) results.push(await syncBreakdown(batch, grain, token));
   const { status, errors } = summarizeMetaRows(results);
   const succeeded = results.reduce((n, r) => n + (r.grain === 'DIRECTORY' ? 0 : r.succeeded), 0);
   const failed = results.reduce((n, r) => n + r.failed, 0);
   await db.syncJob.update({ where: { id: run.id }, data: { status, completedAt: new Date(), processed: succeeded + failed,
-    succeeded, failed, error: errors.join('；').slice(0, 2000), detail: { requestedRange, results } } });
+    succeeded, failed, error: errors.join('；').slice(0, 2000), detail: { accountId, requestedRange, results } } });
   return { runId: run.id, requestedRange, status, succeeded, failed, errors, results };
 }

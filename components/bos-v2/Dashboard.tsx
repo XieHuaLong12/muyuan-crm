@@ -39,6 +39,7 @@ import { ReportSkeleton } from './report-skeleton';
 import {
   Popover,
   reportSummary,
+  adReading,
   rangeText,
   reportTime,
   type Panel,
@@ -236,7 +237,7 @@ function Headline({
         <div className="rp-source">
           <span>
             {real ? <Sparkles size={14} /> : <ChartNoAxesCombined size={14} />}
-            {real ? 'AI 经营摘要' : '数据摘要'}
+            {real ? 'AI 经营简报' : '经营简报 · 数据摘要'}
           </span>
           <span>{viewLabels[d.view]}</span>
           <span>
@@ -249,8 +250,9 @@ function Headline({
         <h2>{main?.title ?? '本期可用证据不足'}</h2>
         <div className="rp-proof">
           {lines.map((e) => (
-            <button key={e.id} onClick={() => open({ kind: 'facts', id: e.id })}>
-              {e.text}
+            <button key={e.label} onClick={() => open({ kind: 'facts', id: e.id })}>
+              <b>{e.label}</b>
+              <span>{e.text}</span>
               <ChevronRight size={13} />
             </button>
           ))}
@@ -301,6 +303,8 @@ function Metrics({
       diff = compareRate(n, p);
     const comparable = comparableMetric(k, d);
     const missing = n == null;
+    const partial = missing && k === 'spend';
+    const native = partial && !!d.current.ads?.native.length;
     const reason = missing
       ? k === 'cost' || k === 'spend'
         ? d.current.ads?.reason || '广告数据缺失'
@@ -337,6 +341,7 @@ function Metrics({
           Math.abs(diff ?? 0) >= 10000 ||
           undefined
         }
+        data-partial={partial || undefined}
         data-active={k === choice || undefined}
       >
         <button
@@ -346,10 +351,23 @@ function Metrics({
           aria-pressed={k === choice}
           aria-label={name + '趋势'}
         >
-          <span>{name}</span>
-          <strong title={metricValue(k, n, d.currency)}>{metricValue(k, n, d.currency, true)}</strong>
+          <span>
+            {name}
+            {native ? ' · 原币小计' : ''}
+          </span>
+          <strong title={partial ? adReading(d.current.ads) : metricValue(k, n, d.currency)}>
+            {partial
+              ? adReading(d.current.ads, true)
+              : missing && k === 'cost'
+                ? '暂不可算'
+                : metricValue(k, n, d.currency, true)}
+          </strong>
           <span className="rp-vs" title={reason || '对比期 ' + metricValue(k, p, d.currency) + hint}>
-            {reason || (
+            {native ? (
+              '账户当地已核实日 · 不作比较'
+            ) : reason ? (
+              reason.split('、')[0]
+            ) : (
               <>
                 <em
                   data-good={
@@ -471,7 +489,13 @@ function Board({
       show({ kind: 'facts', id: 'assistant' });
       return;
     }
-    openReportAssistant({ reportId: d.id, asOf: d.asOf, query: d.query, label: d.label });
+    openReportAssistant({
+      reportId: d.id,
+      asOf: d.asOf,
+      query: d.query,
+      label: d.label,
+      questions: reportSummary(d, ai).questions,
+    });
   };
   const ai = generated?.request === d.requestId ? generated.value : d.ai;
   const close = () => {

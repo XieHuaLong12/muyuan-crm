@@ -15,6 +15,7 @@ import { readConfig } from '@/lib/outreach';
 import type { ReportPeriod, ReportWindow, ReportView } from '@/lib/report-contract';
 import { localDate } from '@/lib/time';
 import { loadContactEvents } from './contact-window-service';
+import { resolveLeadOwners } from './ad-owner-service';
 import { socialEvidence } from './crm-touch-service';
 import { restrictedWaHistory } from './wa-metric-visibility';
 
@@ -27,6 +28,7 @@ export type ReportPerson = {
   ad: string;
   adId: string | null;
   accountId: string | null;
+  ownerStatus?: 'EXPLICIT' | 'INFERRED' | 'CORRECTED' | 'MISSING' | 'CONFLICT';
   touchAt: string | null;
   inquiryAt: string;
   estimated: boolean;
@@ -124,6 +126,7 @@ type Touch = {
   adId: string | null;
   adName: string | null;
   accountId: string | null;
+  ownerStatus?: 'EXPLICIT' | 'INFERRED' | 'CORRECTED' | 'MISSING' | 'CONFLICT';
 };
 type Events = { contacted: Date | null; replied: Date | null };
 type Evidence = {
@@ -304,6 +307,7 @@ export function summarizeSales(
       ad: touch?.adId ? touch.adName || touch.adId : '未归因',
       adId: touch?.adId ?? null,
       accountId: adAccountKey(touch?.accountId || '') || null,
+      ownerStatus: touch?.ownerStatus,
       touchAt: touch?.occurredAt?.toISOString() ?? null,
       inquiryAt: start.toISOString(),
       estimated: !customer.inquiryAt,
@@ -500,13 +504,15 @@ async function firstTouches(user: Actor, customers: SalesCustomer[], deals: Sale
       select: {
         customerId: true,
         accountId: true,
+        source: true,
+        answers: true,
         adId: true,
         adName: true,
         leadKey: true,
         occurredAt: true,
       },
     });
-    for (const t of touches) {
+    for (const t of await resolveLeadOwners(db, touches)) {
       if (!t.customerId) continue;
       locked.set(t.leadKey, t.customerId);
       if (

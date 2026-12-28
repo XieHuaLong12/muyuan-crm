@@ -308,7 +308,7 @@ export function AssistantHost({boot,onDismiss,report}:{boot:Bootstrap;onDismiss?
           <ChartColumn size={24}/><h2>想进一步核对什么？</h2>
           <small>仅使用本期报告证据。关闭后清除本次问答。</small>
           <div className="ma-start">
-            {['成交来自哪些客户？','有效获客成本怎么算？','哪些市场值得关注？','有哪些变化要核实？'].map(q=>
+            {Array.from(new Set([...(report.questions ?? []),'成交来自哪些客户？','有效获客成本怎么算？','哪些市场值得关注？','有哪些变化要核实？'])).slice(0,4).map(q=>
               <Button key={q} disabled={busy} style={{whiteSpace:'normal'}} onClick={()=>submit(q)}>{q}</Button>)}
           </div>
         </div>}

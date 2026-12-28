@@ -15,9 +15,10 @@ import type { ReportTotals } from './report-sales';
 import { z } from 'zod';
 import type { AssistantCard, AssistantTurnView } from '@/lib/assistant';
 import { HttpError, requireAdmin, type Actor } from '@/lib/auth';
-import { viewLabels, type ReportEvidence, type ReportFacts } from '@/lib/report-contract';
+import { viewLabels, type ReportEvidence, type ReportFacts, type ReportGroup } from '@/lib/report-contract';
 import { requireAssistant } from './assistant/guard-service';
 import { readReportAi, type ReportAi } from './report-ai';
+import { isNamedMarket } from '@/lib/report-brief';
 
 const request = z
   .object({
@@ -32,7 +33,13 @@ const request = z
 
 const topics = [
   {
-    question: /成本|客单|费用|消耗|花费|广告|投放|归因|预算|CPA/i,
+    question: /逾期|承诺|首联|分配|跟进|超时|分级|评级|[AB]\s*级/,
+    evidence: /逾期|承诺|首联|分配|跟进|超时|分级|评级|[AB]\s*级/,
+    note: '首联时限、分级、分配和逾期跟进取本期获客群体的当前状态，客户可能同时出现在多组。',
+  },
+  {
+    question:
+      /成本|客单|费用|消耗|花费|广告|投放|归因|归属|时区|汇率|原币|换汇|预算|投产比|广告回报|投入产出|ROI|ROAS|CPA/i,
     evidence: /广告|获客成本|消耗|投放|归因|花费/,
     note: '广告有效获客成本按同范围的确认消耗除以广告归属有效客户计算。自然流量不进入分母。',
   },
@@ -58,7 +65,7 @@ const topics = [
   },
 ];
 const followUp = /这|那|它|原因|为什么|如何|怎么|继续|展开|依据|然后|核实|核对/;
-const changes = /变化|增长|下降|增加|减少|上升|下滑|下跌|涨|跌|比较|对比|上期|同比|环比/;
+const changes = /变化|增长|下降|增加|减少|少了|多了|上升|下滑|下跌|涨|跌|比较|对比|上期|同比|环比/;
 const broad =
   /建议|变化|核对|核实|怎么做|下一步|为什么|原因|为何|风险|问题|注意|重要|经营|摘要|概述|总结|机会|重点|依据|怎么查|看看|结论/;
 const instructions =
@@ -94,7 +101,20 @@ type Side = Pick<
   ReportSide,
   'actual' | 'cohort' | 'markets' | 'ads' | 'demand' | 'funnel' | 'sourceAvailable'
 >;
-type Sides = { current: Side; previous: Side };
+type Sides = { current: Side & Partial<Pick<ReportSide, 'operations'>>; previous: Side };
+
+const operationalQuestions: [RegExp, ReportGroup, string][] = [
+  [/承诺/, 'promises', '当前承诺任务逾期'],
+  [/首联.*(?:超时|时限|逾期)|超时.*首联/, 'firstContact', '当前首联超时'],
+  [/逾期|跟进任务/, 'overdue', '当前跟进任务逾期'],
+  [/待分配|未分配/, 'unassigned', '当前待分配'],
+  [/[AB]\s*级|评级|分级/, 'highGrade', '当前 A/B 级'],
+  [/(?:未|没有|无)联系/, 'uncontacted', '无联系记录'],
+  [/(?:未|没有|无)回复/, 'noReply', '已联系但无回复记录'],
+  [/(?:未|没有|无)报价/, 'unquoted', '有效且无报价和成交记录'],
+  [/已报价.*(?:无|未|没有)成交/, 'quotedOpen', '有报价但无成交记录'],
+  [/缺.*首询/, 'missingDate', '首询日期缺失'],
+];
 
 // These additional read-only facts are useful for a follow-up, but are never
 // included in the model prompt (a product/channel name could contain user text).
@@ -111,20 +131,95 @@ function detailForQuestion(
   const money = (amount: number | null) => cash(amount, currency);
   const total = (value: ReportTotals) => visible(value.customers) + ' 位 · ' + money(value.amount);
   const stamp = formatInTimeZone(report.asOf, report.timezone, 'yyyy-MM-dd HH:mm');
-  if (/成本|消耗|花费|归因|CPA/i.test(query) || prior === 'ads' || prior === 'coverage') {
-    if (!ads) return;
+  const selected = report.evidence.find((e) => e.question === query || e.id === prior);
+  const op = current.operations;
+  const operation = operationalQuestions.find(
+    ([pattern, key]) => pattern.test(query) || selected?.group === key,
+  );
+  if (operation && op) {
+    const [, key, label] = operation;
+    const entry = report.evidence.find((e) => e.group === key);
+    const extra: string[] = [];
+    if (key === 'highGrade')
+      extra.push('当前有效 ' + visible(funnel?.qualified) + ' 位。表单评级和有效资格独立判定。');
+    if (key === 'overdue' || (key === 'promises' && !entry))
+      extra.push('跟进逾期 ' + visible(op.overdue) + ' 位，其中含逾期承诺 ' + visible(op.promises) + ' 位。');
+    const windowed = ['uncontacted', 'noReply', 'unquoted', 'quotedOpen'].includes(key);
     return {
-      id: 'ads',
-      title: '广告有效获客成本 ' + money(ads.cost),
+      id: entry?.id ?? key,
+      title: '本期获客 · ' + label,
       text: [
+        op[key] == null
+          ? '数据暂不可用，不能按零计。'
+          : (entry?.text ??
+            (windowed ? windowLabel(report.query.window) + '，' : '') + label + ' ' + op[key] + ' 位。'),
+        ...extra,
+      ].join('\n'),
+      reason: entry?.reason ?? '同一客户可能同时满足多项条件，人数不可相加。',
+      check: entry?.check ?? '在本期获客明细中核对客户状态与记录。',
+    };
+  }
+  if (selected && ['data', 'review'].includes(selected.id)) return selected;
+  if (
+    /成本|消耗|花费|归因|广告归属|账户归属|时区|汇率|原币|换汇|投产比|广告回报|投入产出|ROI|ROAS|CPA/i.test(
+      query,
+    ) ||
+    ['ads', 'coverage', 'attribution'].includes(prior ?? '')
+  ) {
+    if (!ads) return report.evidence.find((e) => e.id === 'coverage');
+    const amounts = ads.native.map((n) => n.currency + ' ' + visible(n.amount));
+    const rates = ads.fx
+      .slice(0, 4)
+      .map((r) => r.date + ' · 1 ' + r.from + ' = ' + r.rate + ' ' + r.to + ' · ' + r.source);
+    const gaps = ads.accounts.filter((row) => row.reason || row.aligned == null);
+    const returns = /投产比|广告回报|投入产出|ROI|ROAS/i.test(query);
+    const basis = selected ?? report.evidence.find((e) => e.id === (ads.spend == null ? 'coverage' : 'ads'));
+    return {
+      id: basis?.id ?? 'ads',
+      title: returns
+        ? '广告投放回报的核算边界'
+        : basis?.id === 'attribution'
+          ? basis.title
+          : ads.spend == null
+            ? '广告消耗暂不能汇总'
+            : ads.cost == null
+              ? '广告有效获客成本暂不可算'
+              : '广告有效获客成本 ' + money(ads.cost),
+      text: [
+        returns && '这份报告没有核实全部广告归属收入，不能直接用全部成交额计算投放回报。',
         '同范围确认消耗 ' + money(ads.spend),
         '广告归属有效客户 ' + visible(ads.qualified) + ' 位',
         '未归因 ' + visible(ads.unattributed) + ' 位',
+        ads.qualified != null && '归属冲突 ' + ads.conflicts + ' 位，已纠偏 ' + ads.corrected + ' 位',
+        amounts.length && '已核实原币小计（账户当地日，不能直接相加）' + amounts.join('、'),
+        ...rates,
+        ads.fx.length > rates.length && '共用到 ' + ads.fx.length + ' 条汇率，详见广告明细。',
+        ...gaps
+          .slice(0, 5)
+          .map(
+            (row) =>
+              (row.name || '未命名账户') +
+              ' · ' +
+              (row.timezone || '时区未知') +
+              ' · 已核实 ' +
+              row.confirmed +
+              '/' +
+              row.expected +
+              ' 天 · ' +
+              (row.connection ? row.connection + ' · ' : '') +
+              (row.reason || '报告区间未对齐'),
+          ),
+        gaps.length > 5 && '共 ' + gaps.length + ' 个账户需核对，请查看广告明细。',
         ads.scope,
         ads.reason,
         changes.test(query) &&
           (previous.ads
-            ? '对比期成本 ' + money(previous.ads.cost) + ' · ' + (previous.ads.reason || '覆盖完整')
+            ? '对比期消耗 ' +
+              money(previous.ads.spend) +
+              '，成本 ' +
+              money(previous.ads.cost) +
+              ' · ' +
+              (previous.ads.reason || '覆盖完整')
             : '对比期广告来源暂不可用'),
       ]
         .filter(Boolean)
@@ -142,8 +237,10 @@ function detailForQuestion(
           : /广告/.test(query) || prior === 'market-ad'
             ? 'ad'
             : 'country';
-    const list = current.markets[key];
-    const rows = list.filter((r) => r.name !== '未知' && query.toLowerCase().includes(r.name.toLowerCase()));
+    const list = current.markets[key].filter(isNamedMarket);
+    const rows = selected?.dimension
+      ? []
+      : list.filter((r) => query.toLowerCase().includes(r.name.toLowerCase()));
     const compared = new Map(previous.markets[key].map((r) => [r.name, r.count]));
     const lines = (rows.length ? rows : list).slice(0, 3).map((r) => {
       const previousCount =
@@ -167,16 +264,32 @@ function detailForQuestion(
         : key === 'ad' && !current.sourceAvailable
           ? '广告首询归属暂不可用'
           : lines.join('\n') || '当前没有可核对的分布记录。',
-      reason: '获客构成和确认进度可能不同，排名不代表成交额。',
+      reason: '未知及未填项不参与排名，占比按全部有效客户计算。排名不代表成交额。',
       check: '打开市场表现，在国家与产品透视中分别查看报价及成交。',
     };
   }
   if (/需求|话题|主题|运费|样品|批发|装柜|定制/.test(query) || prior === 'needs') {
     if (!demand) return;
     const rows = demand.topics.filter((t) => query.includes(t.label));
-    const lines = (rows.length ? rows : demand.topics)
-      .slice(0, 5)
-      .map((t) => t.label + ' · ' + t.count + ' 位客户，另有 ' + t.visitors + ' 位访客');
+    const lines = (rows.length ? rows : demand.topics).slice(0, 5).map((t) => {
+      const old = previous.demand?.topics.find((r) => r.label === t.label);
+      return (
+        t.label +
+        ' · ' +
+        t.count +
+        ' 位客户，另有 ' +
+        t.visitors +
+        ' 位访客' +
+        (changes.test(query)
+          ? '，对比期 ' +
+            visible(
+              old?.count ??
+                (previous.demand?.sample && !/暂不可用|同步中断/.test(previous.demand.note) ? 0 : null),
+            ) +
+            ' 位客户'
+          : '')
+      );
+    });
     return {
       id: 'needs',
       title: '需求主题与识别范围',
@@ -188,6 +301,10 @@ function detailForQuestion(
           ' 位，覆盖 ' +
           percent(demand.recognized, demand.sample),
         ...lines,
+        changes.test(query) &&
+          (previous.demand
+            ? '对比期可见客户 ' + previous.demand.sample + ' 位。' + previous.demand.note
+            : '对比期需求数据暂不可用'),
         demand.note,
       ]
         .filter(Boolean)
@@ -256,7 +373,7 @@ function detailForQuestion(
     }
     const byCohort = cohortLines.join('\n');
     return {
-      id: 'sales',
+      id: selected?.id === 'lag' ? 'lag' : 'sales',
       title: '成交来源与后续贡献',
       text: (report.view === 'actual' ? [byDate, byCohort] : [byCohort, byDate]).join('\n\n'),
       reason: '新客签单可能跨期，复购也属于实际成交。两个口径存在重叠，人数跨币种去重，金额不能相加。',
@@ -280,6 +397,10 @@ function detailForQuestion(
     });
     if (changes.test(query)) {
       const prior = previous.funnel;
+      const points =
+        prior && prior.leads >= 10 && funnel.leads >= 10
+          ? Math.round(1000 * (funnel.qualified / funnel.leads - prior.qualified / prior.leads)) / 10
+          : null;
       counts.push(
         prior
           ? '对比期新增 ' +
@@ -290,9 +411,16 @@ function detailForQuestion(
               percent(prior.qualified, prior.leads)
           : '对比期客户数据暂不可用',
       );
+      if (points != null)
+        counts.push(
+          points === 0
+            ? '两期有效率持平。'
+            : '有效率' + (points > 0 ? '上升' : '下降') + Math.abs(points) + ' 个百分点。',
+        );
+      else counts.push('样本不足，不判断有效率趋势。');
     }
     return {
-      id: 'quality',
+      id: selected?.id === 'change' ? 'change' : 'quality',
       title: '本期获客进展 · ' + windowLabel(report.query.window),
       text: counts.join('\n'),
       reason:

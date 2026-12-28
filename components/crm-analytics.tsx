@@ -109,7 +109,7 @@ function useReport(zone='Asia/Shanghai') {
           <a href={'/customers/'+encodeURIComponent(person.id)}>{person.name||'未命名客户'} ↗</a>
           <small>{dateTimeText(touch.at,zone)} · {entries[touch.entry]} · {touch.channel}</small>
           <small>{touch.ad} {touch.form&&' · '+touch.form} {touch.creative&&' · '+touch.creative}</small>
-          <small>{touch.selected?'计入本次获客':'保留触点，不重复计客'}</small>
+          <small>{touch.accountId && '账户 '+touch.accountId+' · '}{touch.ownerStatus==='CORRECTED'&&'已纠正历史默认账户 · '}{touch.ownerStatus==='CONFLICT'&&'账户冲突待核对 · '}{touch.selected?'计入本次获客':'保留触点，不重复计客'}</small>
         </div>
         {touch.adId&&<Link href={'/analytics/ads/'+encodeURIComponent(touch.adId)+(touch.accountId?'?accountId='+encodeURIComponent(touch.accountId):'')}>素材与广告 ↗</Link>}
       </div>)}
@@ -663,12 +663,14 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
   const [focus,drill]=useState<Drill>();
   const { query: q, breakdown: r, window: w } = data;
   const currencies = r.summaries.map((v) => v.currency).filter((v): v is string => !!v);
-  const cur = currencies.includes(params.get('currency') || '') ? params.get('currency') : currencies[0];
+  const pending = r.summaries.find(s=>s.currency===null);
+  const requested = params.get('currency');
+  const cur = requested==='PENDING'&&pending ? null : requested&&currencies.includes(requested) ? requested : currencies[0] ?? null;
   const summary = r.summaries.find((s) => s.currency === cur);
   const [mode, set] = useState('花费');
   const sort = params.get('rank') || 'spend';
   const qualityRate = (r: Ads['breakdown']['rows'][number]) => r.customers ? r.qualified / r.customers : -1;
-  const all = r.rows.filter((v) => !cur || !v.currency || v.currency === cur);
+  const all = r.rows.filter((v) => v.currency === cur);
   const rows = [...all].sort((a, b) =>
     sort === 'roas'
       ? (b.roas ?? -1) - (a.roas ?? -1)
@@ -688,7 +690,7 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
     return r.details.filter((v) => keys.has(v.id));
   };
   const inquiries=(row:Ads['breakdown']['rows'][number])=>r.people.flatMap(person=>
-    person.acquisition.history.filter(t=>t.group===row.id&&t.currency===row.currency).map(touch=>({person,touch})));
+    person.acquisition.history.filter(t=>t.group===row.id&&t.currency===row.currency&&t.accountId===row.accountId).map(touch=>({person,touch})));
   const customers = people(rows.flatMap((v) => v.customerIds)),
     qualified = people(rows.flatMap((v) => v.qualifiedIds));
   const attributed = orders(rows.flatMap((v) => v.orderIds)).filter((o) => o.attributed);
@@ -700,7 +702,7 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
   const partial = !usable && subtotal != null;
   const coverage = '已核对 ' + r.confirmed + ' / ' + r.expected + ' 个账户日';
   const syncLabel: Record<string,string>={OK:'成功',PARTIAL:'部分完成',FAILED:'失败',RUNNING:'进行中',COMPLETE:'完成'};
-  const reason = r.spendStatus==='UNAVAILABLE_FOR_FILTER' || r.spendStatus==='UNAVAILABLE_FOR_CREATIVE_HISTORY'
+  const reason = !cur&&pending ? '当前为币种待核对的记录，暂不计算投放成本' : r.spendStatus==='UNAVAILABLE_FOR_FILTER' || r.spendStatus==='UNAVAILABLE_FOR_CREATIVE_HISTORY'
     ? '所选维度无法分摊广告费用'
     : r.spendStatus!=='AVAILABLE' ? '所选范围没有可用的花费记录'
     : r.incomplete ? '有 ' + (r.expected-r.confirmed) + ' 个账户日待核对'
@@ -712,7 +714,7 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
     ? reason + '。' + (partial ? '仅显示已核实花费小计。' : '') +
       (summary?.currencyMismatch && usable ? '不计算跨币种回报。' : '相关成本与回报暂不可算。')
     : '';
-  const unpriced = rows.filter(v => !v.currency).reduce((n,v) => n + v.customers, 0);
+  const unpriced = pending?.customers || 0;
   const cost = (n: number) => (usable && !unpriced && n ? value(Number(spend) / n) : '—');
   const points = Array.from({ length: w.days }, (_, i) => {
     const date = new Date(Date.parse(w.from) + i * 86400000).toISOString().slice(0, 10);
@@ -726,20 +728,22 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
   const title = {account:'广告账户', campaign: '广告系列', adset: '广告组', ad: '广告', creative: '素材' }[q.group];
   const choices = options.series.filter((s) => !q.accountId || s.accountId === q.accountId);
   const selectedAccounts=options.accounts.filter(a=>!q.accountId||a.accountId===q.accountId);
-  const changeLevel=(id:string)=>{
-    const next=q.group==='account'?{accountId:id,campaignId:'',group:'campaign'}:q.group==='campaign'?{accountId:q.accountId,campaignId:id,group:'adset'}:null;
+  const changeLevel=(id:string,accountId:string)=>{
+    const next=q.group==='account'?{accountId:id,campaignId:'',group:'campaign'}:q.group==='campaign'?{accountId,campaignId:id,group:'adset'}:null;
     if(next)update({...next,adsetId:'',adId:'',creativeId:''});
-    else if(q.group==='adset')update({adsetId:id,adId:'',creativeId:'',group:'ad'});
-    else if(q.group==='creative')update({creativeId:id,group:'ad'});
+    else if(q.group==='adset')update({accountId,adsetId:id,adId:'',creativeId:'',group:'ad'});
+    else if(q.group==='creative')update({accountId,creativeId:id,group:'ad'});
   };
-  const previous=data.previous.cohortCustomers;
+  const previous=data.previous.summaries.find(s=>s.currency===cur)?.customers ?? 0;
+  const campaignKey=(accountId:string,campaignId:string)=>JSON.stringify([accountId,campaignId]);
+  const currentCampaign=choices.find(c=>c.campaignId===q.campaignId&&(q.accountId||choices.filter(v=>v.campaignId===q.campaignId).length===1));
   const signals=highSpendSignals(rows,usable&&q.group==='ad'&&r.grain==='AD'&&!unpriced);
   return (
     <div className="v-report">
       <header>
         <div>
           <h1>广告分析</h1>
-          <p>客户按{model}留资统计 · 订单日与冻结来源 · 上一等长期间 {previous} 位客户</p>
+          <p>客户按{model}留资统计 · 订单日与冻结来源 · 上一等长期间同币种 {previous} 位客户</p>
         </div>
         <div className="v-line">
           <select
@@ -756,13 +760,16 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
           </select>
           <select
             aria-label="广告系列"
-            value={q.campaignId}
-            onChange={(e) => update({ campaignId: e.target.value, adId: '', adsetId: '',creativeId:'' })}
+            value={currentCampaign?campaignKey(currentCampaign.accountId,currentCampaign.campaignId):''}
+            onChange={(e) => {
+              const choice=choices.find(c=>campaignKey(c.accountId,c.campaignId)===e.target.value);
+              update({accountId:choice?.accountId||q.accountId,campaignId:choice?.campaignId||'',adId:'',adsetId:'',creativeId:'',currency:''});
+            }}
           >
             <option value="">全部广告系列</option>
             {choices.map((c) => (
-              <option key={c.accountId + c.campaignId} value={c.campaignId}>
-                {c.campaignName || c.campaignId}
+              <option key={campaignKey(c.accountId,c.campaignId)} value={campaignKey(c.accountId,c.campaignId)}>
+                {c.campaignName || c.campaignId}{!q.accountId&&' · '+(options.accounts.find(a=>a.accountId===c.accountId)?.name||c.accountId)}
               </option>
             ))}
           </select>
@@ -783,11 +790,12 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
             <option value="this_month">本月</option>
             <option value="last_month">上月</option>
           </select>
-          {currencies.length > 1 && (
-            <select aria-label="币种" value={cur || ''} onChange={(e) => update({ currency: e.target.value })}>
+          {r.summaries.length > 1 && (
+            <select aria-label="币种" value={cur || 'PENDING'} onChange={(e) => update({ currency: e.target.value })}>
               {currencies.map((v) => (
                 <option key={v}>{v}</option>
               ))}
+              {!!pending&&<option value="PENDING">币种待核对</option>}
             </select>
           )}
           <Dates from={w.from} to={w.to} ads update={update} />
@@ -796,14 +804,16 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
       <AdFilters q={q} options={options} update={update}/>
       {r.expected ? <CoverageInspector report={r} options={options} note={note} /> :
         note && <p className="v-warning" role="status">{note} <Link href="/analytics/ads/reconcile?tab=history">核对同步日期 ↗</Link></p>}
-      {!!unpriced && cur && <p role="status">含 {unpriced} 位花费币种待确认的客户。保留客户名单，暂不计算整体获客成本。</p>}
+      {!!r.coverage.correctedLeads && <p role="status">本期按同步证据纠正了 {r.coverage.correctedLeads} 条 WhatsApp 留资的历史账户归属，原始记录和已锁定订单保持不变。</p>}
+      {!!r.coverage.conflictingLeads && <p role="status">本期有 {r.coverage.conflictingLeads} 条询盘的账户归属冲突，未分配到任何广告账户。</p>}
+      {!!unpriced && cur && <p role="status">另有 <button type="button" className="bos-text-link" onClick={()=>update({currency:'PENDING'})}>{unpriced} 位客户的花费币种待核对</button>，未计入当前币种，暂不计算整体获客成本。</p>}
       <div className="v-kpi">
         <Tile
           label={(partial?'已核实花费小计':'广告花费') + (cur ? ' · '+cur : '')}
           icon={Wallet}
           figure={value(usable ? spend : subtotal)}
           caption={r.expected ? coverage : '当前范围无可核对花费'}
-          onClick={()=>drill({currency:cur||undefined})}
+          onClick={()=>cur ? drill({currency:cur}) : show({title:'花费币种待核对',people:customers})}
         />
         <Tile
           label="独立客户"
@@ -834,11 +844,11 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
         />
       </div>
       {!!signals.length&&<Block title="高花费低有效 · 先复核客源" extra={<small>仅建议核查，不自动调整预算</small>}>
-        {signals.map(({row,averageSpend,baseline,customers,campaigns})=><div key={row.id} className="mr-action-row">
+        {signals.map(({row,averageSpend,baseline,customers,campaigns})=><div key={JSON.stringify([row.accountId,row.id])} className="mr-action-row">
           <div><b>{row.name}</b><p>{w.from} 至 {w.to} · {row.currency} {value(row.verifiedSpend)} · 有效 {row.qualified} / {row.customers} 人（{rate(row.qualified,row.customers)}）</p>
             <small>{campaigns} 条同币广告、{customers} 位客户，每条至少 20 人。花费达到均值 {value(averageSpend)} 且有效率低于总体 {(baseline*100).toFixed(1)}% 的一半。</small></div>
           <button className="bos-button" type="button" onClick={()=>show({title:row.name+' · 查看名单',people:people(row.customerIds)})}>查看名单</button>
-          <Link href={'/analytics/ads/'+encodeURIComponent(row.id)+'?'+new URLSearchParams({from:w.from,to:w.to,...(q.accountId?{accountId:q.accountId}:{})})}>复核素材 ↗</Link>
+          <Link href={'/analytics/ads/'+encodeURIComponent(row.id)+'?'+new URLSearchParams({from:w.from,to:w.to,...(row.accountId?{accountId:row.accountId}:{})})}>复核素材 ↗</Link>
         </div>)}
       </Block>}
       <QualityStrip people={customers} model={model} show={show} />
@@ -848,7 +858,7 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
           <Trend
             points={points}
             click={(date) => {
-              if(mode==='花费')drill({currency:cur||undefined,date});
+              if(mode==='花费'&&cur)drill({currency:cur,date});
               else show({title:date+' · 独立客户',people:customers.filter(c=>c.day===date)});
             }}
           />
@@ -891,15 +901,16 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
               const name=v.id==='UNATTRIBUTED'?'未归因':v.id==='UNKNOWN_CREATIVE'?'素材未核实':v.name;
               const comparable=!missing&&v.spend!==null;
               const blocked=['UNATTRIBUTED','UNKNOWN_CREATIVE','VERIFIED_ZERO'].includes(v.id);
-              const facts={currency:v.currency||undefined,groupId:v.id,name};
+              const facts={rowAccountId:v.accountId,currency:v.currency||undefined,groupId:v.id,name};
+              const reviewFacts=()=>v.currency?drill(facts):show({title:name+' · 花费币种待核对',inquiries:inquiries(v)});
               const showPeople=(title:string,list:AdPerson[],text?:string)=>
                 <button type="button" className="mr-button" onClick={()=>show({title:name+' · '+title,people:list,text})}>{list.length}</button>;
-              return <tr key={JSON.stringify([v.id,v.currency])}>
+              return <tr key={JSON.stringify([v.accountId,v.id,v.currency])}>
                 <td>{blocked?name:q.group==='ad'?
-                  <Link href={'/analytics/ads/'+encodeURIComponent(v.id)+'?'+new URLSearchParams({from:w.from,to:w.to,...(q.accountId?{accountId:q.accountId}:{})})}>{name} ↗</Link>:
-                  <button type="button" className="mr-button" onClick={()=>changeLevel(v.id)}>{name} ›</button>}
-                  <small>{v.currency||'币种待核对'}{!blocked&&v.name!==v.id?' · '+v.id:''}</small></td>
-                <td><button type="button" className="mr-button" onClick={()=>drill(facts)}>{value(comparable?v.spend:v.verifiedSpend)}</button>
+                  <Link href={'/analytics/ads/'+encodeURIComponent(v.id)+'?'+new URLSearchParams({from:w.from,to:w.to,...(v.accountId?{accountId:v.accountId}:{})})}>{name} ↗</Link>:
+                  <button type="button" className="mr-button" onClick={()=>changeLevel(v.id,v.hasUnscopedOrder?'':v.accountId)}>{name} ›</button>}
+                  <small>{!v.hasUnscopedOrder&&!q.accountId&&q.group!=='account'&&v.accountId&&(options.accounts.find(a=>a.accountId===v.accountId)?.name||v.accountId)+' · '}{v.hasUnscopedOrder&&'含账户待核对订单 · '}{v.currency||'币种待核对'}{!blocked&&v.name!==v.id?' · '+v.id:''}</small></td>
+                <td><button type="button" className="mr-button" onClick={reviewFacts}>{value(comparable?v.spend:v.verifiedSpend)}</button>
                   <small>{v.missingSpend?'缺口待核实':''}</small></td>
                 <td><button type="button" className="mr-button" onClick={()=>show({title:name+' · 询盘',inquiries:inquiries(v),text:'询盘逐条保留。客户按'+model+'触点去重，订单使用冻结归因。'})}>{v.leads}</button></td>
                 <td>{showPeople('独立客户',segment)}<small>{value(comparable?v.cac:null)}</small></td>
@@ -913,7 +924,7 @@ export function AdReport({ data, options }: { data: Ads; options: Options }) {
                 <td><details><summary>构成</summary>
                   <small>联系 {showPeople('联系',segment.filter(p=>p.acquisition.contacted))}　回复 {showPeople('回复',segment.filter(p=>p.acquisition.replied))}</small>
                   <small>高意向 {showPeople('高意向',segment.filter(p=>p.acquisition.highIntent))}　确认批发 {showPeople('确认批发',segment.filter(p=>p.acquisition.confirmedWholesale))}</small>
-                  <button className="mr-button" type="button" onClick={()=>drill(facts)}>展示、点击与线索</button>
+                  <button className="mr-button" type="button" onClick={reviewFacts}>展示、点击与线索</button>
                   <small>{value(v.impressions)} / {value(v.clicks)} / {value(v.platformLeads)}</small>
                   <small>CPL {value(comparable?v.cpl:null)} · CPC {value(comparable?v.cpc:null)} · CPM {value(comparable?v.cpm:null)}</small>
                   <small>每单成本 {value(comparable?v.costPerOrder:null)} · 毛利 {value(v.profit)} · 毛利回报 {roas(comparable?v.profitAdRatio:null)}</small>

@@ -1,3 +1,4 @@
+import { resolveLeadOwners } from './ad-owner-service';
 import {visibleLegacyTaskSource,visibleLegacyFollowUps} from './wa-legacy-visibility';
 import {customerRedactions,legacyCustomerView} from './legacy-customer-service';
 import {allowedWaFiles,allowedWaContacts} from './wa-visibility';
@@ -541,7 +542,7 @@ export async function readProfile(user: Actor, input: unknown) {
   const changedBy=lastActor?(await db.user.findUnique({where:{id:lastActor},select:{name:true}}))?.name||'系统':'';
 
   const values = new Map(submissions.map((s) => [s.eventKey, s.values]));
-  const leads = leadAttributions.map((l) => {
+  const leads = (await resolveLeadOwners(db, leadAttributions)).map((l) => {
     let need = '';
     try {
       const f = JSON.parse(values.get(l.leadKey) || '{}');
