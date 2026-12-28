@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   CalendarCheck,
+  FolderOpen,
   Inbox,
   Users,
   Megaphone,
@@ -26,6 +27,7 @@ export const navIcons: Record<NavIcon, typeof Users> = {
   today: CalendarCheck,
   messages: Inbox,
   customers: Users,
+  library: FolderOpen,
   growth: Megaphone,
   analytics: ChartNoAxesCombined,
   expenses: Wallet,

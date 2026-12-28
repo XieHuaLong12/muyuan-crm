@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   BookOpen,
   Ellipsis,
-  FileText,
+  FolderOpen,
   Languages,
   Maximize2,
   Minimize2,
@@ -481,14 +481,14 @@ export function RoomComposer({
           优化
         </button>
         {wa?.activeRoom ? (
-          <button disabled={!info || !!busy} onClick={() => switchPanel('materials')}>
-            <FileText size={14} />
-            资料
+          <button disabled={!info || !!busy} title="从资料库选择图片和文件加入草稿" aria-expanded={panel === 'materials'} onClick={() => switchPanel('materials')}>
+            <FolderOpen size={14} />
+            资料库
           </button>
         ) : (
           <Link href="/products/materials" title="查看资料库，不会自动发送">
-            <FileText size={14} />
-            资料
+            <FolderOpen size={14} />
+            资料库
           </Link>
         )}
         <button disabled={!!busy} aria-label="更多撰写工具" aria-expanded={panel === 'more'} onClick={() => switchPanel('more')}>

@@ -154,7 +154,7 @@ await (async () => {
     await p.locator('.mi-dialog textarea').fill('');
     await button('保存备注').click();
     await p.locator('.mi-dialog').waitFor({ state: 'hidden' });
-    await button('资料', p.locator('.mi-toolbar')).click();
+    await button('资料库', p.locator('.mi-toolbar')).click();
     await p.locator('.bos-chat-materials').waitFor();
     await p.waitForTimeout(800);
     await shot('10-materials');

@@ -162,7 +162,7 @@ async function audit(browser, width) {
     await send.click();
     await request;
     assert.ok(await send.isDisabled());
-    assert.ok(await tool('资料').isDisabled());
+    assert.ok(await tool('资料库').isDisabled());
     await send.evaluate((el) => el.click());
     pauseSend.resolve();
     pauseSend = undefined;

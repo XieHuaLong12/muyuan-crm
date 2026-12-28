@@ -46,7 +46,7 @@ export function QuoteSettingsView({ templates: initial, fx: initialFx }: { templ
   return (
     <>
       <Header
-        eyebrow="产品库 · 报价单"
+        eyebrow="资料库 · 报价列表"
         title="报价设置"
         description="报价单的抬头、交易条款和说明按语言分别维护；新报价按这里的内容生成，已保存的报价单不受影响。"
         actions={<Link href="/products/quotes" className="bos-button"><ArrowLeft size={15} /> 报价单列表</Link>}

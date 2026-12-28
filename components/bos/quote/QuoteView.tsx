@@ -73,7 +73,7 @@ export function QuoteView({ detail, justSaved }: { detail: QuoteDetail; justSave
   return (
     <>
       <Header
-        eyebrow="产品库 · 报价单"
+        eyebrow="资料库 · 报价列表"
         title={doc.quoteNumber}
         description={`${detail.customer.name}${detail.customer.companyName ? ` · ${detail.customer.companyName}` : ''} · ${money(doc.totals.total)} · ${LANGUAGE_NAMES[doc.language]}单据`}
         actions={<Link href="/products/quotes" className="bos-button"><ArrowLeft size={15} /> 报价单列表</Link>}

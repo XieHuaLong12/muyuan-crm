@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { Check, FileText, Loader2, Search, X } from 'lucide-react';
 import type { MessageScope } from '@/lib/inbox-context';
 import { api } from '@/lib/client';
-import { MATERIAL_CATEGORIES, MATERIAL_LANGUAGES, fileSize, languageBadge } from '@/lib/sales-materials';
+import { MATERIAL_CATEGORIES, MATERIAL_LANGUAGES, fileSize, languageBadge, materialFileHref } from '@/lib/sales-materials';
+import { MaterialThumbnail } from '@/components/ui/MaterialThumbnail';
 import { FIRST_TOUCH_PRODUCT_LINES } from '@/lib/constants';
 import { formatDateTime } from './types';
 
@@ -28,7 +29,7 @@ type Picker = {
 type Kind = 'MATERIAL' | 'PRODUCT_IMAGE' | 'RECENT';
 type Picked = { kind: Kind; id: string; version?: string };
 const TABS: { key: Kind; label: string }[] = [
-  { key: 'MATERIAL', label: '目录与资料' },
+  { key: 'MATERIAL', label: '资料文件' },
   { key: 'PRODUCT_IMAGE', label: '产品图' },
   { key: 'RECENT', label: '最近发过' },
 ];
@@ -199,11 +200,7 @@ export function MaterialsPanel({
                   <i className="bos-chat-check" aria-hidden="true">
                     {has('MATERIAL', f.id) && <Check size={12} />}
                   </i>
-                  <b className="bos-chat-file-badge">
-                    {f.mimeType === 'application/pdf'
-                      ? 'PDF'
-                      : (f.fileName.split('.').pop() || 'FILE').slice(0, 4).toUpperCase()}
-                  </b>
+                  <MaterialThumbnail file={f} />
                   <span>
                     <strong>{f.title}</strong>
                     <small>
@@ -219,7 +216,7 @@ export function MaterialsPanel({
                   </em>
                 </button>
                 <a
-                  href={'/api/materials/' + encodeURIComponent(f.id) + '/file?version=' + encodeURIComponent(f.updatedAt)}
+                  href={materialFileHref(f)}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -232,7 +229,7 @@ export function MaterialsPanel({
             ))
           ) : (
             <p className="bos-chat-panel-empty">
-              {q ? '没有找到匹配的资料。' : '资料库还没有文件。'}管理员可以在「产品库 · 资料文件」上传产品目录、规格表。
+              {q || category || language || productLine || since ? '没有找到匹配的资料，请调整筛选条件。' : '管理员可在「资料库 → 资料文件」上传图片和文件。'}
             </p>
           ))}
         {data &&
@@ -300,7 +297,8 @@ export function MaterialsPanel({
         </p>
       )}
       <div className="bos-chat-panel-foot">
-        <span>已选 {picked.length} 个</span>
+        <span aria-live="polite">已选 {picked.length} 份</span>
+        <Link href="/products/materials" target="_blank" rel="noreferrer">打开资料库</Link>
         <button
           type="button"
           className="bos-chat-panel-send"
@@ -319,9 +317,6 @@ export function MaterialsPanel({
           )}
         </button>
       </div>
-      <p className="bos-chat-panel-tip">
-        资料在 <Link href="/products/materials">产品库 · 资料文件</Link> 里维护，更新后请重新核对版本。
-      </p>
     </div>
   );
 }

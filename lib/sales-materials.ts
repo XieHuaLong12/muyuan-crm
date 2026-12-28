@@ -8,3 +8,7 @@ export const languageRank = (fileLanguage: string, customer: string) => fileLang
 export function fileSize(bytes: number) {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+export const materialIsImage = (mimeType: string) => /^image\/(?:jpeg|png|webp|gif)$/i.test(mimeType);
+export const materialFileHref = (row: { id: string; updatedAt: string }) =>
+  '/api/materials/' + encodeURIComponent(row.id) + '/file?version=' + encodeURIComponent(row.updatedAt);

@@ -140,9 +140,71 @@
   color: #66697f;
   font-size: 13px;
 }
-.muyuan .sales-materials .bos-table td {
-  overflow-wrap: anywhere;
+.muyuan .sales-materials .bos-page-header p {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--mu-subtle, #66697f);
+}
+.sales-material-formats {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: #f2f3f8;
+}
+.sales-material-formats button {
+  color: var(--mu-subtle, #66697f);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.sales-material-formats button[aria-pressed='true'] {
+  background: white;
+  color: var(--sales-accent);
+  box-shadow: 0 1px 3px #2524401a;
+}
+.sales-material-formats button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.muyuan .sales-materials .bos-table :is(th, td) {
+  white-space: nowrap;
+}
+.muyuan .sales-materials .bos-table td:first-child {
   white-space: normal;
+}
+.sales-material-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.sales-material-link span {
+  min-width: 0;
+}
+.sales-material-link strong {
+  color: var(--sales-ink);
+}
+.sales-material-link:hover strong {
+  color: var(--sales-accent);
+  text-decoration: underline;
+}
+.sales-material-link small {
+  display: block;
+  color: var(--mu-subtle, #66697f);
+  margin-top: 3px;
+}
+.sales-material-link .bos-chat-file-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 7px;
+  background: var(--sales-tint);
+  color: var(--sales-accent);
+  font-size: 11px;
 }
 .muyuan .sales-materials .bos-table a {
   color: var(--sales-accent);

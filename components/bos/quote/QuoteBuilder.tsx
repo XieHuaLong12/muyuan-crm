@@ -382,7 +382,7 @@ export function QuoteBuilder({ data,actor }: { data: QuoteBuilderData;actor:stri
     <>
       <SalesReturn key={customer?.id} actor={actor} admin={data.isAdmin} customerId={customer?.id} quoteId={data.editing?.id}/>
       <Header
-        eyebrow="产品库 · 报价单"
+        eyebrow="资料库 · 报价列表"
         title={data.editing ? `修改报价 ${data.editing.quoteNumber}` : '新建报价'}
         description="核对客户、型号、原币和贸易条件。保存为草稿后可下载图片或 PDF。"
         actions={<>{customer&&<Link className="bos-button" href={'/customers/'+customer.id}>客户档案</Link>}<Link href="/products/quotes" className="bos-button">报价列表</Link></>}
