@@ -1754,3 +1754,130 @@
 .mi-inbox .mi-room .bos-chat-materials [aria-pressed='true'] {
   box-shadow: inset 0 0 0 1px #dbd6ff;
 }
+
+.mi-template.dialog-content {
+  width: min(528px, calc(100vw - 24px));
+  max-height: 92dvh;
+  padding: 20px;
+  overflow-wrap: anywhere;
+  scroll-padding-bottom: 84px;
+}
+.mi-template .dialog-head {
+  margin-bottom: 10px;
+}
+.mi-template .mi-form {
+  gap: 12px;
+}
+.mi-template-party,
+.mi-template-actions,
+.mi-template summary,
+.mi-template summary span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mi-template-party {
+  color: var(--mu-subtle);
+  font-size: 13px;
+}
+.mi-template-party strong {
+  color: var(--mu-ink);
+}
+.mi-template-party button,
+.mi-template-actions button {
+  flex: none;
+}
+.mi-template .mi-form select {
+  height: 38px;
+  text-overflow: ellipsis;
+}
+.mi-template .mi-form select + small {
+  display: block;
+  margin-top: 5px;
+}
+.mi-template-preview {
+  white-space: pre-wrap;
+  background: var(--mu-hover);
+  border-radius: 10px;
+  padding: 15px 16px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.mi-template-preview img {
+  display: block;
+  width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+  margin: 0 auto 12px;
+  border-radius: 6px;
+}
+.mi-template-preview mark {
+  background: color-mix(in srgb, var(--mu-action) 12%, white);
+  color: var(--mu-action);
+  border-radius: 3px;
+  font-weight: 550;
+}
+.mi-template-preview .is-empty {
+  background: #faf1e6;
+  color: #85521b;
+}
+.mi-template summary {
+  font-size: 13px;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+}
+.mi-template summary::-webkit-details-marker {
+  display: none;
+}
+.mi-template summary span:last-child {
+  color: var(--mu-action);
+  gap: 4px;
+}
+.mi-template details[open] summary svg {
+  transform: rotate(180deg);
+}
+.mi-template-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 8px;
+}
+.mi-template-fields label {
+  min-width: 0;
+  align-content: start;
+}
+.mi-template-actions {
+  position: sticky;
+  bottom: -20px;
+  z-index: 1;
+  padding: 12px 0 6px;
+  background: white;
+  border-top: 1px solid var(--mu-line);
+}
+.mi-template .mi-primary {
+  min-height: 40px;
+  padding: 8px 18px;
+}
+@media (max-width: 520px) {
+  .mi-template.dialog-content {
+    padding: 12px;
+    max-height: 95dvh;
+  }
+  .mi-template .mi-form {
+    gap: 9px;
+  }
+  .mi-template-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mi-template-preview {
+    padding: 12px;
+  }
+  .mi-template-actions {
+    bottom: -12px;
+  }
+  .mi-template .mi-form input:not([type='checkbox']) {
+    font-size: 16px;
+  }
+}
