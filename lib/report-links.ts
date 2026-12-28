@@ -11,7 +11,7 @@ export function loginDestination(role: string, next: string) {
 
 const overview = '/command-center';
 const periodIndependent = (path: string) => path === '/outreach' || path === '/analytics/data-quality';
-const datesByKey = (path: string) => path === '/command-center/messages' || path === '/analytics/social';
+const datesByKey = (path: string) => path === '/command-center/messages' || path === '/analytics/social' || path === '/outreach/templates';
 const legacyRange = (range: string) => ['today', 'week', 'month', 'quarter', 'year'].includes(range);
 export type ReportDates = { startKey: string; endKey: string };
 export function reportLink(path: string, dates: ReportDates, extras: Record<string, string> = {}) {
