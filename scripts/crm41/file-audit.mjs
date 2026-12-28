@@ -18,7 +18,7 @@ const sync = async () => {
   await p.locator('.mi-compose-status span').first().filter({ hasText: '已同步' }).waitFor();
 };
 const loaded = async () => {
-  await p.getByRole('button', { name: '资料', exact: true }).waitFor();
+  await p.getByRole('button', { name: '资料库', exact: true }).waitFor();
   await p.locator('.mi-compose-status span').first().filter({ hasText: '已同步' }).waitFor();
 };
 const doc = await PDFDocument.create();
@@ -55,7 +55,7 @@ try {
   assert.equal(read.status(), 200);
   assert(pdf.equals(await read.body()));
   proof('M12 X11 手机选择 PDF 报价加入草稿，本人预览字节一致');
-  await p.getByRole('button', { name: '资料', exact: true }).click();
+  await p.getByRole('button', { name: '资料库', exact: true }).click();
   const materials = p.getByRole('dialog', { name: '产品资料' });
   await materials.waitFor();
   const item = materials.locator('.mi-file-preview').filter({ hasText: '澳洲样品需求' });

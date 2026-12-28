@@ -99,7 +99,7 @@ export function WorkspaceToolbar({
   const commands =
     mode === 'create'
       ? creationActions(role)
-      : workspaceCommands(role, boot.aiManagement).filter((t) => t.label.toLowerCase().includes(query));
+      : workspaceCommands(role, boot.aiManagement, query);
   const assistants =
     mode === 'search' && boot.assistant?.enabled && query && '智能助手'.includes(query)
       ? [

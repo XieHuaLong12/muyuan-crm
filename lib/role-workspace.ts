@@ -1,8 +1,8 @@
 /** Shell, search, deep links, install shortcuts and the phone bar share this registry.
  * Never rely on hiding a route here for authorization. Each loader and service still checks its scope. */
 export const workspaceHome = (role: string) => (role === 'ADMIN' ? '/command-center' : role === 'SALES' ? '/workbench' : '/sales');
-export type NavIcon = 'today' | 'messages' | 'customers' | 'growth' | 'analytics' | 'expenses' | 'settings' | 'tools';
-export type NavTab = { href: string; label: string; match?: readonly string[]; hidden?: boolean; admin?: boolean };
+export type NavIcon = 'today' | 'messages' | 'customers' | 'library' | 'growth' | 'analytics' | 'expenses' | 'settings' | 'tools';
+export type NavTab = { href: string; label: string; match?: readonly string[]; hidden?: boolean; parentHref?: string; admin?: boolean };
 export type NavSection = {
   href: string;
   label: string;
@@ -46,13 +46,20 @@ const pages: readonly NavSection[] = [
       { href: '/customers', label: '新客户', match: ['/customers', '/customer-directory'] },
       { href: '/customers/legacy', label: '旧客户' },
       { href: '/crm', label: '销售看板' },
-      { href: '/products', label: '产品库', hidden: true },
-      { href: '/products/materials', label: '资料库', hidden: true },
-      { href: '/products/quotes', label: '报价单', hidden: true },
-      { href: '/products/quotes/new', label: '新建报价', hidden: true },
-      { href: '/products/quotes/settings', label: '报价设置', hidden: true, admin: true },
-      { href: '/products/freight', label: '运费库', hidden: true },
       { href: '/orders', label: '订单', hidden: true },
+    ],
+  },
+  {
+    href: '/products/materials',
+    label: '资料库',
+    icon: 'library',
+    tabs: [
+      { href: '/products/materials', label: '资料文件' },
+      { href: '/products', label: '产品库' },
+      { href: '/products/quotes', label: '报价列表' },
+      { href: '/products/quotes/new', label: '新建报价', hidden: true, parentHref: '/products/quotes' },
+      { href: '/products/quotes/settings', label: '报价设置', hidden: true, parentHref: '/products/quotes', admin: true },
+      { href: '/products/freight', label: '运费库', hidden: true, parentHref: '/products/quotes' },
     ],
   },
   {
@@ -85,8 +92,8 @@ const pages: readonly NavSection[] = [
       { href: '/outreach/templates', label: '破冰模板分析' },
       { href: '/analytics/loss-reasons', label: '流失', admin: true },
       { href: '/analytics/data-quality', label: '数据质量', admin: true },
-      { href: '/outreach/review', label: '人工复核', hidden: true },
-      { href: '/analytics/ads/reconcile', label: '广告对账', admin: true, hidden: true },
+      { href: '/outreach/review', label: '人工复核', hidden: true, parentHref: '/outreach' },
+      { href: '/analytics/ads/reconcile', label: '广告对账', admin: true, hidden: true, parentHref: '/analytics/ads' },
     ],
   },
   { href: '/expenses', label: '记账', icon: 'expenses', admin: true },
@@ -169,7 +176,11 @@ export function creationActions(role: string) {
     ...(role === 'ADMIN' ? [{ href: '/expenses?new=1', label: '记一笔' }] : []),
   ];
 }
-export function workspaceCommands(role: string, aiManagement = false) {
+const commandAliases: Record<string, string[]> = {
+  '/products/materials': ['资料文件', '产品资料', '产品图片', '图片', '文件'],
+  '/products/quotes': ['报价单', '报价单列表'],
+};
+export function workspaceCommands(role: string, aiManagement = false, query = '') {
   const unique = new Map<string, string>();
   for (const section of permitted(role)) {
     if (section.icon === 'tools') continue;
@@ -184,7 +195,9 @@ export function workspaceCommands(role: string, aiManagement = false) {
   unique.set('/customers?work=star', '星标客户');
   unique.set('/messages?filter=awaiting', '待回复会话');
   for (const action of creationActions(role)) unique.set(action.href, action.label);
-  return [...unique].map(([href, label]) => ({ href, label }));
+  return [...unique]
+    .filter(([href, label]) => !query || [label, ...(commandAliases[href] ?? [])].some(name => name.toLowerCase().includes(query)))
+    .map(([href, label]) => ({ href, label }));
 }
 export function inboxHref(customerId: string, conversationId?: string | null) {
   const query = new URLSearchParams({ customer: customerId });

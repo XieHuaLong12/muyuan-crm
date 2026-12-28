@@ -24,8 +24,8 @@ const isPage=(path:string)=>pageRoutes().some(route=>route.test(path));
 
 test('the sidebar is short: related pages are tabs of one section',()=>{
   assert.equal(workspaceHome('SALES'),'/workbench');assert.equal(workspaceHome('ADMIN'),'/command-center');
-  assert.deepEqual(workspaceNavigation('SALES').map(item=>item.label),['今日','收件箱','客户','分析']);
-  assert.deepEqual(workspaceNavigation('ADMIN').map(item=>item.label),['今日','收件箱','客户','获客','分析','记账']);
+  assert.deepEqual(workspaceNavigation('SALES').map(item=>item.label),['今日','收件箱','客户','资料库','分析']);
+  assert.deepEqual(workspaceNavigation('ADMIN').map(item=>item.label),['今日','收件箱','客户','资料库','获客','分析','记账']);
   const salesPaths=workspaceNavigation('SALES').flatMap(item=>[item.href,...(item.tabs??[]).map(tab=>tab.href)]);
   for(const path of ['/command-center','/command-center/customers','/command-center/messages','/growth','/analytics/ads','/finance','/settings','/team','/communication','/targets'])assert.equal(salesPaths.includes(path),false,path);
   for(const role of ['SALES','ADMIN']){
@@ -43,11 +43,34 @@ test('the sidebar is short: related pages are tabs of one section',()=>{
   }
 });
 
+test('the library groups materials, products and quotes without exposing admin tools',()=>{
+  for(const role of ['SALES','ADMIN']){
+    const library=workspaceNavigation(role).find(item=>item.label==='资料库');
+    assert.equal(library?.href,'/products/materials');
+    assert.deepEqual(library?.tabs?.filter(tab=>!tab.hidden).map(tab=>[tab.label,tab.href]),[
+      ['资料文件','/products/materials'],['产品库','/products'],['报价列表','/products/quotes']
+    ]);
+    for(const path of ['/products/materials','/products/42','/products/quotes/42','/products/quotes/new','/products/freight']){
+      assert.equal(activeWorkspaceLink(path,role),library?.href);
+    }
+    for(const path of ['/products/quotes/new','/products/freight',...(role==='ADMIN'?['/products/quotes/settings']:[])]){
+      assert.equal(activeWorkspace(path,role)?.tab?.parentHref,'/products/quotes');
+    }
+    for(const query of ['资料库','产品资料','图片','文件']){
+      assert.equal(workspaceCommands(role,false,query).filter(c=>c.href===library?.href).length,1);
+    }
+    assert.ok(workspaceCommands(role,false,'报价单').some(c=>c.href==='/products/quotes'));
+    assert.equal(workspaceCommands(role,false,'报价设置').some(c=>c.href==='/products/quotes/settings'),role==='ADMIN');
+  }
+  assert.equal(activeWorkspace('/outreach/review','SALES')?.tab?.parentHref,'/outreach');
+  assert.equal(activeWorkspace('/analytics/ads/reconcile','ADMIN')?.tab?.parentHref,'/analytics/ads');
+});
+
 test('the phone bar shows four sections and keeps every other one behind 更多',()=>{
   assert.deepEqual(phoneNavigation('ADMIN').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/command-center']]);
   assert.deepEqual(phoneNavigation('SALES').bar.map(item=>[item.label,item.section.href]),[['今日','/workbench'],['收件箱','/messages'],['客户','/customers'],['分析','/outreach']]);
-  assert.deepEqual(phoneNavigation('ADMIN').more.map(section=>section.label),['获客','记账']);
-  assert.deepEqual(phoneNavigation('SALES').more.map(section=>section.label),[]);
+  assert.deepEqual(phoneNavigation('ADMIN').more.map(section=>section.label),['资料库','获客','记账']);
+  assert.deepEqual(phoneNavigation('SALES').more.map(section=>section.label),['资料库']);
   for(const role of ['SALES','ADMIN']){
     const {bar,more}=phoneNavigation(role);
     // Nothing is lost or shown twice: bar and 更多 together are exactly the sidebar.
@@ -72,14 +95,14 @@ test('detail pages and tools highlight the section they belong to',()=>{
   assert.deepEqual(at('/customers/legacy','ADMIN'),['客户','旧客户']);
   assert.deepEqual(at('/crm','SALES'),['客户','销售看板']);
   assert.deepEqual(at('/sales/performance','SALES'),['工具','我的业绩']);
-  assert.deepEqual(at('/products/product-id','SALES'),['客户','产品库']);
-  assert.deepEqual(at('/products/quotes/quote-id','SALES'),['客户','报价单']);
-  assert.deepEqual(at('/products/quotes/new','ADMIN'),['客户','新建报价']);
-  assert.deepEqual(at('/products/quotes/settings','ADMIN'),['客户','报价设置']);
-  assert.deepEqual(at('/products/freight','SALES'),['客户','运费库']);
+  assert.deepEqual(at('/products/product-id','SALES'),['资料库','产品库']);
+  assert.deepEqual(at('/products/quotes/quote-id','SALES'),['资料库','报价列表']);
+  assert.deepEqual(at('/products/quotes/new','ADMIN'),['资料库','新建报价']);
+  assert.deepEqual(at('/products/quotes/settings','ADMIN'),['资料库','报价设置']);
+  assert.deepEqual(at('/products/freight','SALES'),['资料库','运费库']);
   assert.deepEqual(at('/orders/detail/order-id','ADMIN'),['客户','订单']);
   assert.deepEqual(at('/products/margin','ADMIN'),['工具','利润']);
-  assert.deepEqual(at('/products/product-id','ADMIN'),['客户','产品库']);
+  assert.deepEqual(at('/products/product-id','ADMIN'),['资料库','产品库']);
   assert.deepEqual(at('/analytics/loss-reasons','ADMIN'),['分析','流失']);
   assert.deepEqual(at('/analytics/ads/ad-id','ADMIN'),['分析','广告']);
   assert.deepEqual(at('/growth/intake','ADMIN'),['获客','进线核对']);

@@ -1722,6 +1722,39 @@
   }
 }
 
+.mi-inbox .mi-room .bos-chat-materials .bos-chat-panel-body {
+  flex: 1 1 auto;
+  min-height: 70px;
+  overscroll-behavior: contain;
+}
+.mi-inbox .mi-room .bos-chat-materials .bos-chat-panel-foot {
+  position: sticky;
+  bottom: -13px;
+  background: white;
+  flex: none;
+  border-color: var(--mu-line);
+  color: var(--mu-subtle);
+}
+.mi-inbox .mi-room .bos-chat-materials .bos-chat-panel-send {
+  margin-left: auto;
+}
+.bos-chat-materials .mi-file-preview {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+}
+.bos-chat-materials .mi-file-preview > small {
+  grid-column: 1 / -1;
+  color: var(--mu-subtle);
+}
+.mi-inbox .mi-room .mi-file-preview .bos-chat-pick-row {
+  min-width: 0;
+  text-align: left;
+  gap: 9px;
+}
+.mi-inbox .mi-room .mi-file-preview .bos-chat-pick-row small {
+  color: var(--mu-subtle);
+}
 .mi-inbox .mi-room .bos-chat-materials .bos-chat-panel-search {
   height: 44px;
   color: var(--mu-subtle);

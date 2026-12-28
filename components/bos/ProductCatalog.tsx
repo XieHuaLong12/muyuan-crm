@@ -68,8 +68,6 @@ export function ProductCatalog({ data, canManage = false }: { data: CatalogData;
         description={`${data.total} 个型号 · 价格与包装以报价表和产品库录入为准`}
         actions={
           <>
-            <Link href="/products/materials" className="bos-button">产品资料</Link>
-            <Link href="/products/quotes" className="bos-button">报价列表</Link>
             <span className="bos-lang-switch" role="group" aria-label="语言">
               <Link href={buildUrl(data.query, { lang: 'zh' })} aria-current={data.query.lang === 'zh' ? 'page' : undefined}>中文</Link>
               <Link href={buildUrl(data.query, { lang: 'en' })} aria-current={data.query.lang === 'en' ? 'page' : undefined}>EN</Link>

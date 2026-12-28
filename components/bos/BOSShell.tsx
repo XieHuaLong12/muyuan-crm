@@ -21,7 +21,7 @@ const PERIOD_PARAMS = ['range', 'preset', 'startDate', 'endDate', 'timezone', 't
 function SectionTabs({ path, boot, reportDates }: { path: string; boot: Bootstrap; reportDates?: ReportDates }) {
   const params = useSearchParams(),
     active = activeWorkspace(path, boot.user.role);
-  const current = active?.tab?.href;
+  const current = active?.tab?.parentHref ?? active?.tab?.href;
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const row = ref.current,
@@ -29,7 +29,7 @@ function SectionTabs({ path, boot, reportDates }: { path: string; boot: Bootstra
     if (row && tab && row.scrollWidth > row.clientWidth)
       row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
   }, [current]);
-  if (!active || !['analytics', 'settings'].includes(active.section.icon)) return null;
+  if (!active || !['library', 'analytics', 'settings'].includes(active.section.icon)) return null;
   const tabs =
     active.section.tabs?.filter((tab) => !tab.hidden && (tab.href !== '/settings/ai' || boot.aiManagement)) ?? [];
   if (tabs.length < 2) return null;
@@ -43,9 +43,7 @@ function SectionTabs({ path, boot, reportDates }: { path: string; boot: Bootstra
           key={tab.href}
           prefetch={false}
           href={active.section.keepPeriod ? analysisTabHref(path, tab.href, new URLSearchParams(path === '/command-center' ? params.toString() : period), reportDates) : tab.href}
-          aria-current={
-            current === tab.href || (active.tab?.hidden && tab.href !== '/command-center' && path.startsWith(tab.href + '/')) ? 'page' : undefined
-          }
+          aria-current={current === tab.href ? 'page' : undefined}
         >
           {tab.label}
         </Link>
