@@ -19,8 +19,10 @@ export function workspaceReturn(input: string) {
     )
       return '';
     const clean = new URLSearchParams();
-    for (const [key, value] of url.searchParams)
-      if (allowed.has(key) && value.length <= 191 && value && !clean.has(key)) clean.set(key, value);
+    for (const [key, value] of url.searchParams) {
+      const templateGrade = url.pathname === '/outreach/templates' && key === 'grade' && ['A', 'B', 'C', 'ALL'].includes(value);
+      if ((allowed.has(key) || templateGrade) && value.length <= 191 && value && !clean.has(key)) clean.set(key, value);
+    }
     return url.pathname + (clean.size ? '?' + clean : '');
   } catch {
     return '';

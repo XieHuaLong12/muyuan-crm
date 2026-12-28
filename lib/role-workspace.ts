@@ -82,6 +82,7 @@ const pages: readonly NavSection[] = [
       },
       { href: '/analytics/social', label: '社交互动', admin: true },
       { href: '/outreach', label: '话术' },
+      { href: '/outreach/templates', label: '破冰模板分析' },
       { href: '/analytics/loss-reasons', label: '流失', admin: true },
       { href: '/analytics/data-quality', label: '数据质量', admin: true },
       { href: '/outreach/review', label: '人工复核', hidden: true },
@@ -175,7 +176,7 @@ export function workspaceCommands(role: string, aiManagement = false) {
     unique.set(section.href, section.label);
     for (const tab of section.tabs ?? []) {
       if (tab.href === '/settings/ai' && !aiManagement) continue;
-      const label = section.icon === 'analytics' && tab.href !== '/command-center' ? tab.label + '分析' : tab.label;
+      const label = section.icon === 'analytics' && tab.href !== '/command-center' && !tab.label.endsWith('分析') ? tab.label + '分析' : tab.label;
       unique.set(tab.href, tab.href === section.href && section.icon !== 'analytics' ? section.label : label);
     }
   }

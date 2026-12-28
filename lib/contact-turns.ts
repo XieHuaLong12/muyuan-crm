@@ -74,6 +74,8 @@ type RecordInput = {
 };
 export type ContactOptions = {
   skipTiming?: boolean;
+  // Optional server-side evidence. Never put message bodies or IDs on report events.
+  matchedMessages?: Map<Moment, { sent: ContactMessage; reply?: ContactMessage }>;
   now: Date;
   period: Period;
   groupMinutes: number;
@@ -180,12 +182,14 @@ export function contactTurns(c: RecordInput, opt: ContactOptions) {
           unknown: r.unpaired ? '缺少业务号或会话标识' : undefined,
         };
         touches.push(moment);
+        opt.matchedMessages?.set(moment, { sent: touch });
         // One customer's first human reply belongs to at most one touch. With a later
         // reminder in the same room, credit the most recent eligible delivery only.
         pending = moment;
         continue;
       }
       let inbound: Moment | undefined;
+      let inboundMessage: ContactMessage | undefined;
       for (const m of messages) {
         const signal = identify(m, c.reviews.get(m.id));
         if (!signal.real) {
@@ -196,7 +200,10 @@ export function contactTurns(c: RecordInput, opt: ContactOptions) {
           }
           continue;
         }
-        if (!inbound) inbound = { ...base, mode: 'inbound', at: m.sentAt, evidence: signal.why };
+        if (!inbound) {
+          inbound = { ...base, mode: 'inbound', at: m.sentAt, evidence: signal.why };
+          inboundMessage = m;
+        }
         if (m.answeredBy === undefined) {
           legacyPending ??= m.sentAt;
         } else if (!m.answeredBy?.startsWith('ignore:')) {
@@ -219,6 +226,8 @@ export function contactTurns(c: RecordInput, opt: ContactOptions) {
       if (!first || first.at > inbound.at) firstAt.set(r.platform, { ...inbound, mode: 'first' });
       if (pending && inbound.at > pending.at && !r.unpaired) {
         pending.replyAt = inbound.at;
+        const matched = opt.matchedMessages?.get(pending);
+        if (matched) matched.reply = inboundMessage;
         add({ ...inbound, mode: 'replies', channel: pending.channel, minutes: (+inbound.at - +pending.at) / 60000 });
         pending = undefined;
       }
