@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { db } from '../lib/db';
 import { salesQueue, queueFilters, todayWorkCounts } from '../services/bos-sales-service';
 import { firstContactFocus, salesPerformance } from '../services/sales-team-service';
+import { notificationFeed } from '../services/notification-service';
 import { businessKey } from '../services/wa-business-service';
 import { deleteTestCustomers } from './identity-test-cleanup';
 
@@ -78,6 +79,11 @@ test('撤回唯一来信后旧待首联与团队统计恢复，保留原收件�
     assert.equal(awaiting.total, waiting);
     assert.deepEqual(counts, { today: first + waiting, todayOverdue: first });
     assert.deepEqual(focus, { pending: first, overdue: first, pool: 0 });
+    const feed = await notificationFeed(user);
+    assert.equal(feed.counts.pendingFirstContact, focus.pending);
+    assert.equal(feed.counts.overdueFirstContact, focus.overdue);
+    assert.equal(feed.counts.today, counts.today);
+    assert.equal(feed.counts.todayOverdue, counts.todayOverdue);
     assert.equal(team.pendingTotal, first);
     assert.equal(team.rows[0].pendingFirstContact, first);
     assert.equal(team.rows[0].overdueFirstContact, first);

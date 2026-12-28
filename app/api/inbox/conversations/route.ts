@@ -1,8 +1,13 @@
-import { NextRequest } from 'next/server';
-import { requireUser } from '@/lib/auth';
-import { handle,ok } from '@/lib/http';
+import type { NextRequest } from 'next/server';
+import { readEndpoint, inboxSearch } from '@/lib/read-endpoint';
 import { inboxConversations } from '@/services/inbox-service';
-export const dynamic='force-dynamic';
-export async function GET(req:NextRequest){return handle(async()=>ok(await inboxConversations(await requireUser(),Object.fromEntries(req.nextUrl.searchParams))));}
 
-export async function POST(req:NextRequest){return handle(async()=>ok(await inboxConversations(await requireUser(),await req.json())));}
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  return readEndpoint('inbox.conversations', user => inboxConversations(user, Object.fromEntries(req.nextUrl.searchParams)));
+}
+
+export async function POST(request: Request) {
+  return inboxSearch('inbox.conversations', request, inboxConversations);
+}

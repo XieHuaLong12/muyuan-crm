@@ -19,6 +19,7 @@ import {
 import { CrmPanel } from '@/components/crm-panel';
 import { Dialog } from '@/components/ui/dialog';
 import { api, ApiError } from '@/lib/client';
+import { pollInbox } from './poll-inbox';
 import { audienceLabel, languages, type MessageScope } from '@/lib/inbox-context';
 import { socialStates, type SocialAudience, type SocialThread } from '@/lib/social-contract';
 import { GradeControl } from './Grade';
@@ -38,18 +39,18 @@ import {
 import { formatTime, formatDateTime, initial, windowLeft, type Thread } from './types';
 import { usePrivateRoom } from './usePrivateRoom';
 
-async function loadThread(key: Selection, cursor?: string): Promise<Channel> {
+async function loadThread(key: Selection, cursor?: string, signal?: AbortSignal): Promise<Channel> {
   if (key.social) {
     const path =
       'inbox/social/threads/' + encodeURIComponent(key.social) + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
-    return { type: 'social', thread: await api<SocialThread>(path) };
+    return { type: 'social', thread: await api<SocialThread>(path, 'GET', undefined, signal) };
   }
   const params = new URLSearchParams({ customerId: key.customer || '', focus: '1' });
   if (key.conversation) params.set('conversationId', key.conversation);
   if (key.archive) params.set('archive', key.archive);
   if (key.businessKey) params.set('businessKey', key.businessKey);
   if (cursor) params.set('before', cursor);
-  return { type: 'wa', thread: await api<Thread>('inbox/thread?' + params) };
+  return { type: 'wa', thread: await api<Thread>('inbox/thread?' + params, 'GET', undefined, signal) };
 }
 function adapt(data: Channel): DisplayMessage[] {
   if (data.type === 'wa') return data.thread.messages.map((m) => ({ ...m, wa: m, deleted: m.messageType === 'DELETED' }));
@@ -87,10 +88,12 @@ export function ChatThread(props: ChannelProps) {
     live = useRef(true),
     stable = useRef(''),
     switches = useRef(0);
-  const load = useCallback(async () => {
+  const poll = useRef<ReturnType<typeof pollInbox> | null>(null);
+  const reload = useCallback(async () => { await poll.current?.refresh(); }, []);
+  const load = useCallback(async (signal: AbortSignal) => {
     const order = ++seq.current;
     try {
-      const fresh = await loadThread(first.current);
+      const fresh = await loadThread(first.current, undefined, signal);
       if (!live.current || order !== seq.current) return;
       const bound = pinned(fresh);
       // Resolve customer-only links before mounting drafts or marking a room as read.
@@ -129,23 +132,18 @@ export function ChatThread(props: ChannelProps) {
         switches.current++;
       }
       disconnect(true);
-      fail(explain(e));
+      fail(signal.aborted ? '会话加载超时，将自动重试' : explain(e));
     }
   }, [onResolve]);
   useEffect(() => {
+    seq.current++;
     live.current = true;
-    void load();
-    const timer = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 12000);
-    const visible = () => {
-      if (!document.hidden) void load();
-    };
-    document.addEventListener('visibilitychange', visible);
+    const reader = pollInbox(load, 12000);
+    poll.current = reader;
     return () => {
       live.current = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', visible);
+      poll.current = null;
+      reader.stop();
     };
   }, [load]);
   const latest = useMemo(() => (data ? adapt(data) : []), [data]);
@@ -179,9 +177,9 @@ export function ChatThread(props: ChannelProps) {
   }
   const { onChanged } = props;
   const changed = useCallback(() => {
-    void load();
+    void reload();
     onChanged();
-  }, [load, onChanged]);
+  }, [reload, onChanged]);
   if (!data)
     return (
       <section className="mi-start" aria-busy={!error}>
@@ -192,7 +190,7 @@ export function ChatThread(props: ChannelProps) {
         {error ? (
           <>
             <p role="alert">{error}</p>
-            <button onClick={load}>重新加载</button>
+            <button onClick={reload}>重新加载</button>
           </>
         ) : (
           <p>正在核对会话与账号权限…</p>
@@ -231,7 +229,7 @@ export function ChatThread(props: ChannelProps) {
       locate={locate}
       offline={offline}
       error={error}
-      onReload={load}
+      onReload={reload}
       version={'version' in t ? String(t.version) : JSON.stringify([t.sending.businessVersion, t.sending.revision])}
     />
   );

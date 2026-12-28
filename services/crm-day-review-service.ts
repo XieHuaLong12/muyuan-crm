@@ -22,7 +22,12 @@ export async function dayReview(user: Actor, input: unknown, now = new Date()) {
     ...(q.mine === '1' ? { ownerId: user.id } : {}),
     ...(q.group === 'all' ? {} : customerGroupWhere(q.group)),
   };
-  const { timezone } = await db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true } });
+  const [{ timezone }, visibleTasks, visibleFollowUps, allowedMessages] = await Promise.all([
+    db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { timezone: true } }),
+    visibleLegacyTaskSource(),
+    visibleLegacyFollowUps(user),
+    allowedWaMessages(),
+  ]);
   const start = localDate(dayKey(now, timezone) + 'T00:00', timezone);
   const period = { gte: start, lte: now };
   const customerSelect = { id: true, name: true, remarkName: true };
@@ -34,7 +39,7 @@ export async function dayReview(user: Actor, input: unknown, now = new Date()) {
       select: { id: true, title: true, dueDate: true, customer: { select: customerSelect } },
     }),
     db.task.findMany({
-      where: { ...followWhere, AND: await visibleLegacyTaskSource(), customer, status: 'DONE', completedAt: period },
+      where: { ...followWhere, AND: visibleTasks, customer, status: 'DONE', completedAt: period },
       orderBy: { completedAt: 'desc' },
       take: limit + 1,
       select: {
@@ -45,7 +50,7 @@ export async function dayReview(user: Actor, input: unknown, now = new Date()) {
           select: {
             ...customerSelect,
             followUps: {
-              where: await visibleLegacyFollowUps(user),
+              where: visibleFollowUps,
               orderBy: { followUpAt: 'desc' },
               take: 1,
               select: { followUpAt: true },
@@ -56,7 +61,7 @@ export async function dayReview(user: Actor, input: unknown, now = new Date()) {
     }),
     db.whatsAppMessage.findMany({
       where: {
-        ...(await allowedWaMessages()),
+        ...allowedMessages,
         customer,
         direction: 'OUTBOUND',
         status: { in: ['FAILED', 'UNKNOWN', 'UNCERTAIN'] },

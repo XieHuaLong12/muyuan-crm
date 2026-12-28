@@ -68,9 +68,9 @@ function overdueFilter(now:Date, replies:ReplySnapshot):Prisma.CustomerWhereInpu
 }
 
 /** The single "today" number for the top bar and sidebar: customers needing action today, and how many are late. */
-export async function todayWorkCounts(user:Actor,now=new Date()){
- const {timezone}=await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
- const replies = await authorizedReplies(user,scope(user));
+export async function todayWorkCounts(user:Actor,now=new Date(),snapshot?: { timezone: string; replies: ReplySnapshot }){
+ const {timezone}=snapshot ?? await db.setting.findUniqueOrThrow({where:{id:'system'},select:{timezone:true}});
+ const replies = snapshot?.replies ?? await authorizedReplies(user,scope(user));
  const today={AND:[scope(user),queueFilters(bosDateRange(now,timezone).end,replies).today]};
  const [count,overdue]=await Promise.all([db.customer.count({where:today}),db.customer.count({where:{AND:[today,overdueFilter(now,replies)]}})]);
  return {today:count,todayOverdue:overdue};

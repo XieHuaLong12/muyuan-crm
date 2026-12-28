@@ -272,9 +272,9 @@ export async function unifiedRooms(user: Actor, input: unknown) {
         })
       : [],
     user.role === 'ADMIN'
-      ? db.whatsAppUnmatchedMessage.count({
-          where: { ...(await allowedUnmatched()), status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } },
-        })
+      ? allowedUnmatched().then(allowed => db.whatsAppUnmatchedMessage.count({
+          where: { ...allowed, status: 'PENDING', provider: { in: ['gupshup', 'cloud_api'] } },
+        }))
       : 0,
   ]);
   const names = new Map(assets.map((a) => [a.key, a]));
@@ -359,9 +359,10 @@ export async function unifiedRooms(user: Actor, input: unknown) {
   const start = f.waAfter ? history.findIndex((r) => r.id === f.waAfter) + 1 : 0;
   if (f.waAfter && !start) throw new HttpError(409, '列表已更新，请从第一页重新查看');
   const portion = f.kind === 'COMMENT' ? [] : history.slice(start, start + f.limit + 1);
+  const pageCustomers = [...new Set(portion.map(r => r.customerId))];
   const [details, latest, tags] = await Promise.all([
     db.customer.findMany({
-      where: { ...scope(user), id: { in: portion.map((r) => r.customerId) } },
+      where: { ...scope(user), id: { in: pageCustomers } },
       select: {
         id: true,
         name: true,
@@ -373,12 +374,9 @@ export async function unifiedRooms(user: Actor, input: unknown) {
         owner: { select: { name: true } },
       },
     }),
-    db.whatsAppMessage.findMany({
+    readableHistoryMessages(db, pageCustomers).then(allowed => db.whatsAppMessage.findMany({
       where: {
-        ...(await readableHistoryMessages(
-          db,
-          portion.map((r) => r.customerId),
-        )),
+        ...allowed,
         id: { in: portion.map((r) => r.messageId) },
         customer: scope(user),
       },
@@ -391,8 +389,8 @@ export async function unifiedRooms(user: Actor, input: unknown) {
         direction: true,
         status: true,
       },
-    }),
-    tagsOf(portion.map((r) => r.customerId)),
+    })),
+    tagsOf(pageCustomers),
   ]);
   const waRows = portion.flatMap((r) => {
     const c = details.find((x) => x.id === r.customerId),

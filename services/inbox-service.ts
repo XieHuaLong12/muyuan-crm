@@ -354,7 +354,10 @@ export async function inboxThread(user: Actor, input: unknown) {
       quantity: true, inquiryAt: true, createdAt: true, whatsappOptInStatus: true, owner: { select: { id: true, name: true } },
       aiSummary: true, aiNextAction: true, aiLastAnalyzedAt: true, leadGrade: true, leadGradeReason: true, leadGradeSource: true, leadGradedAt: true,
       invalidReason: true, currency: true, autoTranslate: true } }),
-    db.task.findFirst({ where: { customerId, AND:await visibleLegacyTasks(user), status: { not: 'DONE' } }, orderBy: { dueDate: 'asc' }, select: { id: true, title: true, dueDate: true } }),
+    visibleLegacyTasks(user).then(visible => db.task.findFirst({
+      where: { customerId, AND: visible, status: { not: 'DONE' } },
+      orderBy: { dueDate: 'asc' }, select: { id: true, title: true, dueDate: true },
+    })),
     db.stageHistory.findMany({ where: { customerId }, orderBy: { changedAt: 'desc' }, take: 4, select: { id: true, fromStage: true, toStage: true, changedAt: true, note: true, changedBy: true } }),
     tagsOf([customerId]),
     db.pendingMark.findUnique({ where: { customerId }, select: { note: true, dueAt: true } }),
@@ -364,14 +367,20 @@ export async function inboxThread(user: Actor, input: unknown) {
       select: { id: true, gradeSuggestion: true, reason: true, receivedAt: true } }),
   ]);
   // Who changed the stage: a person's name, or 系统 for message facts and deals recorded automatically.
-  const people = new Map((await db.user.findMany({ where: { id: { in: [...new Set(events.map(e => e.changedBy))] } }, select: { id: true, name: true } })).map(u => [u.id, u.name]));
+  const actorIds = [...new Set(events.filter(e => !e.note.startsWith('SYSTEM')).map(e => e.changedBy))];
+  const [actors, translated, restricted, scenes] = await Promise.all([
+    actorIds.length ? db.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }) : [],
+    storedTranslations(chat.messages.filter(m => m.messageType !== 'DELETED').map(m => m.id)),
+    restrictedWaHistory([customerId]),
+    sceneStates(),
+  ]);
+  const people = new Map(actors.map(u => [u.id, u.name] as const));
   const stageEvents = events.map(({ changedBy, ...e }) => ({ ...e, by: e.note.startsWith('SYSTEM') ? '系统' : people.get(changedBy) ?? '—' }));
-  const translated = await storedTranslations(chat.messages.filter(m=>m.messageType!=='DELETED').map(message => message.id));
   const messages = chat.messages.map(message => ({ id: message.id, direction: message.direction, messageType: message.messageType, content: message.content,
     status: message.status, source: message.source, sentAt: message.sentAt, fileName: message.fileName, mimeType: message.mimeType,
     attachmentMetadata: message.attachmentMetadata, mediaHref: messageMediaHref(message), translation: translated.get(message.id) ?? null }));
   const {notes,manualFields,...visibleCustomer}=customer;
-  const hidden=(await restrictedWaHistory([customerId])).has(customerId);
+  const hidden=restricted.has(customerId);
   if(hidden){visibleCustomer.aiSummary='';visibleCustomer.aiNextAction='';visibleCustomer.aiLastAnalyzedAt=null;}
   if(revision!==await waRoomRevision(timeline))throw new HttpError(409,'会话内容已更新，请刷新后重新核对');
   return { activeRoom:conversationId,archive,customer: { ...visibleCustomer, purchaseType:effectivePurchase({notes,manualFields,purchaseType:customer.purchaseType}), productInterest:choiceText(customer.productInterest), legacy: isLegacyCustomer(customer), hasDeal: deals > 0 }, nextTask: task, stageEvents, tags: tags.get(customerId) ?? [], pendingMark: mark,
@@ -380,5 +389,5 @@ export async function inboxThread(user: Actor, input: unknown) {
     window: { status: chat.conversationWindowStatus, expiresAt: chat.conversationWindowExpiresAt, lastCustomerMessageAt: chat.lastCustomerMessageAt },
     sending: { revision,recipient:chat.recipient,configured: chat.configured, businessNumber:chat.businessNumber,provider:chat.provider, templates:chat.templates,
       businessKey:chat.businessKey,businessVersion:chat.businessVersion,alias:historyAlias || chat.alias,brand:archiveAccount?.brand || chat.brand,reason:chat.reason, optedOut: customer.whatsappOptInStatus === 'OPTED_OUT' },
-    ai: await sceneStates().then(scenes=>({configured:scenes.reply_draft,scenes})) };
+    ai: {configured:scenes.reply_draft,scenes} };
 }
