@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/client';
+import { pollInbox } from './poll-inbox';
 import { socialCategories, socialStates } from '@/lib/social-contract';
 import { Dialog } from '@/components/ui/dialog';
 import { formatDateTime } from './types';
@@ -218,20 +219,8 @@ export function MessageCenter(props: CenterProps) {
     } catch {}
     resize();
     window.addEventListener('resize', resize);
-    const timer = setInterval(() => {
-      tick(Date.now());
-      if (!document.hidden) changed();
-    }, 18000);
-    const visible = () => {
-      if (!document.hidden) changed();
-    };
-    document.addEventListener('visibilitychange', visible);
-    return () => {
-      window.removeEventListener('resize', resize);
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [storage, changed]);
+    return () => window.removeEventListener('resize', resize);
+  }, [storage]);
   useEffect(() => {
     const timer = setTimeout(() => submit(q.trim()), 260);
     return () => clearTimeout(timer);
@@ -244,13 +233,14 @@ export function MessageCenter(props: CenterProps) {
       setQueue(undefined);
     }
     lastFetch.current = filterString;
-    const load = async () => {
+    const load = async (signal: AbortSignal) => {
+      tick(Date.now());
       try {
         if (special) {
-          const data = await api<InboxList>('inbox/conversations', 'POST', raw);
+          const data = await api<InboxList>('inbox/conversations', 'POST', raw, signal);
           if (live) setQueue(data);
         } else {
-          const data = await api<Rooms>('inbox/rooms', 'POST', raw);
+          const data = await api<Rooms>('inbox/rooms', 'POST', raw, signal);
           if (live) setRooms(data);
         }
         if (!live) return;
@@ -270,7 +260,7 @@ export function MessageCenter(props: CenterProps) {
         });
       } catch (e) {
         if (!live) return;
-        fail(explain(e));
+        fail(signal.aborted ? '列表加载超时，将自动重试' : explain(e));
         if (e instanceof ApiError && [401, 403, 404].includes(e.status || 0)) {
           setQueue(undefined);
           setRooms(undefined);
@@ -279,9 +269,10 @@ export function MessageCenter(props: CenterProps) {
         if (live) wait(false);
       }
     };
-    void load();
+    const reader = pollInbox(load, 18000);
     return () => {
       live = false;
+      reader.stop();
     };
   }, [filterString, raw, revision, special]);
   const navigate = useCallback((patch: Record<string, string | undefined>, push = false, clearPage = false) => {

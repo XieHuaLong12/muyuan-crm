@@ -1,6 +1,7 @@
 import { db } from '@/lib/db';
 import { socialPending,socialListConditions } from './social-inbox-service';
-import { Actor } from '@/lib/auth';
+import { scope, type Actor } from '@/lib/auth';
+import { authorizedReplies } from './crm-queue-service';
 import { AD_LEAD_FRESH_HOURS, sources } from '@/lib/constants';
 import { ringFor, type RingMode } from '@/lib/lead-grade';
 import { getReminders } from './workflow-service';
@@ -27,6 +28,19 @@ export type NotificationItem = {
 const WINDOW_MS = 24 * 3600_000;
 const sourceLabel = (source: string) => sources[source as keyof typeof sources] ?? source;
 
+// 同一轮通知的两个角标共用当前用户的待回复快照。下次请求重新核对客户归属和渠道权限。
+async function workSummary(user: Actor, now: Date) {
+  const [settings, replies] = await Promise.all([
+    db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { adLeadFirstContactMinutes: true, timezone: true } }),
+    authorizedReplies(user, scope(user)),
+  ]);
+  const [focus, todayWork] = await Promise.all([
+    firstContactFocus(user, replies),
+    user.role === 'ADMIN' ? { today: 0, todayOverdue: 0 } : todayWorkCounts(user, now, { timezone: settings.timezone, replies }),
+  ]);
+  return { settings, focus, todayWork };
+}
+
 /**
  * One cheap feed the browser polls every ~20 seconds. Items carry stable ids so the client shows each
  * event once (in-page toast, sound, desktop notification), and counts drive the top-bar badges.
@@ -39,11 +53,10 @@ export async function notificationFeed(user: Actor) {
   const personal: Actor = { ...user, role: 'SALES' };
   const unread = inboxUnreadSnapshot(user);
   const {where:unreadSocial}=socialListConditions(user,{status:'UNREAD'});
-  const [settings, reminders, ownReminders, focus, assignments, poolRows, oldestPool, humanEvents, todayWork, unreadConversations, newMessages, autoAssigned, social] = await Promise.all([
-    db.setting.findUniqueOrThrow({ where: { id: 'system' }, select: { adLeadFirstContactMinutes: true } }),
+  const [{ settings, focus, todayWork }, reminders, ownReminders, assignments, poolRows, oldestPool, humanEvents, unreadConversations, newMessages, autoAssigned, social] = await Promise.all([
+    workSummary(user, now),
     getReminders(user),
     admin ? getReminders(personal) : Promise.resolve(null),
-    firstContactFocus(user),
     db.customerAssignment.findMany({
       where: { toOwnerId: user.id, actorId: { not: user.id }, assignedAt: { gte: since }, customer: { deletedAt: null, ownerId: user.id, pendingAssignment: false } },
       orderBy: { assignedAt: 'desc' }, take: 20,
@@ -54,8 +67,6 @@ export async function notificationFeed(user: Actor) {
     admin ? db.customer.findFirst({ where: { deletedAt: null, historyState:null, pendingAssignment: true, AND: [currentCustomers] }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }) : Promise.resolve(null),
     admin ? db.metaLeadEvent.findMany({ where: { status: 'FAILED', createdAt: { gte: since }, OR: [{ error: { contains: 'AMBIGUOUS' } }, { error: { contains: '缺少可确认' } }] },
       orderBy: { createdAt: 'desc' }, take: 10, select: { leadgenId: true, error: true, createdAt: true } }) : Promise.resolve([]),
-    // Salespeople see one number for today's work: the same count as the first tab of /sales.
-    admin ? Promise.resolve({ today: 0, todayOverdue: 0 }) : todayWorkCounts(user, now),
     // Match the visible inbox total without turning team messages into personal alerts.
     Promise.all([unread, db.socialThread.count({ where: unreadSocial })]).then(([rooms, count]) => rooms.total + count),
     unread.then(({ personal }) => ownMessages(user, since, personal)),

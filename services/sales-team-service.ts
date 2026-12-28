@@ -1,4 +1,5 @@
 import { authorizedReplies } from './crm-queue-service';
+import type { ReplySnapshot } from './crm-pending-reply-service';
 import { openInbound } from './bos-sales-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -101,9 +102,9 @@ export async function saveFirstContactPolicy(input:unknown,user:Actor){
     adLeadMinutes:z.coerce.number().int().min(1,'广告线索至少 1 分钟').max(1440,'广告线索最多 1440 分钟').optional()}).parse(input);
   return db.$transaction(tx=>tx.setting.update({where:{id:'system'},data:{...(v.hours?{firstContactHours:v.hours}:{}),...(v.adLeadMinutes?{adLeadFirstContactMinutes:v.adLeadMinutes}:{})}}));
 }
-export async function firstContactFocus(user:Actor){
+export async function firstContactFocus(user:Actor,snapshot?:ReplySnapshot){
   // The top-bar numbers count 新客户 only; 旧客户 are handled on their own page (lib/customer-group).
-  const replies = await authorizedReplies(user,scope(user));
+  const replies = snapshot ?? await authorizedReplies(user,scope(user));
   const where={...scope(user),id:{notIn:[...replies.keys()]},stage:{notIn:[...TERMINAL_STAGES]},historyState:null,replyItems:{none:openInbound},manualContactAt:null,firstContactDueAt:{not:null},firstContactAt:null,contactedAt:null,lastOutboundAt:null,lastFollowUpAt:null,AND:[currentCustomers]};
   const [pending,overdue,pool]=await Promise.all([db.customer.count({where}),db.customer.count({where:{...where,firstContactDueAt:{lt:new Date()}}}),
     user.role==='ADMIN'?db.customer.count({where:{deletedAt:null,pendingAssignment:true,AND:[currentCustomers]}}):Promise.resolve(0)]);
