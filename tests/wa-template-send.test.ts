@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { NextRequest } from 'next/server';
 import { GET, POST } from '../app/api/whatsapp/templates/route';
+import { WA02_IMAGE_URL, WA02_SENDER } from '../lib/wa02-image';
 import { token } from '../lib/auth';
 import { db } from '../lib/db';
 import { businessKey } from '../services/wa-business-service';
@@ -111,8 +112,9 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   const fb = randomUUID();
   const ig = randomUUID();
   const imageBuyer = randomUUID();
+  const originalBuyer = randomUUID();
   t.after(async () => {
-    await deleteTestCustomers({ where: { id: { in: [fb, ig, imageBuyer] } } });
+    await deleteTestCustomers({ where: { id: { in: [fb, ig, imageBuyer, originalBuyer] } } });
   });
   const profile = {
     language: 'en',
@@ -151,11 +153,20 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
         quantity: 90,
         ...contact(stem + '4'),
       },
+      {
+        ...profile,
+        id: originalBuyer,
+        name: 'Jamie Lee',
+        source: 'FACEBOOK',
+        purchaseType: 'WHOLESALE',
+        quantity: 50,
+        ...contact(stem + '5'),
+      },
     ],
   });
 
-  async function preview(customerId: string): Promise<Preview> {
-    const query = new URLSearchParams({ customerId, businessKey: key });
+  async function preview(customerId: string, selected = key): Promise<Preview> {
+    const query = new URLSearchParams({ customerId, businessKey: selected });
     const response = await GET(new NextRequest(endpoint + '?' + query));
     const result = await response.json();
     assert.equal(response.status, 200, result.error);
@@ -348,4 +359,39 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.equal(imageMessage.content, withImage.expectedText);
   assert.equal((await submit(withImage)).message.id, imageMessage.id);
   assert.equal(posts.length, 3, '重试图片模板不能重复提交');
+
+  // Switch only the sender. All provider I/O remains intercepted, including the final submission.
+  delete process.env.GUPSHUP_MATTRESS_TEMPLATE_IMAGE_URL;
+  process.env.GUPSHUP_SOURCE_NUMBER = WA02_SENDER.slice(1);
+  const originalKey = businessKey('gupshup', WA02_SENDER);
+  const original = await preview(originalBuyer, originalKey);
+  assert.deepEqual(original.templates.filter(t => t.imageUrl).map(t => [t.id, t.imageUrl]), [
+    ['image', WA02_IMAGE_URL],
+  ]);
+  assert.deepEqual(values(original, 'image'), ['Jamie', 'Australia', 'vacuum-packed mattresses', '50', 'Facebook']);
+  assert.deepEqual(values(original, 'image'), values(original, 'long'));
+  const direct = { ...payload(originalBuyer, original, 'image'), businessKey: originalKey };
+  assert.equal(posts.length, 3, '预览不会触发发送');
+  process.env.GUPSHUP_MATTRESS_TEMPLATE_IMAGE_URL = imageUrl;
+  await submit(direct, 409);
+  process.env.GUPSHUP_MATTRESS_TEMPLATE_IMAGE_URL = '';
+  process.env.GUPSHUP_SOURCE_NUMBER = business;
+  assert.equal((await preview(originalBuyer)).templates.find(t => t.id === 'image')?.imageUrl, null);
+  await submit(direct, 409);
+  assert.equal(posts.length, 3, '更换配图或业务号后拒绝旧预览');
+  process.env.GUPSHUP_SOURCE_NUMBER = WA02_SENDER;
+  const submitted = await submit({ ...direct, imageUrl: reviewSample.exampleMedia });
+  assert.equal(submitted.message.status, 'ENQUEUED');
+  assert.equal(posts[3].get('source'), WA02_SENDER.slice(1));
+  assert.equal(posts[3].get('destination'), stem.slice(1) + '5');
+  assert.deepEqual(JSON.parse(posts[3].get('message')!), { type: 'image', image: { link: WA02_IMAGE_URL } });
+  assert.deepEqual(JSON.parse(posts[3].get('template')!), {
+    id: 'image',
+    params: ['Jamie', 'Facebook', 'Australia', 'vacuum-packed mattresses', '50'],
+  });
+  assert.equal((await submit(direct)).message.id, submitted.message.id);
+  assert.equal(posts.length, 4);
+  const stored = await db.whatsAppMessage.findUniqueOrThrow({ where: { id: submitted.message.id } });
+  assert.equal(JSON.parse(stored.raw).template.imageUrl, WA02_IMAGE_URL);
+  assert.equal(stored.content, direct.expectedText);
 });

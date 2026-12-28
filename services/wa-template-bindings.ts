@@ -1,4 +1,5 @@
 import { buyerTypeOf, plainText } from '@/lib/lead-answers';
+import { WA02_IMAGE_URL, WA02_SENDER } from '@/lib/wa02-image';
 import { mattressKind } from '@/lib/wa-template';
 import { countryIn } from '@/lib/outreach';
 import { marketCode, type templateProfile } from './wa-template-profile';
@@ -51,11 +52,13 @@ export function providerValues(template: ApprovedTemplate, values: string[]) {
   return Array.from(template.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g), (match) => values[Number(match[1]) - 1]);
 }
 
-// Use an operator-configured, immutable public image only. Neither provider sample handles,
-// form answers, user-supplied links nor signed CRM attachment URLs are product assets.
-export function mattressImage() {
-  const value = process.env.GUPSHUP_MATTRESS_TEMPLATE_IMAGE_URL?.trim();
-  if (!value) return null;
+// Called for a verified IMAGE header only. Bind the confirmed public PNG to
+// its sender and name, never to the first available image or an approval handle.
+// An explicit operator override still takes precedence, failing closed if invalid.
+export function mattressImage(name: string, sender: string, value: string) {
+  if (mattressKind(name) !== 'business') return null;
+  const useOriginal = name === '02_pb_mattress_english' && sender === WA02_SENDER;
+  if (!value) return useOriginal ? WA02_IMAGE_URL : null;
   try {
     const url = new URL(value);
     if (
@@ -69,6 +72,7 @@ export function mattressImage() {
       /(?:\.local(?:host)?|\.internal|\.localhost|\.\d+)$/i.test(url.hostname)
     )
       return null;
+    if (url.href === WA02_IMAGE_URL && !useOriginal) return null;
     return url.href;
   } catch {
     return null;

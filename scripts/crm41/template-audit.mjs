@@ -1,8 +1,30 @@
 // 预先加载 review-fixtures，在关闭外发的本机验收站运行。浏览器只核对页面提交，不能证明平台受理。
 // QAREPORT=templates node --env-file=.env scripts/crm41/template-audit.mjs
+// 验收原图时另设 QA_WA02_PNG 为本仓库 .cache/ 内文件的绝对路径，并使用 node --import tsx。
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { PrismaClient } from '@prisma/client';
-import { base, closeBrowser, launch, out, pageOf } from './browser.mjs';
+import { base, closeBrowser, fs, launch, out, pageOf, path } from './browser.mjs';
+
+function offlineImage(file) {
+  if (!file) return null;
+  const cache = path.resolve('.cache') + path.sep;
+  assert(path.isAbsolute(file) && path.resolve(file).startsWith(cache) && /\.png$/i.test(file));
+  assert.equal(fs.realpathSync(file), path.resolve(file), '不接受软链接或缓存目录外的文件');
+  const stat = fs.statSync(file);
+  assert(stat.isFile() && stat.size === 2557165, '请选择 02 模板的原始 PNG 文件');
+  const bytes = fs.readFileSync(file);
+  assert.equal(
+    createHash('sha256').update(bytes).digest('hex'),
+    '2ae5b4f70fc159b918c257409ba80b33e8395b54c975fc7d208ad9c6da3cfa3c',
+    '文件与 Gupshup 02 模板的配图不一致',
+  );
+  const { WA02_IMAGE_URL } = createRequire(import.meta.url)('../../lib/wa02-image.ts');
+  assert.equal(new URL(WA02_IMAGE_URL).origin, 'https://fss.gupshup.io');
+  return { url: WA02_IMAGE_URL, bytes };
+}
+const original = offlineImage(process.env.QA_WA02_PNG);
 
 const db = new PrismaClient();
 async function fixture() {
@@ -26,7 +48,7 @@ const longText =
   "Hi {{1}}, Jason here from LVANJU Furniture 👋\n\nThanks for your {{5}} inquiry about {{2}} for {{3}}.\n\nFor your initial order of around {{4}} units, I've picked a few popular models. Can I send you some photos?";
 const shortText =
   "Hi {{1}}, I'm Jason from LVANJU, a mattress supplier in Foshan, China 👋\n\nThanks for filling out the form in our {{2}} ad!\n\nEven if you buy just one mattress, you can get our wholesale price.\n\nWhat size are you looking for?";
-const imageUrl =
+const testImage =
   'data:image/svg+xml;base64,' +
   Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="256" viewBox="0 0 600 256">' +
@@ -34,6 +56,7 @@ const imageUrl =
       '<rect x="158" y="41" width="284" height="68" rx="24" fill="#fff" stroke="#7477b2" stroke-width="3"/>' +
       '<text x="300" y="211" text-anchor="middle" fill="#434965" font-size="24" font-family="sans-serif">QA · 02 · 测试配图</text></svg>',
   ).toString('base64');
+const imageUrl = original?.url ?? testImage;
 const business = { body: longText, variables: 5, language: 'en', category: 'MARKETING' };
 const templates = [
   { ...business, id: 'retail', name: 'pb_mattress_english_c', body: shortText, variables: 2 },
@@ -73,12 +96,16 @@ async function audit(browser, width, height, mobile) {
   const calls = [];
   const hold = Promise.withResolvers();
   let partial = false;
+  let broken = false;
+  let interceptedImages = 0;
   const atTemplates = (url) => url.origin === base && url.pathname === '/api/whatsapp/templates';
   const panel = p.locator('.mi-template');
   const preview = panel.locator('.mi-template-preview');
   const select = panel.locator('select[aria-label="选择审核模板"]');
   const quantity = panel.locator('input[aria-label="首单数量"]');
   const send = panel.locator('.mi-primary');
+  const picture = panel.locator('img');
+  const refresh = panel.getByRole('button', { name: '重新读取审核状态和客户资料' });
   const button = (label) => p.getByRole('button', { name: label, exact: true });
   const details = panel.locator('details');
   async function expand(open) {
@@ -107,6 +134,14 @@ async function audit(browser, width, height, mobile) {
     await panel.locator('.mi-primary:enabled').waitFor();
   }
   try {
+    // Resolve only the exact production image URL from local bytes. Never contact the provider.
+    if (original) {
+      await p.route((url) => url.href === original.url, async (r) => {
+        if (r.request().method() !== 'GET' || r.request().resourceType() !== 'image') return r.abort();
+        interceptedImages++;
+        await r.fulfill({ contentType: 'image/png', body: original.bytes });
+      });
+    }
     await p.route(base + '/api/inbox/thread?*', async (r) => {
       if (r.request().method() !== 'GET') return r.abort();
       const json = await (await r.fetch({ maxRedirects: 0 })).json();
@@ -127,6 +162,13 @@ async function audit(browser, width, height, mobile) {
         const query = new URL(req.url()).searchParams;
         if (query.get('customerId') !== customer.id || query.get('conversationId') !== room.id)
           return r.abort();
+        if (broken) {
+          // A truncated PNG triggers a genuine browser decode failure, with no external request.
+          const unavailable = templates.map((t) =>
+            t.id === 'image' ? { ...t, imageUrl: 'data:image/png;base64,iVBORw0KGgo=' } : t,
+          );
+          return ok(r, { ...list, templates: unavailable, suggestion: { templateId: 'image' } });
+        }
         if (partial) {
           const blank = fields.map((f) =>
             f.source === 'quantity' ? { ...f, value: '', note: '请核对首单总件数' } : f,
@@ -157,12 +199,33 @@ async function audit(browser, width, height, mobile) {
     ]);
     assert.equal(await panel.locator('img').count(), 0);
     await layout('01');
+    await select.selectOption('image');
+    await checkPreview(render(longText, values));
+    await picture.evaluate((img) => img.decode());
+    assert.equal(await picture.getAttribute('src'), imageUrl);
+    if (original) {
+      assert.ok(interceptedImages > 0, '必须离线拦截 02 模板原图');
+      assert.deepEqual(await picture.evaluate((img) => [img.naturalWidth, img.naturalHeight]), [1734, 907]);
+    }
+    assert.equal(await details.evaluate((el) => el.open), false);
+    await layout('02-auto');
+    broken = true;
+    await refresh.click();
+    await panel.getByText('配图无法预览', { exact: false }).waitFor();
+    assert.ok(await send.isDisabled(), '02 配图损坏时必须禁发');
+    await layout('02-unavailable');
+    await select.selectOption('text');
+    await checkPreview(render(longText, values));
+    assert.equal(await picture.count(), 0, '切回 01 后不携带配图');
+    assert.equal(await panel.getByText('配图无法预览', { exact: false }).count(), 0);
+    assert.equal(calls.length, 0);
+    broken = false;
     await select.selectOption('retail');
     await checkPreview(render(shortText, [name, 'Facebook']));
     assert.deepEqual(await preview.locator('mark').allTextContents(), [name, 'Facebook']);
     await layout('retail');
     partial = true;
-    await panel.getByRole('button', { name: '重新读取审核状态和客户资料' }).click();
+    await refresh.click();
     await quantity.waitFor();
     assert.equal(await quantity.inputValue(), '');
     assert.equal(
@@ -183,7 +246,6 @@ async function audit(browser, width, height, mobile) {
     await checkPreview(expected);
     await select.selectOption('image');
     await checkPreview(expected);
-    const picture = panel.locator('img');
     await picture.waitFor();
     await picture.evaluate((img) => img.decode());
     assert.equal(await picture.getAttribute('src'), imageUrl);
@@ -195,9 +257,19 @@ async function audit(browser, width, height, mobile) {
     await checkPreview(expected);
     assert.equal(calls.length, 0, '打开、切换和编辑模板均不得提交');
 
-    // 在第一份响应被拦截时双击。即使请求尚未完成，也应只提交一次且不弹出浏览器二次确认。
+    // On desktop and mobile re-read the original customer facts and submit without editing.
+    // At the intermediate width also exercise double-click protection with the corrected quantity.
+    const direct = width !== 1294;
+    if (direct) {
+      partial = false;
+      await refresh.click();
+      await panel.locator('.mi-template-preview').getByText('50', { exact: true }).waitFor();
+      await select.selectOption('image');
+      await checkPreview(render(longText, values));
+      assert.equal(await picture.getAttribute('src'), imageUrl);
+    }
     const submitted = p.waitForRequest((req) => atTemplates(new URL(req.url())) && req.method() === 'POST');
-    await Promise.all([submitted, send.dblclick()]);
+    await Promise.all([submitted, direct ? send.click() : send.dblclick()]);
     assert.ok(await send.isDisabled());
     hold.resolve();
     await panel.waitFor({ state: 'hidden' });
@@ -206,12 +278,13 @@ async function audit(browser, width, height, mobile) {
     assert.equal(calls[0].conversationId, room.id);
     assert.equal(calls[0].templateId, 'image');
     assert.equal(calls[0].previewKey, previews.image);
-    assert.deepEqual(calls[0].params, edited);
-    assert.equal(calls[0].expectedText, expected);
+    assert.deepEqual(calls[0].params, direct ? values : edited);
+    assert.equal(calls[0].expectedText, direct ? render(longText, values) : expected);
     assert.deepEqual(dialogs, []);
     assert.deepEqual(errors, []);
     assert.deepEqual(bad, []);
-    console.log(width + 'px 模板界面验收通过，拦截 1 次本地提交，未发送至平台。截图目录 ' + out);
+    const imageSource = original ? '离线原图' : '内嵌测试图';
+    console.log(width + 'px 模板界面验收通过，' + imageSource + '，拦截 1 次本地提交，未发送至平台。截图目录 ' + out);
   } catch (e) {
     await shot(width + '-template-error').catch(() => {});
     throw e;

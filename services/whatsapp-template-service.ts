@@ -24,6 +24,7 @@ export type ApprovedTemplate = { id: string; name: string; language: string; cat
 
 const providerTemplate = z.object({ id: z.string().min(1).max(100), elementName: z.string().max(200).default(''), languageCode: z.string().max(20).default(''),
   category: z.string().max(40).default(''), status: z.string().max(40).default(''), templateType: z.string().max(40).optional(), data: z.string().max(4096).default('') }).passthrough();
+const imageOverride = () => process.env.GUPSHUP_MATTRESS_TEMPLATE_IMAGE_URL?.trim() ?? '';
 const CACHE_MS = 5 * 60_000;
 let cache: { at: number; key: string; templates: ApprovedTemplate[] } | null = null;
 
@@ -34,7 +35,9 @@ export const renderTemplate = (body: string, params: string[]) => body.replace(/
 
 export async function approvedTemplates(force = false): Promise<ApprovedTemplate[]> {
   if (!templatesConfigured()) return [];
-  const appId = process.env.GUPSHUP_APP_ID!.trim(), apiKey = process.env.GUPSHUP_API_KEY!.trim(), key = identityKey(appId,apiKey,gupshupSource()||'',process.env.GUPSHUP_APP_NAME?.trim()||'',mattressImage() ?? '');
+  const appId = process.env.GUPSHUP_APP_ID!.trim(), apiKey = process.env.GUPSHUP_API_KEY!.trim();
+  const sender = gupshupSource()!, override = imageOverride();
+  const key = identityKey(appId, apiKey, sender, process.env.GUPSHUP_APP_NAME?.trim() || '', override);
   if (!force && cache && cache.key === key && Date.now() - cache.at < CACHE_MS) return cache.templates;
   let body: { status?: string; templates?: unknown[] };
   try {
@@ -53,7 +56,7 @@ export async function approvedTemplates(force = false): Promise<ApprovedTemplate
     if (mattressKind(item.name) && (!t.templateType || !mattressFields(item))) return [];
     if (type === 'TEXT') return [item];
     if (type !== 'IMAGE' || mattressKind(item.name) !== 'business') return [];
-    return [{ ...item, imageUrl: mattressImage() }];
+    return [{ ...item, imageUrl: mattressImage(item.name, sender, override) }];
   });
   cache = { at: Date.now(), key, templates };
   return templates;
@@ -294,7 +297,8 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   try{
     await checkPreview();
     const current=await accessible(v.customerId,user);
-    if((template.imageUrl && template.imageUrl !== mattressImage()) || current.whatsappOptInStatus==='OPTED_OUT'||current.whatsappOptOutAt||
+    if ((template.imageUrl && template.imageUrl !== mattressImage(template.name, connection.accountId, imageOverride())) ||
+      current.whatsappOptInStatus === 'OPTED_OUT' || current.whatsappOptOutAt ||
       await recipientNumber(current,provider,providerAccountId,v.conversationId)!==destination)
       throw new HttpError(409,'收件身份或许可已更改');
     await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,connection.version,connection);
