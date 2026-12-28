@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { WA02_IMAGE_URL, WA02_SENDER } from '../lib/wa02-image';
 import {
   businessFacts,
   initialUnits,
   mattressFields,
+  mattressImage,
   mattressSuggestion,
   providerValues,
 } from '../services/wa-template-bindings';
@@ -147,4 +149,18 @@ test('客户明确写出的工艺优先，普通产品不擅自加上压缩工�
   assert.equal(product('沙发'), 'sofas');
   assert.equal(product('mattresses only'), 'mattresses');
   assert.equal(product('mattresses and sofas'), '');
+});
+
+test('Gupshup 原图只绑定到 02 所属的业务号，保留有效的管理员配置', () => {
+  const name = '02_pb_mattress_english';
+  assert.equal(mattressImage(name, WA02_SENDER, ''), WA02_IMAGE_URL);
+  assert.equal(mattressImage(name, '+61491570006', ''), null);
+  assert.equal(mattressImage(name, '+61491570006', WA02_IMAGE_URL), null);
+  assert.equal(mattressImage('01_pb_mattress_english', WA02_SENDER, ''), null);
+  assert.equal(mattressImage('pb_mattress_english_c', WA02_SENDER, ''), null);
+  assert.equal(mattressImage('02_pb_sofa_english', WA02_SENDER, ''), null);
+  const override = 'https://cdn.example.test/mattress.jpg';
+  assert.equal(mattressImage(name, WA02_SENDER, override), override);
+  assert.equal(mattressImage(name, WA02_SENDER, 'invalid'), null);
+  assert.equal(mattressImage(name, WA02_SENDER, override + '?token=secret'), null);
 });
