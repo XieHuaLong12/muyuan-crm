@@ -1,4 +1,4 @@
-import { verifiedNativeId } from './wa-enqueue-identity';
+import { isNativeWaId, verifiedNativeId } from './wa-enqueue-identity';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { type Actor, requireAdmin, HttpError } from '@/lib/auth';
@@ -9,7 +9,7 @@ import { matchesReceipt, receiptDelayMs, type DeliveryMessage } from '@/lib/wa-d
 import { readableHistoryMessages } from './wa-metric-visibility';
 import { deliveryFields, deliveryForPage } from './wa-delivery-service';
 import { authorizeWaReceipt } from './wa-receipt-account';
-import { recordWhatsAppReceipt } from './whatsapp-webhook-service';
+import { applyWhatsAppStatus, recordWhatsAppReceipt } from './whatsapp-webhook-service';
 
 const query = z.string().trim().min(1).max(191);
 const period=7*86400_000;
@@ -93,7 +93,12 @@ async function evidence(m:Row){
     occurredAt:r.occurredAt,status:r.status,failureCode:r.failureCode,failureReason:null}))];
   const terminal=new Set([...events,...found].map(r=>r.status));
   const conflict=terminal.has('FAILED')&&['SENT','READ','DELIVERED'].some(s=>terminal.has(s));
-  return {events,source,app,appId,rawCount:savedEvents.length,receiptCount:found.length,
+  // Older delivered messages can have an unapplied read receipt. Allow only
+  // the stored, timestamped receipt with both exact IDs, never a raw guess.
+  const parkedRead=m.status==='DELIVERED' && m.waMessageId && isNativeWaId(m.waMessageId) ?
+    found.find(r=>r.status==='READ' && !r.appliedAt && r.occurredAt && r.occurredAt>=m.sentAt &&
+      r.gsId===m.providerMessageId && r.messageId===m.waMessageId) : undefined;
+  return {events,parkedRead,source,app,appId,rawCount:savedEvents.length,receiptCount:found.length,
     conflict,limited:raw.length>100||receipts.length>100};
 }
 
@@ -117,19 +122,26 @@ export async function deliveryReview(user:Actor,key?:string){
   });
   return {list,proof:proof?{rawCount:proof.rawCount,receiptCount:proof.receiptCount,limited:proof.limited,
     conflict:proof.conflict,canApply:!proof.conflict&&!proof.limited&&!!row&&
-    ['PENDING','ENQUEUED','UNKNOWN','FAILED'].includes(row.status)&&proof.events.some(e=>
-      row.status==='FAILED'?e.status==='FAILED'&&!!e.failureReason:['SENT','DELIVERED','READ','FAILED'].includes(e.status))}:null};
+    (!!proof.parkedRead || ['PENDING','ENQUEUED','UNKNOWN','FAILED'].includes(row.status)&&proof.events.some(e=>
+      row.status==='FAILED'?e.status==='FAILED'&&!!e.failureReason:['SENT','DELIVERED','READ','FAILED'].includes(e.status)))}:null};
 }
 
 export async function reconcileDelivery(user:Actor,id:unknown){
   requireAdmin(user);
   const key=query.parse(id);
   const row=await findRow(key);
-  if(!row||row.id!==key||!['PENDING','ENQUEUED','UNKNOWN','FAILED'].includes(row.status))
+  if(!row||row.id!==key||!['PENDING','ENQUEUED','UNKNOWN','FAILED','DELIVERED'].includes(row.status))
     throw new HttpError(409,'状态已变更，请刷新核对');
   const proof=await evidence(row);
   if(!proof||proof.conflict||proof.limited)throw new HttpError(409,'缺少可唯一确认的投递记录');
   await authorizeWaReceipt({provider:'gupshup',accountId:proof.source,app:proof.app,appId:proof.appId});
+  if(row.status==='DELIVERED'){
+    const r=proof.parkedRead;
+    if(!r || !r.gsId || !await applyWhatsAppStatus(r.messageId,'READ',r.gsId,
+      {provider:'gupshup',accountId:proof.source},{id:r.id,occurredAt:r.occurredAt,reviewMessageId:row.id}))
+      throw new HttpError(409,'未找到可核验的已读回执，请刷新核对');
+    return;
+  }
   // Recover the strongest evidence first, even if it was previously marked applied.
   const priority=['ENQUEUED','SENT','DELIVERED','READ','FAILED'];
   for(const event of proof.events.sort((a,b)=>priority.indexOf(b.status)-priority.indexOf(a.status))){

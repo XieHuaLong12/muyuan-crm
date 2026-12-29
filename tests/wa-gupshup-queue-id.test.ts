@@ -81,4 +81,19 @@ test('live enqueue leaves GSID available and historical admin reconciliation use
   assert.ok(reports.every(r=>r.appliedAt));
   assert.equal((await deliveryReview(admin,row.id)).proof?.canApply,false);
   await assert.rejects(reconcileDelivery(admin,row.id),/状态已变更/);
+
+  // A delivered row can advance only with an unapplied, timestamped READ on
+  // both matching keys. There is no manual override or second send.
+  Object.assign(m,{status:'DELIVERED',readAt:null});
+  assert.equal((await deliveryReview(admin,row.id)).proof?.canApply,false);
+  reports[3].appliedAt=null;
+  reports[3].gsId='other';
+  await assert.rejects(reconcileDelivery(admin,row.id),/已读回执/);
+  reports[3].gsId=gsId;
+  assert.equal((await deliveryReview(admin,row.id)).proof?.canApply,true);
+  await reconcileDelivery(admin,row.id);
+  assert.equal(m.status,'READ');
+  assert.equal(m.readAt,read.occurredAt);
+  assert.equal(m.deliveredAt,delivered.occurredAt);
+  assert.ok(reports[3].appliedAt);
 });
