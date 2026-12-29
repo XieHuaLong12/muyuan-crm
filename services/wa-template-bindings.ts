@@ -41,7 +41,7 @@ export function mattressFields(t: ApprovedTemplate): VariableSource[] | null {
     /\{\{5\}\} inquiry about \{\{2\}\} for \{\{3\}\}/i.test(body) &&
     /initial order of around \{\{4\}\} units\b/i.test(body)
   )
-    return ['firstName', 'market', 'productLine', 'quantity', 'platform'];
+    return ['firstName', 'productLine', 'market', 'quantity', 'platform'];
   return null;
 }
 

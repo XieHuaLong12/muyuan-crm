@@ -88,21 +88,21 @@ test('01 和 02 预览和发送均按变量编号取值，样例值不参与', (
     const inputs = fields.map((f) => f.value);
     assert.deepEqual(
       fields.map((f) => f.label),
-      ['客户名', '市场国家', '产品类型', '首单数量', '来源渠道'],
+      ['客户名', '产品类型', '市场国家', '首单数量', '来源渠道'],
     );
-    assert.deepEqual(inputs, ['Jordan', 'United Kingdom', 'memory foam mattresses', '50–200', 'Instagram']);
+    assert.deepEqual(inputs, ['Jordan', 'memory foam mattresses', 'United Kingdom', '50–200', 'Instagram']);
     assert.deepEqual(providerValues(t, inputs), inputs);
     assert.match(
       renderTemplate(t.body, inputs),
-      /Instagram inquiry about United Kingdom for memory foam mattresses\.\n\nFor your initial order of around 50–200 units/,
+      /Instagram inquiry about memory foam mattresses for United Kingdom\.\n\nFor your initial order of around 50–200 units/,
     );
   }
 });
 
 test('01 和 02 的发送数组按编号还原后，1–5 出现在首单数量位置，Facebook 出现在渠道位置', () => {
-  const inputs = ['Casey', 'Australia', 'memory foam / high-density foam mattresses', '1–5', 'Facebook'];
+  const inputs = ['Casey', 'memory foam / high-density foam mattresses', 'Australia', '1–5', 'Facebook'];
   const expected =
-    "Hi Casey, Jason here from LVANJU Furniture 👋\n\nThanks for your Facebook inquiry about Australia for memory foam / high-density foam mattresses.\n\nFor your initial order of around 1–5 units, I've picked a few popular models. Can I send you some photos?";
+    "Hi Casey, Jason here from LVANJU Furniture 👋\n\nThanks for your Facebook inquiry about memory foam / high-density foam mattresses for Australia.\n\nFor your initial order of around 1–5 units, I've picked a few popular models. Can I send you some photos?";
   for (const t of [text, image]) {
     const wire = providerValues(t, inputs);
     const received = t.body.replace(/\{\{(\d+)\}\}/g, (_, n) => wire[Number(n) - 1]);
