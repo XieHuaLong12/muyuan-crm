@@ -65,7 +65,7 @@ test('个人询盘即使未选款也能用零售话术，渠道跟随询盘，�
   assert.equal(mattressSuggestion(templates, { ...details, productLine: 'compressed sofas' }, ''), undefined);
 });
 
-test('01 和 02 按编号填相同字段，出网按正文出现顺序，样例值不参与', () => {
+test('01 和 02 预览和发送均按变量编号取值，样例值不参与', () => {
   const p = resolveTemplateProfile({ ...client, purchaseType: 'WHOLESALE' }, [], {
     eventKey: 'example',
     occurredAt: new Date(),
@@ -91,18 +91,30 @@ test('01 和 02 按编号填相同字段，出网按正文出现顺序，样例�
       ['客户名', '市场国家', '产品类型', '首单数量', '来源渠道'],
     );
     assert.deepEqual(inputs, ['Jordan', 'United Kingdom', 'memory foam mattresses', '50–200', 'Instagram']);
-    assert.deepEqual(providerValues(t, inputs), [
-      'Jordan',
-      'Instagram',
-      'United Kingdom',
-      'memory foam mattresses',
-      '50–200',
-    ]);
+    assert.deepEqual(providerValues(t, inputs), inputs);
     assert.match(
       renderTemplate(t.body, inputs),
       /Instagram inquiry about United Kingdom for memory foam mattresses\.\n\nFor your initial order of around 50–200 units/,
     );
   }
+});
+
+test('01 和 02 的发送数组按编号还原后，1–5 出现在首单数量位置，Facebook 出现在渠道位置', () => {
+  const inputs = ['Casey', 'Australia', 'memory foam / high-density foam mattresses', '1–5', 'Facebook'];
+  const expected =
+    "Hi Casey, Jason here from LVANJU Furniture 👋\n\nThanks for your Facebook inquiry about Australia for memory foam / high-density foam mattresses.\n\nFor your initial order of around 1–5 units, I've picked a few popular models. Can I send you some photos?";
+  for (const t of [text, image]) {
+    const wire = providerValues(t, inputs);
+    const received = t.body.replace(/\{\{(\d+)\}\}/g, (_, n) => wire[Number(n) - 1]);
+    assert.equal(received, expected);
+    assert.equal(received, renderTemplate(t.body, inputs));
+  }
+});
+
+test('个人版和其他模板保留原参数顺序', () => {
+  const inputs = ['Casey', 'Facebook'];
+  assert.deepEqual(providerValues(retail, inputs), inputs);
+  assert.deepEqual(providerValues({ ...retail, name: 'legacy', body: '{{2}} {{1}}' }, inputs), inputs);
 });
 
 test('仅绑定已确认的版本和正文，不把改版或陌生模板按相同序号填入', () => {

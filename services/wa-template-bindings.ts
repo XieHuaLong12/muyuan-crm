@@ -45,10 +45,10 @@ export function mattressFields(t: ApprovedTemplate): VariableSource[] | null {
   return null;
 }
 
-// Internal values and editable form inputs are indexed by placeholder number. Gupshup's
-// form API takes values in order of appearance. Keep unrelated legacy templates unchanged.
+// The 01/02 templates mention {{5}} before {{2}}, but Gupshup binds {{n}} to params[n - 1].
+// Keep the numbered CRM inputs intact. Preserve the legacy personal template binding.
 export function providerValues(template: ApprovedTemplate, values: string[]) {
-  if (!mattressFields(template)) return values;
+  if (mattressKind(template.name) !== 'personal' || !mattressFields(template)) return values;
   return Array.from(template.body.matchAll(/\{\{\s*(\d+)\s*\}\}/g), (match) => values[Number(match[1]) - 1]);
 }
 

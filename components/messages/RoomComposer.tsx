@@ -31,6 +31,7 @@ import { OutreachBar, OutreachProfile, useOutreach } from './OutreachPanel';
 import { TemplatePicker, waResult, type WaOutcome } from './TemplatePicker';
 import { submitSocial } from './SocialControls';
 import { requestId } from './types';
+import { waWindowOpen } from './wa-reply';
 
 const accept =
   'image/jpeg,image/png,image/webp,image/gif,video/mp4,audio/mpeg,audio/ogg,audio/mp4,audio/aac,audio/amr,application/pdf,text/plain,application/zip,.docx,.xlsx';
@@ -48,6 +49,7 @@ type Props = CenterProps & {
   retry?: { m: DisplayMessage; at: number };
   request?: { text: string; at: number };
   blocked: string;
+  canTemplate: boolean;
   customerId?: string | null;
 };
 export function RoomComposer({
@@ -61,6 +63,7 @@ export function RoomComposer({
   admin,
   timezone,
   blocked,
+  canTemplate,
   customerId,
   onSummary,
   onHealth,
@@ -166,7 +169,20 @@ export function RoomComposer({
     if (p.value.current.text.trim() && !confirm('当前输入框已有文字。替换后可还原这份原稿，确定继续？')) return;
     p.update({ ...p.value.current, kind: 'manual', text, original: p.value.current.text });
     composer.input.current?.focus();
+    return true;
   }
+  const fillReply = wa && !blocked && info && p.readyToSend && !busy && !p.stale && !p.conflict && !p.saveError
+    ? (body: string) => {
+        if (!waWindowOpen(wa)) {
+          fail('窗口已关闭，请选择已审核模板。');
+          return;
+        }
+        if (!body.trim() || !restore(body)) return;
+        onClose();
+        fail('');
+        tell('已填入普通回复，请核对后手动发送。');
+      }
+    : undefined;
   useEffect(() => {
     if (request) restore(request.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -273,6 +289,7 @@ export function RoomComposer({
         let based = info!.latest;
         for (const [i, id] of files.entries()) {
           if (!mounted.current) break;
+          if (!waWindowOpen(wa)) throw new Error('窗口已关闭，未提交的内容已保留，请选择已审核模板。');
           if (snapshot.edit !== p.edits.current) throw new Error('草稿已更新，请重新核对附件。');
           const key = JSON.stringify([wa.sending.businessKey, wa.activeRoom, based, i ? null : text, id]);
           const r = await api<WaOutcome>('whatsapp/send', 'POST', {
@@ -380,6 +397,8 @@ export function RoomComposer({
       {panel === 'templates' && wa && (
         <TemplatePicker
           thread={wa}
+          disabled={!canTemplate}
+          onUseDraft={fillReply}
           close={onClose}
           changed={(msg) => {
             tell(msg);
@@ -410,7 +429,8 @@ export function RoomComposer({
           <OutreachBar
             view={outreach}
             timezone={timezone}
-            canTemplate={wa.sending.templates}
+            canTemplate={canTemplate}
+            onUseDraft={fillReply}
             onUseTemplate={() => switchPanel('templates')}
           />
           {outreach ? (
@@ -440,7 +460,7 @@ export function RoomComposer({
           </header>
           {wa && (
             <>
-              <button onClick={() => switchPanel('templates')}>已审核模板</button>
+              <button disabled={!canTemplate || !!busy} onClick={() => switchPanel('templates')}>已审核模板</button>
               <button onClick={() => switchPanel('experiment')}>破冰实验与轮换</button>
               <button disabled={!wa.activeRoom || draft.attachments.length >= 6} onClick={() => file.current?.click()}>
                 <Paperclip size={15} />
@@ -620,10 +640,10 @@ export function RoomComposer({
             {audienceLabel[scope.audience]} · {saveLabel}
           </span>
           <span title={blocked || undefined}>
-            {blocked || (choosingText ? '选用或关闭建议后可发送' : direct ? '点击直接发送' : '手动核对后发送')}
+            {blocked || (choosingText ? '选用或关闭建议后可发送' : wa ? '窗口内推荐普通回复，可编辑后发送' : direct ? '点击直接发送' : '手动核对后发送')}
           </span>
         </div>
-        {wa?.sending.templates && wa.window.status !== 'OPEN' ? (
+        {wa && canTemplate && blocked ? (
           <button className="mi-primary" disabled={wa.sending.optedOut || !!busy} onClick={() => switchPanel('templates')}>
             选择模板
           </button>

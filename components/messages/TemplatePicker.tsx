@@ -8,6 +8,9 @@ import { templateHoles } from '@/lib/inbox-guard';
 import { FIRST_TOUCH_PRODUCT_LINES } from '@/lib/constants';
 import { type TemplateList, type Thread, requestId } from './types';
 import { explain } from './RoomTypes';
+import { TemplateFoldPreview } from './TemplateFoldPreview';
+import { marketingLineLimit } from './template-fold';
+import styles from './TemplateFoldPreview.module.css';
 
 export type WaOutcome = {
   message: { id: string; status: string; conversationId?: string | null };
@@ -29,10 +32,14 @@ export function TemplatePicker({
   thread: t,
   close,
   changed,
+  onUseDraft,
+  disabled = false,
 }: {
   thread: Thread;
   close: () => void;
   changed: (msg: string) => void;
+  onUseDraft?: (text: string) => void;
+  disabled?: boolean;
 }) {
   const { customer, sending, activeRoom } = t;
   const [data, setData] = useState<TemplateList>();
@@ -116,17 +123,21 @@ export function TemplatePicker({
   const missing = params.filter((v) => !v).length;
   const edited = params.filter((v, i) => v && v !== fields[i]?.value).length;
   const inputError = template ? mattressInputError(template.name, params) : '';
-  const ready =
+  const foldLimit = template && marketingLineLimit(template.category, template.imageUrl);
+  const previewValid =
     !inputError &&
-    valid &&
-    !busy &&
-    !stale &&
     !!template &&
     !!previewKey &&
     !!preview &&
     !templateHoles(preview) &&
     params.length === template.variables &&
-    !missing &&
+    !missing;
+  const ready =
+    previewValid &&
+    !disabled &&
+    valid &&
+    !busy &&
+    !stale &&
     template.imageUrl !== null &&
     (!template.imageUrl || imageState === 'loaded');
 
@@ -180,7 +191,7 @@ export function TemplatePicker({
             {sending.alias || '未选业务号'} → <strong>{customer.name}</strong> ·{' '}
             {data?.recipient || sending.recipient || '号码待核实'}
           </span>
-          {valid && !stale && (
+          {valid && !disabled && !stale && (
             <button
               type="button"
               aria-label="重新读取审核状态和客户资料"
@@ -192,6 +203,7 @@ export function TemplatePicker({
             </button>
           )}
         </div>
+        {valid && disabled && <p className="mi-alert">连接或发送权限暂不可用，请稍后核对。</p>}
         {!valid ? (
           <p className="mi-alert">
             {sending.optedOut ? '客户已退订' : sending.reason || '当前通道未接入审核模板，不能自动切换号码。'}
@@ -257,6 +269,9 @@ export function TemplatePicker({
                     );
                   })}
                 </div>
+                {previewValid && foldLimit && (
+                  <TemplateFoldPreview key={id} text={preview} limit={foldLimit} />
+                )}
                 {template.imageUrl === null && (
                   <p className="mi-alert">尚未配置正式配图，请联系管理员或选择文字版。</p>
                 )}
@@ -328,9 +343,22 @@ export function TemplatePicker({
                     </datalist>
                   </details>
                 )}
-                <div className="mi-template-actions">
-                  <small>{inputError || (missing ? '补齐资料后可发送' : '请核对收件人和预览内容')}</small>
-                  <button type="button" disabled={!ready} className="mi-primary" onClick={send}>
+                <div className={onUseDraft ? 'mi-template-actions ' + styles.actions : 'mi-template-actions'}>
+                  <small>{inputError || (missing ? '补齐资料后可发送' : onUseDraft ? '推荐普通回复，仅填入文字' : '请核对收件人和预览内容')}</small>
+                  {onUseDraft && (
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      className="mi-primary"
+                      title="只将文字填入回复框，不会发送或附带配图"
+                      onClick={() => {
+                        if (ready && !inFlight.current) onUseDraft(preview);
+                      }}
+                    >
+                      填入普通回复
+                    </button>
+                  )}
+                  <button type="button" disabled={!ready} className={onUseDraft ? undefined : 'mi-primary'} onClick={send}>
                     <Send size={15} />
                     {busy ? '正在提交…' : '发送模板'}
                   </button>

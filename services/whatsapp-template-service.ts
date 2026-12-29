@@ -251,7 +251,11 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,connection.version,connection);
   if (!template) throw new HttpError(404, '模板不存在或尚未审核通过');
   if (v.params.length !== template.variables) throw new HttpError(400, `这个模板需要填写 ${template.variables} 个变量`);
+  const numbered = mattressKind(template.name) === 'business';
+  const params = providerValues(template, v.params);
   const content = renderTemplate(template.body, v.params);
+  if (numbered && renderTemplate(template.body, params) !== content)
+    throw new HttpError(409, '模板发送参数与预览不一致，请重新核对');
   if(v.expectedText!==undefined&&content!==v.expectedText)throw new HttpError(409,'平台模板内容已变化，请重新预览');
   if(templateHoles(content))throw new HttpError(409,'模板仍有未填写的变量');
   const existing = await db.whatsAppMessage.findUnique({ where: { requestId: v.requestId } });
@@ -282,7 +286,10 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
   try {
     message = await bindSend(user,{ customerId: v.customerId, requestId: v.requestId, waId: destination, source: provider, providerAccountId,
       sourcePhone: canonicalPhone(source, undefined, true), destinationPhone: canonicalPhone(destination, undefined, true), direction: 'OUTBOUND', sender: source, sentById: user.id, content,
-      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: { id: template.id, name: template.name, language: template.language, imageUrl: template.imageUrl } }) },'manual',v.conversationId,v.templateId,v.basedOnMessageId,v.revision);
+      messageType: 'TEMPLATE', status: 'PENDING', sentAt: new Date(), raw: JSON.stringify({ template: {
+        id: template.id, name: template.name, language: template.language, imageUrl: template.imageUrl,
+        ...(numbered ? { parameterBinding: 'numbered-v2' } : {}),
+      } }) },'manual',v.conversationId,v.templateId,v.basedOnMessageId,v.revision);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       const duplicate = await db.whatsAppMessage.findUniqueOrThrow({ where: { requestId: v.requestId } });
@@ -313,7 +320,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
     const response = await fetch('https://api.gupshup.io/wa/api/v1/template/msg', { method: 'POST',redirect:'error',
       headers: { apikey: process.env.GUPSHUP_API_KEY!.trim(), 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': process.env.GUPSHUP_APP_NAME!.trim(),
-        template: JSON.stringify({ id: template.id, params: providerValues(template, v.params) }),
+        template: JSON.stringify({ id: template.id, params }),
         ...(template.imageUrl ? { message: JSON.stringify({ type: 'image', image: { link: template.imageUrl } }) } : {}) }),
       signal: AbortSignal.timeout(20_000) });
     const body = await response.json().catch(() => ({})) as { status?: string; messageId?: string };
