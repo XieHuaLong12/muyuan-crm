@@ -1,3 +1,4 @@
+import { verifiedNativeId } from './wa-enqueue-identity';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { type Actor, requireAdmin, HttpError } from '@/lib/auth';
@@ -62,6 +63,16 @@ async function evidence(m:Row){
   const source=gupshupSource(),app=process.env.GUPSHUP_APP_NAME?.trim(),appId=singleGupshupApp();
   if(m.source!=='gupshup'||!source||source!==m.providerAccountId||!m.providerMessageId||!app||!appId)return null;
   const ids=[...new Set([m.providerMessageId,m.waMessageId].filter((id):id is string=>!!id))];
+  const loadReceipts=()=>db.whatsAppStatusReceipt.findMany({where:{provider:'gupshup',accountId:source,
+    OR:[{messageId:{in:ids}},{gsId:{in:ids}}]},orderBy:{createdAt:'asc'},take:101});
+  let receipts=await loadReceipts();
+  const nativeId=verifiedNativeId(m,receipts);
+  if(nativeId){
+    ids.push(nativeId);
+    receipts=await loadReceipts();
+    if(verifiedNativeId(m,receipts)!==nativeId || await db.whatsAppMessage.findUnique({where:{waMessageId:nativeId},select:{id:true}}))
+      return null;
+  }
   const since=new Date(+m.sentAt-5*60_000), until=new Date(+m.sentAt+period);
   // The indexed job time range is bounded. Do not fetch unrelated messages into the UI.
   const raw=await db.$queryRaw<{detail:unknown}[]>(Prisma.sql`
@@ -69,14 +80,15 @@ async function evidence(m:Row){
     AND startedAt BETWEEN ${since} AND ${until} AND status IN ('OK','FAILED','PENDING')
     AND (${Prisma.join(ids.map(id=>Prisma.sql`LOCATE(${JSON.stringify(id)}, CAST(detail AS CHAR))>0`),' OR ')})
     ORDER BY startedAt ASC LIMIT 101`);
+  // Match verified reports in the review without changing the stored message.
+  // The transaction independently rechecks ownership and the entire proof.
+  const target=nativeId?{...m,waMessageId:nativeId}:m;
   const savedEvents=raw.slice(0,100).flatMap(({detail})=>{
     let data=detail;
     if(typeof data==='string'){try{data=JSON.parse(data)}catch{return []}}
-    return savedDeliveryFacts(data,m,app,appId);
+    return savedDeliveryFacts(data,target,app,appId);
   });
-  const receipts=await db.whatsAppStatusReceipt.findMany({where:{provider:'gupshup',accountId:source,
-    OR:[{messageId:{in:ids}},{gsId:{in:ids}}]},orderBy:{createdAt:'asc'},take:101});
-  const found=receipts.filter(r=>matchesReceipt(m,r));
+  const found=receipts.filter(r=>matchesReceipt(target,r));
   const events=[...savedEvents,...found.filter(r=>!r.appliedAt||['PENDING','ENQUEUED','UNKNOWN'].includes(m.status)).map(r=>({id:r.messageId,gsId:r.gsId??undefined,
     occurredAt:r.occurredAt,status:r.status,failureCode:r.failureCode,failureReason:null}))];
   const terminal=new Set([...events,...found].map(r=>r.status));

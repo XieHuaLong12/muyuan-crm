@@ -1,4 +1,5 @@
 'use client';
+import React from 'react';
 import { Check, CheckCheck, Clock3 } from 'lucide-react';
 import type { ChatMessage } from './types';
 const MEDIA_TYPES = new Set(['IMAGE', 'VIDEO', 'AUDIO', 'VOICE', 'DOCUMENT', 'FILE', 'STICKER']);
@@ -14,16 +15,30 @@ export function visibleText(message: ChatMessage) {
   return message.content;
 }
 
-export function Status({ status }: { status: string }) {
+const receiptLabels: Record<string, string> = { SENT: '已发送', DELIVERED: '已送达', READ: '已读' };
+
+export function Status({ status, failureReason }: { status: string; failureReason?: string | null }) {
   const s = status.toUpperCase();
-  if (s === 'PENDING') return <Clock3 size={14} className="bos-chat-tick" role="img" aria-label="发送中" />;
-  if (s === 'ENQUEUED') return <span className="bos-chat-tick">排队中 · 等待回执</span>;
-  if (s === 'SENT') return <Check size={15} className="bos-chat-tick" role="img" aria-label="已发送" />;
-  if (s === 'DELIVERED') return <CheckCheck size={15} className="bos-chat-tick" role="img" aria-label="已送达" />;
-  if (s === 'READ') return <CheckCheck size={15} className="bos-chat-tick is-read" role="img" aria-label="已读" />;
-  if (s === 'FAILED') return <span className="is-error">发送失败</span>;
-  if (s === 'UNKNOWN') return <span className="is-error">结果未知，请核对后再发</span>;
-  return null;
+  if (s === 'FAILED') {
+    const reason = failureReason?.split(' · ', 1)[0].trim();
+    return (
+      <span className="bos-chat-tick is-failed" style={{ maxWidth: '100%' }} role="status" title={failureReason || undefined}>
+        发送失败{reason && ' · ' + (reason.length > 32 ? reason.slice(0, 32) + '…' : reason)}
+      </span>
+    );
+  }
+  if (s === 'UNKNOWN')
+    return <span className="bos-chat-tick is-failed" role="status">结果未知，请核对后再发</span>;
+  const pending = s === 'PENDING' || s === 'ENQUEUED';
+  const label = pending ? '发送状态待确认' : receiptLabels[s];
+  if (!label) return null;
+  const Icon = pending ? Clock3 : s === 'SENT' ? Check : CheckCheck;
+  return (
+    <span className="mi-flex" role="img" title={label} aria-label={label}>
+      <Icon size={pending ? 14 : 15} className={s === 'READ' ? 'bos-chat-tick is-read' : 'bos-chat-tick'} aria-hidden />
+      {!pending && label}
+    </span>
+  );
 }
 
 export function Media({
