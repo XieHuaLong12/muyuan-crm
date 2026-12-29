@@ -5,6 +5,7 @@ const MEDIA_TYPES = new Set(['IMAGE', 'VIDEO', 'AUDIO', 'VOICE', 'DOCUMENT', 'FI
 
 /** Placeholder bodies such as "[IMAGE]" or the file name are not shown when the file itself is displayed; without a file they are all there is. */
 export function visibleText(message: ChatMessage) {
+  if (message.messageType === 'UNSUPPORTED') return '[消息正文不可用，请在 WhatsApp 查看]';
   const text = message.content.trim();
   if (!MEDIA_TYPES.has(message.messageType.toUpperCase()) || !(message.mediaHref || message.attachmentMetadata))
     return message.content;

@@ -12,7 +12,7 @@ export function hideClickId(value: Prisma.JsonValue | undefined) {
 }
 
 const string = (r:Record<string,unknown>,key:string,max=2000) => typeof r[key]==='string' ? (r[key] as string).slice(0,max) : null;
-export async function recordCtwaAttribution(tx:Prisma.TransactionClient,input:{provider:string;accountId:string;messageId:string;created?:boolean;
+export async function recordCtwaAttribution(tx:Prisma.TransactionClient,input:{provider:string;accountId:string;messageId:string;created?:boolean;historical?:boolean;
   customerId:string|null;phoneRaw:string;phoneE164:string|null;at:Date|null;referral:Record<string,unknown>;status:string}) {
   const r=input.referral, adId=string(r,'source_type')==='ad'?string(r,'source_id',191):null;
   const existing=await tx.customerLeadAttribution.findUnique({where:{leadKey:`ctwa:${identityKey(input.provider,input.accountId,input.messageId)}`}});
@@ -26,5 +26,5 @@ export async function recordCtwaAttribution(tx:Prisma.TransactionClient,input:{p
     phoneRaw:input.phoneRaw,phoneE164:input.phoneE164,platform:'META',accountId,
     adId,adName:dimension?.adName||null,campaignId:dimension?.campaignId||null,campaignName:dimension?.campaignName||null,
     adsetId:dimension?.adsetId||null,adsetName:dimension?.adsetName||null,creativeId:dimension?.creativeId||null,creativeName:dimension?.creativeName||null,
-    answers:{referral,ownerEvidence:dimension?'DIMENSION':accountId?'UNIQUE_AD_METRIC':'MISSING',dimensionSyncedAt:dimension?.syncedAt?.toISOString()||null,availability:dimension?'SNAPSHOT_FROM_SYNCED_META':'DATA_UNAVAILABLE'} as Prisma.InputJsonValue});
+    answers:{referral,ownerEvidence:dimension?'DIMENSION':accountId?'UNIQUE_AD_METRIC':'MISSING',dimensionSyncedAt:dimension?.syncedAt?.toISOString()||null,availability:dimension?'SNAPSHOT_FROM_SYNCED_META':'DATA_UNAVAILABLE'} as Prisma.InputJsonValue},[],input.historical);
 }

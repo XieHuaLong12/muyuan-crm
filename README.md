@@ -2,6 +2,8 @@
 
 > 当前 LVANJU BOS 使用 Next.js 15.5 / React 19 / Prisma 6.19 / MySQL。下面的 V1 SQLite 说明保留作历史参考，当前部署请以 [身份链实现与部署报告](docs/IDENTITY_CHAIN.md) 和 `.env.example` 为准。
 
+**WhatsApp 入站消息**　同一条暂不可用的来信收到正式正文后会原位补全。管理员可在接入诊断中[核对并恢复已存档的来信](docs/WA_INBOUND_RECOVERY.md)。
+
 **资料库** 在左侧「客户」下方。点开默认查看「资料文件」，可按图片或文件、语言和产品线筛选，也可切换到「产品库」「报价列表」。管理员负责上传和更新，销售在 WhatsApp 会话内点「资料库」，选择资料加入草稿，核对后再发送。
 
 **[木远 AI 智能工作助手 V1.3](docs/AI_ASSISTANT_V1_3.md)**　登录后用右下角绿色助手或 `/assistant` 查询客户、分析证据、制作画布与导出文件。业务修改与可逆操作都需预览并确认。默认关闭，启用前阅读 [模型及预算管理](docs/AI_MODEL_MANAGEMENT_V1.md)、[工具权限表](docs/AI_ASSISTANT_TOOLS.md) 和 [合并影响分析](docs/AI_ASSISTANT_IMPACT.md)。
