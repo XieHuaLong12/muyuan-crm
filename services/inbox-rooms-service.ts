@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { scope, type Actor, HttpError } from '@/lib/auth';
 import { messagePreview } from '@/lib/message-preview';
 import type { SocialThreadRow } from '@/lib/social-contract';
-import { rowId } from '@/lib/inbox-context';
+import { inboxSort, rowId } from '@/lib/inbox-context';
 import { inboxQuery } from './inbox-service';
 import { listSocialThreads, socialListConditions, socialHealth } from './social-inbox-service';
 import { pendingReplies } from './crm-pending-reply-service';
@@ -29,7 +29,7 @@ export const roomQuery = inboxQuery.extend({
   category: z.enum(['INQUIRY', 'COMPLAINT', 'SPAM', 'OTHER', 'UNSORTED']).optional(),
   highIntent: z.enum(['0', '1']).optional(),
   group: z.enum(['THREAD', 'POST']).default('THREAD'),
-  sort: z.enum(['LATEST', 'OLDEST', 'EXPIRING']).default('OLDEST'),
+  sort: inboxSort,
   waAfter: id,
   socialAfter: id,
   limit: z.coerce.number().int().min(1).max(60).default(30),

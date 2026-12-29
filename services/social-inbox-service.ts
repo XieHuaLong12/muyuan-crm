@@ -1,6 +1,7 @@
 import { visibleInquiryOwners } from './crm-touch-service';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { inboxSort } from '@/lib/inbox-context';
 import type {
   SocialCategory,
   SocialCommentGroup,
@@ -57,7 +58,7 @@ const filters = page.extend({
     .transform((v) => (v ? v.split(',') : []))
     .pipe(z.array(z.enum(['A', 'B', 'C', 'D', 'none'])).max(5)),
   follow: z.enum(['0', '1']).optional(),
-  sort: z.enum(['OLDEST', 'LATEST', 'EXPIRING']).default('OLDEST'),
+  sort: inboxSort,
   group: z.enum(['POST', 'THREAD']).optional(),
 });
 const visibleFields = {

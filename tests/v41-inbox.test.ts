@@ -138,6 +138,8 @@ test('X05 X09–11 X22 X26 · 跨平台会话、权限、缓存与迟到结果',
     other = second.latest!;
   await t.test('X05 X22 · 两个业务号、四个社交账号，消息按会话，人数按档案去重，翻页无漏项', async () => {
     const list = await unifiedRooms(admin, { q: customer.companyName });
+    const times = list.items.map((room) => Date.parse(room.lastAt));
+    assert.deepEqual(times, [...times].sort((a, b) => b - a), '会话默认按最近消息排序');
     assert.equal(list.counts.customers, 1);
     assert.equal(list.counts.total, 4);
     assert.equal(list.counts.pendingDm, 3);
