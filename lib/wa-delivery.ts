@@ -71,9 +71,9 @@ export function describeDelivery(m:DeliveryMessage, receipts:ReceiptFact[], deta
   const advice=failed?known?.[1]||'请管理员用消息编号核对平台回执，避免重复发送。'
     :overdue||status==='UNKNOWN'?'尚未确认发送结果。请先核对回执，避免重复发送。':null;
   return {status,label:overdue?'回执超时，结果待核对':Object.hasOwn(labels,status)?labels[status]:'状态待核对',
-    submittedAt:m.sentAt.toISOString(),sentAt:actual('SENT'),
-    deliveredAt:actual('DELIVERED')??(status==='DELIVERED'?m.deliveredAt?.toISOString()??null:null),
-    readAt:actual('READ')??m.readAt?.toISOString()??null,
+    submittedAt:m.sentAt.toISOString(),sentAt:['SENT','DELIVERED','READ','FAILED'].includes(status)?actual('SENT'):null,
+    deliveredAt:['DELIVERED','READ'].includes(status)?actual('DELIVERED')??(status==='DELIVERED'?m.deliveredAt?.toISOString()??null:null):null,
+    readAt:status==='READ'?actual('READ')??m.readAt?.toISOString()??null:null,
     failedAt:failed?(actual('FAILED')??m.failedAt?.toISOString()??null):null,
     lastReceiptAt:rows[0]?.createdAt.toISOString()??null,overdue,providerMessageId:m.providerMessageId,
     waMessageId:m.source==='gupshup'&&m.waMessageId===m.providerMessageId?null:m.waMessageId,

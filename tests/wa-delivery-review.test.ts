@@ -56,3 +56,13 @@ test('投递数据按页读取且不透出账号、原始回调和其他客户�
   assert.match(data.get('internal')!.failureReason!,/Template mismatch/);
   assert.doesNotMatch(JSON.stringify([...data.values()]),/sensitive|GSID|19195550102/);
 });
+test('冲突或历史误标的回执不能给失败、排队消息补上送达或已读时间',()=>{
+  const old=['READ','DELIVERED'].map(status=>({receiptKey:status,status,provider:'gupshup',accountId:source,
+    messageId:'GSID',gsId:'GSID',failureCode:null,occurredAt:m.sentAt,createdAt:m.sentAt,appliedAt:m.sentAt}));
+  for(const status of ['ENQUEUED','FAILED']){
+    const d=describeDelivery({...m,status,deliveredAt:m.sentAt,readAt:m.sentAt},old);
+    assert.equal(d.readAt,null);
+    assert.equal(d.deliveredAt,null);
+  }
+  assert.equal(describeDelivery({...m,status:'READ'},old).deliveredAt,m.sentAt.toISOString());
+});

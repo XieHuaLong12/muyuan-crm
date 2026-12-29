@@ -77,7 +77,7 @@ async function evidence(m:Row){
   const receipts=await db.whatsAppStatusReceipt.findMany({where:{provider:'gupshup',accountId:source,
     OR:[{messageId:{in:ids}},{gsId:{in:ids}}]},orderBy:{createdAt:'asc'},take:101});
   const found=receipts.filter(r=>matchesReceipt(m,r));
-  const events=[...savedEvents,...found.filter(r=>!r.appliedAt).map(r=>({id:r.messageId,gsId:r.gsId??undefined,
+  const events=[...savedEvents,...found.filter(r=>!r.appliedAt||['PENDING','ENQUEUED','UNKNOWN'].includes(m.status)).map(r=>({id:r.messageId,gsId:r.gsId??undefined,
     occurredAt:r.occurredAt,status:r.status,failureCode:r.failureCode,failureReason:null}))];
   const terminal=new Set([...events,...found].map(r=>r.status));
   const conflict=terminal.has('FAILED')&&['SENT','READ','DELIVERED'].some(s=>terminal.has(s));
@@ -118,8 +118,10 @@ export async function reconcileDelivery(user:Actor,id:unknown){
   const proof=await evidence(row);
   if(!proof||proof.conflict||proof.limited)throw new HttpError(409,'缺少可唯一确认的投递记录');
   await authorizeWaReceipt({provider:'gupshup',accountId:proof.source,app:proof.app,appId:proof.appId});
-  for(const event of proof.events){
+  // Recover the strongest evidence first, even if it was previously marked applied.
+  const priority=['ENQUEUED','SENT','DELIVERED','READ','FAILED'];
+  for(const event of proof.events.sort((a,b)=>priority.indexOf(b.status)-priority.indexOf(a.status))){
     if(row.status==='FAILED'&&event.status!=='FAILED')continue;
-    await recordWhatsAppReceipt({...event,provider:'gupshup',accountId:proof.source});
+    await recordWhatsAppReceipt({...event,provider:'gupshup',accountId:proof.source},row.id);
   }
 }

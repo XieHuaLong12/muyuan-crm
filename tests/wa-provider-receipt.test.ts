@@ -142,4 +142,16 @@ test('secret-authenticated internal failure reaches the inbox and binds only to 
   assert.equal(await apply(number),0);
   assert.equal(message.status,'READ');
   assert.equal(message.failedAt,null);
+  assert.equal(claims,1);
+  const recheck=(reviewMessageId:string)=>applyWhatsAppStatus(gsId,'FAILED',gsId,{provider:'gupshup',accountId:number},
+    {id:'failure',occurredAt:new Date(time),appliedAt:new Date(time),reviewMessageId});
+  message.status='ENQUEUED';
+  assert.equal(await recheck('other'),0);
+  assert.equal(await recheck('local'),1);
+  assert.equal(message.status,'FAILED');
+  assert.equal(await recheck('local'),0);
+  assert.equal(claims,1);
+  assert.equal(await applyWhatsAppStatus(gsId,'READ',gsId,{provider:'gupshup',accountId:number},
+    {id:'late',occurredAt:new Date(time)}),0);
+  assert.equal(claims,1);
 });

@@ -235,7 +235,7 @@ async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
 }
 
 export async function applyWhatsAppStatus(id: string, status: string, gsId?: string,account?:{provider:string;accountId:string},
-  receipt?:{id:string;occurredAt:Date|null}) {
+  receipt?:{id:string;occurredAt:Date|null;appliedAt?:Date|null;reviewMessageId?:string}) {
   if(!account?.provider||!account.accountId)return 0;
   const predecessors = statusPredecessors(status);
   if (!predecessors.length) return 0;
@@ -258,7 +258,15 @@ export async function applyWhatsAppStatus(id: string, status: string, gsId?: str
     if (byProvider ? m.providerMessageId !== gsId || m.providerAccountId !== account.accountId :
       ![m.waMessageId, m.sourceMessageId, m.providerMessageId].includes(id)) return [];
     if (byProvider && gsId !== id && m.waMessageId && m.waMessageId !== m.providerMessageId && m.waMessageId !== id) return [];
-    if (receipt) {
+    const current=m.status.toUpperCase();
+    // Keep conflicting terminal evidence for investigation, never mark it as applied.
+    if ((status==='FAILED' && ['READ','DELIVERED'].includes(current)) ||
+        (current==='FAILED' && ['READ','DELIVERED','SENT'].includes(status))) return [];
+    if (receipt?.reviewMessageId && m.id!==receipt.reviewMessageId) return [];
+    if (receipt?.appliedAt) {
+      // A historical claim can be repaired only on the reviewed, still pending row.
+      if (!receipt.reviewMessageId || !['ENQUEUED','PENDING','UNKNOWN'].includes(current)) return [];
+    } else if (receipt) {
       // Claim only after a unique match, and commit together with the status.
       const claim = await tx.whatsAppStatusReceipt.updateMany({
         where:{id:receipt.id,appliedAt:null},data:{appliedAt:new Date()},
@@ -296,7 +304,7 @@ export async function applyWhatsAppStatus(id: string, status: string, gsId?: str
 }
 
 /** Persist before matching: callbacks may precede the send API response/database commit. */
-export async function recordWhatsAppReceipt(input:{id:string;gsId?:string;status:string;provider:string;accountId:string;occurredAt:Date|null;failureCode?:string|null;failureReason?:string|null}):Promise<number> {
+export async function recordWhatsAppReceipt(input:{id:string;gsId?:string;status:string;provider:string;accountId:string;occurredAt:Date|null;failureCode?:string|null;failureReason?:string|null}, reviewMessageId?:string):Promise<number> {
   if(!input.provider||!input.accountId||!input.id||!statusPredecessors(input.status).length)return 0;
   if(await db.inboxBusinessPolicy.findFirst({where:{provider:input.provider,accountId:input.accountId,mode:'REVOKED'},select:{key:true}}))return 0;
   const key=identityKey(input.provider,input.accountId,input.id,input.gsId||'',input.status,input.occurredAt?.toISOString()||'');
@@ -304,8 +312,8 @@ export async function recordWhatsAppReceipt(input:{id:string;gsId?:string;status
     messageId:input.id,gsId:input.gsId,status:input.status,occurredAt:input.occurredAt,failureCode:input.failureCode},
     update:input.status==='FAILED' && input.failureCode ? {failureCode:input.failureCode}:{}});
   if(input.status==='FAILED' && input.failureReason)await saveFailureDetail(receipt.receiptKey,input.failureCode,input.failureReason);
-  if(receipt.appliedAt)return 0;
-  return applyWhatsAppStatus(input.id,input.status,input.gsId,{provider:input.provider,accountId:input.accountId},receipt);
+  if(receipt.appliedAt&&!reviewMessageId)return 0;
+  return applyWhatsAppStatus(input.id,input.status,input.gsId,{provider:input.provider,accountId:input.accountId},{...receipt,reviewMessageId});
 }
 
 export async function replayWhatsAppReceipts(provider:string,accountId:string,messageId:string) {
