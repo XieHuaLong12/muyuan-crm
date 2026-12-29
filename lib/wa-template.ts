@@ -11,6 +11,10 @@ export function mattressInputError(name: string, params: string[]) {
   const source = params[kind === 'personal' ? 1 : 4];
   if (source && source !== 'Facebook' && source !== 'Instagram')
     return '来源渠道请选择 Facebook 或 Instagram';
+  // The same check runs in the preview and on the server, including older clients
+  // without preview keys. A product in {{3}} is an old country-first draft.
+  if (kind === 'business' && /\b(?:mattress(?:es)?|sofas?|couch(?:es)?|foam)\b|床垫|沙发/i.test(params[2] ?? ''))
+    return '市场国家中出现了产品名称，请核对产品类型和市场国家后重新预览';
   if (kind === 'business' && params[3]) {
     const match = /^([1-9]\d{0,5})(?:\s*[-–—~]\s*([1-9]\d{0,5})|\+)?$/.exec(params[3]);
     if (!match || (match[2] && Number(match[2]) <= Number(match[1])))
