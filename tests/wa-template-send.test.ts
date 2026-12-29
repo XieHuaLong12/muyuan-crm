@@ -13,6 +13,12 @@ import { deleteTestCustomers } from './identity-test-cleanup';
 const endpoint = 'https://crm.example.test/api/whatsapp/templates';
 const longText =
   "Hi {{1}}, Jason here from LVANJU Furniture. Thanks for your {{5}} inquiry about {{2}} for {{3}}. For your initial order of around {{4}} units, I've picked a few popular models. Can I send you some photos?";
+// Model positional substitution using only the form data captured at the HTTP boundary.
+function deliveredBody(post: URLSearchParams) {
+  const { params } = JSON.parse(post.get('template')!) as { params: string[] };
+  return longText.replace(/\{\{(\d+)\}\}/g, (_, n) => params[Number(n) - 1]);
+}
+
 const shortText = "Hi {{1}}, I'm Jason from LVANJU. Thanks for filling out the form in our {{2}} ad!";
 const approved = { templateType: 'TEXT', languageCode: 'en', category: 'MARKETING', status: 'APPROVED' };
 const imageUrl = 'https://cdn.example.test/approved/mattress-v1.jpg';
@@ -238,8 +244,8 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.equal(full.suggestion?.templateId, 'long');
   assert.deepEqual(values(full, 'long'), [
     'Taylor',
-    'Australia',
     'vacuum-packed mattresses',
+    'Australia',
     '30',
     'Facebook',
   ]);
@@ -256,8 +262,8 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   await submit(payload(fb, full, 'long'), 409);
   const updated = await preview(fb);
   await submit({ ...payload(fb, updated, 'long'), previewKey: undefined }, 409);
-  await submit(payload(fb, updated, 'long', ['Taylor', 'Australia', 'mattresses', '0', 'Facebook']), 400);
-  await submit(payload(fb, updated, 'long', ['Taylor', 'Australia', 'mattresses', '50', 'WhatsApp']), 400);
+  await submit(payload(fb, updated, 'long', ['Taylor', 'mattresses', 'Australia', '0', 'Facebook']), 400);
+  await submit(payload(fb, updated, 'long', ['Taylor', 'mattresses', 'Australia', '50', 'WhatsApp']), 400);
   assert.equal(values(updated, 'long')[3], '45');
   await db.customer.update({ where: { id: fb }, data: contact(stem + '3') });
   await submit(payload(fb, updated, 'long'), 409);
@@ -274,13 +280,16 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.equal(posts[0].get('source'), business.slice(1));
   assert.equal(posts[0].get('destination'), stem.slice(1) + '3');
   assert.equal(posts[0].has('message'), false, '01 文字模板不能附加图片');
-  // CRM 按变量编号存储，供应商按正文中的出现顺序取值（1、5、2、3、4）。
+  // {{5}} 在正文中排第二，实际发送时仍须使用第 5 个参数。
   assert.deepEqual(JSON.parse(posts[0].get('template')!), {
     id: 'long',
-    params: ['Taylor Lee', 'Facebook', 'Australia', 'vacuum-packed mattresses', '45'],
+    params: ['Taylor Lee', 'vacuum-packed mattresses', 'Australia', '45', 'Facebook'],
   });
   const message = await db.whatsAppMessage.findUniqueOrThrow({ where: { id: sent.message.id } });
   assert.equal(message.content, request.expectedText);
+  assert.equal(deliveredBody(posts[0]), message.content);
+  assert.match(message.content, /Facebook inquiry about vacuum-packed mattresses for Australia/);
+  assert.equal(JSON.parse(message.raw).template.parameterBinding, 'numbered-v2');
   assert.equal(message.sentById, sales.id);
   assert.equal(message.customerId, fb);
   assert.equal((await db.customer.findUniqueOrThrow({ where: { id: fb } })).firstContactAt, null);
@@ -323,8 +332,8 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.notEqual(ready.previews.image, previous.previews.image);
   assert.deepEqual(values(ready, 'image'), [
     'Morgan',
-    'Australia',
     'vacuum-packed mattresses',
+    'Australia',
     '90',
     'Instagram',
   ]);
@@ -353,10 +362,13 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.deepEqual(JSON.parse(posts[2].get('message')!), { type: 'image', image: { link: imageUrl } });
   assert.deepEqual(JSON.parse(posts[2].get('template')!), {
     id: 'image',
-    params: ['Morgan', 'Instagram', 'Australia', 'vacuum-packed mattresses', '90'],
+    params: ['Morgan', 'vacuum-packed mattresses', 'Australia', '90', 'Instagram'],
   });
   const imageMessage = await db.whatsAppMessage.findUniqueOrThrow({ where: { id: imageResult.message.id } });
   assert.equal(imageMessage.content, withImage.expectedText);
+  assert.equal(deliveredBody(posts[2]), imageMessage.content);
+  assert.match(imageMessage.content, /Instagram inquiry about vacuum-packed mattresses for Australia/);
+  assert.equal(JSON.parse(imageMessage.raw).template.parameterBinding, 'numbered-v2');
   assert.equal((await submit(withImage)).message.id, imageMessage.id);
   assert.equal(posts.length, 3, '重试图片模板不能重复提交');
 
@@ -368,7 +380,7 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.deepEqual(original.templates.filter(t => t.imageUrl).map(t => [t.id, t.imageUrl]), [
     ['image', WA02_IMAGE_URL],
   ]);
-  assert.deepEqual(values(original, 'image'), ['Jamie', 'Australia', 'vacuum-packed mattresses', '50', 'Facebook']);
+  assert.deepEqual(values(original, 'image'), ['Jamie', 'vacuum-packed mattresses', 'Australia', '50', 'Facebook']);
   assert.deepEqual(values(original, 'image'), values(original, 'long'));
   const direct = { ...payload(originalBuyer, original, 'image'), businessKey: originalKey };
   assert.equal(posts.length, 3, '预览不会触发发送');
@@ -387,11 +399,13 @@ test('WhatsApp 模板接口按客户填充、区分批发和零售、过期校�
   assert.deepEqual(JSON.parse(posts[3].get('message')!), { type: 'image', image: { link: WA02_IMAGE_URL } });
   assert.deepEqual(JSON.parse(posts[3].get('template')!), {
     id: 'image',
-    params: ['Jamie', 'Facebook', 'Australia', 'vacuum-packed mattresses', '50'],
+    params: ['Jamie', 'vacuum-packed mattresses', 'Australia', '50', 'Facebook'],
   });
   assert.equal((await submit(direct)).message.id, submitted.message.id);
   assert.equal(posts.length, 4);
   const stored = await db.whatsAppMessage.findUniqueOrThrow({ where: { id: submitted.message.id } });
   assert.equal(JSON.parse(stored.raw).template.imageUrl, WA02_IMAGE_URL);
   assert.equal(stored.content, direct.expectedText);
+  assert.equal(deliveredBody(posts[3]), stored.content);
+  assert.equal(JSON.parse(stored.raw).template.parameterBinding, 'numbered-v2');
 });

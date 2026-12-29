@@ -29,7 +29,7 @@ const dateTime = (iso: string, timezone: string) => new Intl.DateTimeFormat('zh-
 /** 旧客户 (lib/customer-group.ts) chat as usual; the tag says why no script is offered for them. */
 export const LegacyTag = () => <span className="bos-chat-tag is-muted" title="2026 年 10 月 1 日前询盘，不参与话术测试">旧客户</span>;
 
-export function OutreachBar({ view, timezone, canTemplate, onUseTemplate }: { view?: OutreachView; timezone: string; canTemplate: boolean; onUseTemplate: () => void }) {
+export function OutreachBar({ view, timezone, canTemplate, onUseTemplate, onUseDraft }: { view?: OutreachView; timezone: string; canTemplate: boolean; onUseTemplate: () => void; onUseDraft?: (text: string) => void }) {
   const [copied, setCopied] = useState(false);
   if (view?.legacy && view.state !== 'STOPPED') return <div className="bos-chat-notice bos-outreach-bar"><MessageSquareQuote size={16} aria-hidden="true" /><span><strong>旧客户（2026 年 10 月 1 日前询盘）不参与话术测试。</strong>系统不分配话术，发出的消息也不计入话术效果，可以照常沟通。</span></div>;
   if (!view || (!view.next && view.state !== 'STOPPED')) return null;
@@ -50,7 +50,8 @@ export function OutreachBar({ view, timezone, canTemplate, onUseTemplate }: { vi
     {view.noScript === 'NO_LANGUAGE' && <p className="bos-outreach-missing">这位客户按{view.language.basis}用{view.language.label}，话术库里还没有{view.language.label}或英语的 {view.nextLabel} 话术。添加后打开聊天就会自动分配；语言不对的话，在客户档案里填写客户语言。<Link href="/outreach/library">去话术库</Link></p>}
     {view.noScript === 'LIBRARY_EMPTY' && <p className="bos-outreach-missing">话术库里还没有「测试中」或「胜出」的 {view.nextLabel} 话术。添加后，还没发过消息的客户打开聊天就会自动分配。<Link href="/outreach/library">去话术库</Link></p>}
     <div className="bos-outreach-bar-actions">
-      {view.script?.templateName && canTemplate && <button type="button" className="is-primary" onClick={onUseTemplate}><LayoutTemplate size={14} aria-hidden="true" />用这条模板发送</button>}
+      {view.script?.rendered && onUseDraft && <button type="button" className="is-primary" onClick={() => onUseDraft(view.script!.rendered)}>填入普通回复</button>}
+      {view.script?.templateName && canTemplate && <button type="button" className={onUseDraft ? undefined : 'is-primary'} onClick={onUseTemplate}><LayoutTemplate size={14} aria-hidden="true" />选择审核模板</button>}
       {view.script && <button type="button" onClick={copy}>{copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}{copied ? '已复制' : '复制话术（手机发送）'}</button>}
       {view.limits.waitUntil && <small className="is-warning">距上次主动触达不足 24 小时，{dateTime(view.limits.waitUntil, timezone)} 后可发模板</small>}
       {!view.limits.waitUntil && view.limits.templatesLeft === 0 && <small className="is-warning">已发 {view.limits.templateCap} 条模板未获回复，后续请用手机跟进</small>}

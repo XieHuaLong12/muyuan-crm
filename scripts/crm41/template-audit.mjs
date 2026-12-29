@@ -66,8 +66,8 @@ const templates = [
 const field = (source, label, value, note) => ({ source, label, value, note, context: '' });
 const fields = [
   field('firstName', '客户名', name, '取自客户姓名'),
-  field('market', '市场国家', 'Australia', '来自客户国家'),
   field('productLine', '产品类型', 'vacuum-packed mattresses', '来自产品意向'),
+  field('market', '市场国家', 'Australia', '来自客户国家'),
   field('quantity', '首单数量', '50', '来自首单件数'),
   field('platform', '来源渠道', 'Facebook', '来自询盘平台'),
 ];
@@ -103,7 +103,7 @@ async function audit(browser, width, height, mobile) {
   const preview = panel.locator('.mi-template-preview');
   const select = panel.locator('select[aria-label="选择审核模板"]');
   const quantity = panel.locator('input[aria-label="首单数量"]');
-  const send = panel.locator('.mi-primary');
+  const send = panel.getByRole('button', { name: /发送模板|正在提交/ });
   const picture = panel.locator('img');
   const refresh = panel.getByRole('button', { name: '重新读取审核状态和客户资料' });
   const button = (label) => p.getByRole('button', { name: label, exact: true });
@@ -193,11 +193,15 @@ async function audit(browser, width, height, mobile) {
     assert.deepEqual(await preview.locator('mark').allTextContents(), [
       name,
       'Facebook',
+      values[1],
       'Australia',
-      values[2],
       '50',
     ]);
     assert.equal(await panel.locator('img').count(), 0);
+    const folded = panel.getByRole('region', { name: '手机折叠预览' });
+    await folded.getByText('手机预览 · 约显示前 4 行', { exact: false }).waitFor();
+    await folded.getByRole('button', { name: '阅读更多' }).click();
+    await folded.getByRole('button', { name: '收起正文' }).click();
     await layout('01');
     await select.selectOption('image');
     await checkPreview(render(longText, values));
@@ -208,6 +212,7 @@ async function audit(browser, width, height, mobile) {
       assert.deepEqual(await picture.evaluate((img) => [img.naturalWidth, img.naturalHeight]), [1734, 907]);
     }
     assert.equal(await details.evaluate((el) => el.open), false);
+    await folded.getByText('手机预览 · 约显示前 3 行', { exact: false }).waitFor();
     await layout('02-auto');
     broken = true;
     await refresh.click();

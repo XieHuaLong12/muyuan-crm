@@ -37,6 +37,7 @@ import {
   type DisplayMessage,
 } from './RoomTypes';
 import { formatTime, formatDateTime, initial, windowLeft, type Thread } from './types';
+import { waReplyPolicy } from './wa-reply';
 import { usePrivateRoom } from './usePrivateRoom';
 
 async function loadThread(key: Selection, cursor?: string, signal?: AbortSignal): Promise<Channel> {
@@ -309,26 +310,22 @@ function RoomSurface(
   const permission = s?.capabilities[audience];
   const expiry = wa?.window.expiresAt || permission?.expiresAt || null;
   const left = windowLeft(expiry);
-  const blocked = props.offline
+  const reply = wa && waReplyPolicy(wa, props.offline);
+  const [, refreshWindow] = useState(0);
+  useEffect(() => {
+    if (!reply?.open || !expiry) return;
+    const timer = window.setTimeout(() => refreshWindow(n => n + 1), Math.max(0, Date.parse(expiry) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [reply?.open, expiry]);
+  const blocked = reply?.blocked ?? (props.offline
     ? '连接中断，需重新加载核对'
-    : wa
-      ? wa.sending.optedOut
-        ? '客户已明确退订'
-        : wa.sending.reason ||
-          (!wa.sending.configured
-            ? '当前业务号尚未连接'
-            : wa.window.status !== 'OPEN' || !left?.minutes
-              ? '窗口已关闭或尚未开启，仅可使用支持的审核模板'
-              : '')
-      : permission?.allowed
-        ? ''
-        : permission?.reason || '请先核对平台权限';
+    : permission?.allowed ? '' : permission?.reason || '请先核对平台权限');
   const status =
     comment && audience === 'PUBLIC'
       ? '公开可见'
-      : left?.minutes
-        ? '窗口剩余 ' + left.text
-        : expiry
+      : (reply?.open ?? !!left?.minutes)
+        ? '窗口剩余 ' + (left?.minutes ? left.text : '不足 1 分钟')
+        : expiry && (!wa || wa.window.status !== 'UNKNOWN')
           ? '窗口已关闭'
           : '暂无有效窗口';
   const profile = (
@@ -634,6 +631,7 @@ function RoomSurface(
           retry={retry}
           request={request}
           blocked={blocked}
+          canTemplate={!!reply?.canTemplate}
           container={container}
           onSummary={onSummary}
           onHealth={onHealth}

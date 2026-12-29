@@ -73,6 +73,7 @@ export default async function Page() {
           <footer>
             <Link href="/messages?platform=WHATSAPP">查看会话</Link>
             <Link href="/admin/integration-debug">投递诊断与接入链路检查</Link>
+            <Link href="/admin/integration-debug/templates" prefetch={false}>旧版模板变量核查</Link>
             <Link href="/communication/whatsapp-sync">历史同步</Link>
             <Link href="/settings/channels">渠道与账号</Link>
           </footer>
