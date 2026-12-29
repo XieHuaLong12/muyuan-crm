@@ -1,3 +1,4 @@
+import {adReferral,fillPending,fillPlaceholder,type Incoming} from './wa-content-recovery';
 import {applyWaChange,beforeWaOriginal,hasWaChange,isWaChange,isWaStop} from './wa-message-events';
 import { Prisma } from '@prisma/client';
 import {authorizeWaReceipt,gupshupAccount,WaAccountReview,type WaAccount,type WaArrival,type WaReviewCode} from './wa-receipt-account';
@@ -126,9 +127,6 @@ function parseTimestamp(value: string | undefined) {
   return Number.isFinite(seconds) && seconds > 0 && seconds < 8e12 ? new Date(seconds * 1000) : new Date();
 }
 
-type Incoming = { id: string; phone: string; name: string; content: string; messageType: string; sentAt: Date; raw: unknown;
-  providerOccurredAt?:Date|null; referral?:Record<string,unknown>|null; account:WaAccount; accountId:string; source: 'cloud_api' | 'gupshup'; direction?: 'INBOUND' | 'OUTBOUND'; sender?: string; mediaUrl?: string | null; mimeType?: string | null; fileName?: string | null };
-
 /** A new number writing to the business number: a new customer, owned by the lead assignment rules. Caller holds the identity lock. */
 export async function createInboundCustomer(tx: Prisma.TransactionClient, input: { phone: string; name: string; referral: boolean; at: Date }) {
   const assignment=await import('./lead-assignment-service');
@@ -148,12 +146,23 @@ export async function createInboundCustomer(tx: Prisma.TransactionClient, input:
   return c.id;
 }
 
+export function cloudIncoming(message:WebhookMessage,account:WaAccount,phone:string,name:string,outbound=false):Incoming{
+  const media=asObject(message[message.type||'']);
+  return {id:message.id!,phone,name,content:extractWhatsAppMessageText(message),
+    messageType:(message.type||'unknown').toUpperCase(),sentAt:parseTimestamp(message.timestamp),raw:message,
+    mimeType:typeof media?.mime_type==='string'?media.mime_type:null,
+    mediaUrl:typeof media?.url==='string'?media.url:null,
+    fileName:typeof asObject(message.document)?.filename==='string'?String(asObject(message.document)!.filename):null,
+    providerOccurredAt:providerTime(message.timestamp,true),referral:asObject(message.referral),
+    source:account.provider,accountId:account.accountId,account,direction:outbound?'OUTBOUND':'INBOUND',sender:message.from};
+}
+
 async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
   const waId=normalizeWhatsApp(original.phone);
   const validPhone=canonicalPhone(original.phone,undefined,true);
   const direction=original.direction||'INBOUND';
   if (direction === 'INBOUND') result.received++; else result.outboundEchoes++;
-  let delta:Pick<WhatsAppWebhookResult,'customerIds'|'matchedCustomers'|'duplicateMessages'|'ambiguous'|'createdCustomers'|'mediaMessageIds'|'messageCustomerIds'>={customerIds:[],matchedCustomers:0,duplicateMessages:0,ambiguous:0,createdCustomers:0,mediaMessageIds:[],messageCustomerIds:[]};
+  let delta:Pick<WhatsAppWebhookResult,'revisions'|'customerIds'|'matchedCustomers'|'duplicateMessages'|'ambiguous'|'createdCustomers'|'mediaMessageIds'|'messageCustomerIds'>={customerIds:[],matchedCustomers:0,duplicateMessages:0,ambiguous:0,createdCustomers:0,mediaMessageIds:[],messageCustomerIds:[]};
   await retryTransaction(()=>db.$transaction(async tx => {
     delta={customerIds:[],matchedCustomers:0,duplicateMessages:0,ambiguous:0,createdCustomers:0,mediaMessageIds:[],messageCustomerIds:[]};
     // One short database lock serializes identity resolution across app instances.
@@ -161,7 +170,15 @@ async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
     await tx.$queryRaw(Prisma.sql`SELECT id FROM Setting WHERE id = 'system' FOR UPDATE`);
     await authorizeWaReceipt(original.account,tx);
     const key=identityKey(original.source,original.accountId,waId,original.id);
-    if(await tx.whatsAppMessage.findUnique({where:{sourceKey:key}})){delta.duplicateMessages++;return;}
+    const saved=await tx.whatsAppMessage.findUnique({where:{sourceKey:key},select:{messageType:true}});
+    if(saved){
+      const restored=saved.messageType==='UNSUPPORTED' && await fillPlaceholder(tx,original);
+      if(!restored){delta.duplicateMessages++;return;}
+      delta.revisions=1;
+      delta.matchedCustomers++;
+      if(MEDIA_MESSAGE_TYPES.has(original.messageType))delta.mediaMessageIds.push(restored);
+      return;
+    }
     const input=await beforeWaOriginal(tx,original);
     if(!input){delta.duplicateMessages++;return;}
     const existing = await tx.whatsAppMessage.findUnique({ where: { waMessageId: input.id },include:{conversation:{include:{contact:true}}} });
@@ -171,13 +188,18 @@ async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
       delta.duplicateMessages++; return;
     }
     const duplicate=await tx.whatsAppUnmatchedMessage.findUnique({where:{sourceKey:key}});
-    if(duplicate){delta.duplicateMessages++;return;}
+    const ad=adReferral(input);
+    if(duplicate){
+      if(!await fillPending(tx,duplicate,input)){delta.duplicateMessages++;return;}
+      delta.revisions=1;
+      // A first contact can lack the referral until the body arrives. Only
+      // promote a pending, unambiguous number through the normal ad flow.
+      if(!ad || duplicate.reason!=='NO_MATCH' || existing) return;
+    }
     const conversationInput={provider:input.source,accountId:input.accountId,peerId:validPhone||waId||identityKey(input.phone),
       phone:input.phone,name:input.name,externalId:waId||identityKey(input.phone),sentAt:input.sentAt,direction,sourceMessageId:input.id};
     let linked=await ensureConversation(tx,conversationInput);
     const owner=await (await import('./lead-assignment-service')).intakeAdmin(tx);
-    const ad=direction==='INBOUND'&&input.referral?.source_type==='ad'&&typeof input.referral.source_id==='string'
-      &&/^[a-zA-Z0-9_.:-]{1,191}$/.test(input.referral.source_id)&&!!input.accountId&&input.accountId!=='primary';
     if(!linked.customerId&&linked.status==='UNMATCHED'&&validPhone&&ad){
       await createInboundCustomer(tx,{phone:input.phone,name:input.name,referral:!!input.referral,at:input.providerOccurredAt||input.sentAt});
       linked=await ensureConversation(tx,conversationInput);delta.createdCustomers++;
@@ -188,8 +210,13 @@ async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
     }
     if(ad&&input.referral)await recordCtwaAttribution(tx,{created:delta.createdCustomers>0,provider:input.source,accountId:input.accountId,messageId:input.id,
       customerId:linked.customerId,phoneRaw:input.phone,phoneE164:validPhone,at:input.providerOccurredAt||null,referral:input.referral,status:linked.status});
+    if(duplicate){
+      if(!linked.customerId)return;
+      await tx.whatsAppUnmatchedMessage.update({where:{id:duplicate.id},data:{status:'IMPORTED',
+        customerId:linked.customerId,canonicalConversationId:linked.conversation.id,reason:'MATCHED'}});
+    }
     if(linked.customerId&&input.source==='gupshup'&&await exactCrossSourceMessage(tx,{nativeId:input.id,accountPhone:input.accountId||'',peerPhone:input.phone,direction,source:'gupshup',customerId:linked.customerId})){
-      await tx.whatsAppUnmatchedMessage.create({data:{sourceKey:key,provider:'gupshup',providerAccountId:input.accountId,userId:owner.id,
+      if(!duplicate)await tx.whatsAppUnmatchedMessage.create({data:{sourceKey:key,provider:'gupshup',providerAccountId:input.accountId,userId:owner.id,
         accountPhone:input.accountId!,conversationId:waId,canonicalConversationId:linked.conversation.id,sourceMessageId:input.id,peerPhone:validPhone,
         direction:direction.toLowerCase(),sentAt:input.sentAt,content:input.content,attachments:JSON.stringify({raw:input.raw}),reason:'CROSS_SOURCE_DUPLICATE',status:'IMPORTED',customerId:linked.customerId}});
       if(direction==='INBOUND'&&input.providerOccurredAt)await tx.whatsAppConversation.updateMany({where:{id:linked.conversation.id,OR:[{lastCustomerMessageAt:null},{lastCustomerMessageAt:{lt:input.providerOccurredAt}}]},data:{lastCustomerMessageAt:input.providerOccurredAt}});
@@ -231,6 +258,7 @@ async function storeMessage(original: Incoming, result: WhatsAppWebhookResult) {
   // Wait for the locks instead of giving up after Prisma's default 5 s: recomputing a customer's follow-up holds their
   // record for seconds, and a message arriving meanwhile (a customer writing three lines in a row) was lost.
   },{maxWait:10_000,timeout:60_000}));
+  if(delta.revisions)result.revisions=(result.revisions||0)+delta.revisions;
   result.customerIds.push(...delta.customerIds);result.mediaMessageIds.push(...delta.mediaMessageIds);result.messageCustomerIds.push(...delta.messageCustomerIds);result.matchedCustomers+=delta.matchedCustomers;result.duplicateMessages+=delta.duplicateMessages;result.ambiguous+=delta.ambiguous;result.createdCustomers+=delta.createdCustomers;
 }
 
@@ -403,15 +431,8 @@ async function ingest(input:unknown,arrival?:WaArrival):Promise<WhatsAppWebhookR
         }
         if(!message.id||!phone)continue;
         const name=value.contacts?.find(c=>normalizeWhatsApp(c.wa_id)===normalizeWhatsApp(phone))?.profile?.name||'';
-        const media=asObject(message[message.type||'']);
         try{
-          await storeMessage({id:message.id,phone,name,content:extractWhatsAppMessageText(message),
-            messageType:(message.type||'unknown').toUpperCase(),sentAt:parseTimestamp(message.timestamp),raw:message,
-            mimeType:typeof media?.mime_type==='string'?media.mime_type:null,
-            mediaUrl:typeof media?.url==='string'?media.url:null,
-            fileName:typeof asObject(message.document)?.filename==='string'?String(asObject(message.document)!.filename):null,
-            providerOccurredAt:providerTime(message.timestamp,true),referral:asObject(message.referral),
-            source:provider,accountId,account,direction:outbound?'OUTBOUND':'INBOUND',sender:message.from},result);
+          await storeMessage(cloudIncoming(message,account,phone,name,outbound),result);
         }catch(error){failure(error);}
       }
     }

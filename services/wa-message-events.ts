@@ -59,7 +59,7 @@ export async function waRoomRevision(threadId: string | undefined | null, tx: Tx
   const marker = await tx.syncJob.findUnique({ where: { id: waRoomKey(threadId) }, select: { processed: true } });
   return marker?.processed || 0;
 }
-async function changed(tx: Tx, threadId: string) {
+export async function changed(tx: Tx, threadId: string) {
   const id = waRoomKey(threadId),
     completedAt = new Date();
   await tx.syncJob.upsert({
