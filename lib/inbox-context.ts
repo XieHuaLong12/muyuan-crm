@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const defaultInboxSort = 'LATEST';
+export const inboxSort = z.enum(['LATEST', 'OLDEST', 'EXPIRING']).default(defaultInboxSort);
 export const rowId = z.string().trim().min(1).max(191);
 export const signature = z.string().regex(/^[0-9a-f]{64}$/);
 export const messageScope = z.discriminatedUnion('platform', [

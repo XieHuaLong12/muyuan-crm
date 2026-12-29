@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/client';
+import { defaultInboxSort } from '@/lib/inbox-context';
 import { pollInbox } from './poll-inbox';
 import { socialCategories, socialStates } from '@/lib/social-contract';
 import { Dialog } from '@/components/ui/dialog';
@@ -717,7 +718,7 @@ export function MessageCenter(props: CenterProps) {
                     {admin && <option value="unmatched">未关联号码 {rooms?.unmatchedTotal || ''}</option>}
                   </select>
                   {!special && (
-                    <select aria-label="会话排序" value={f.sort || 'OLDEST'} onChange={(e) => change({ sort: e.target.value })}>
+                    <select aria-label="会话排序" value={f.sort || defaultInboxSort} onChange={(e) => change({ sort: e.target.value })}>
                       <option value="LATEST">最近消息</option>
                       <option value="OLDEST">等待最久</option>
                       <option value="EXPIRING">窗口将到期</option>
