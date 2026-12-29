@@ -1,3 +1,4 @@
+import { rejectedSend } from './wa-failure-service';
 import { mattressKind, mattressInputError } from '@/lib/wa-template';
 import { businessFacts, mattressFields, mattressImage, mattressSuggestion, providerValues } from './wa-template-bindings';
 import { templateProfile } from './wa-template-profile';
@@ -304,8 +305,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
     await checkTemplateAccount(v.customerId,v.conversationId,v.businessKey,connection.version,connection);
     if((v.revision??0)!==await waRoomRevision(message.conversationId))throw new HttpError(409,'消息已编辑或撤回');
   }catch{
-    const failed=await db.whatsAppMessage.update({where:{id:message.id},data:{status:'FAILED',failedAt:new Date()}});
-    return {message:failed,error:'客户资料、业务号或联系许可已变化，模板消息未提交。'};
+    return rejectedSend(message.id,'客户资料、业务号或联系许可已变化，模板消息未提交。');
   }
 
   let providerMessageId = '';
@@ -319,8 +319,7 @@ export async function sendTemplateMessage(input: unknown, user: Actor) {
     const body = await response.json().catch(() => ({})) as { status?: string; messageId?: string };
     const accepted = body.status === 'submitted' || (response.status === 202 && body.status === 'success');
     if (!response.ok || !accepted || typeof body.messageId !== 'string' || !body.messageId.trim()) {
-      return { message: await db.whatsAppMessage.update({ where: { id: message.id }, data: { status: 'FAILED' } }),
-        error: 'Gupshup 未接受此模板消息，请检查模板状态与变量。' };
+      return rejectedSend(message.id,'Gupshup 未接受此模板消息，请检查模板状态与变量。',body,response.status);
     }
     providerMessageId = body.messageId;
   } catch {

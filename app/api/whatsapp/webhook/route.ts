@@ -1,6 +1,6 @@
 import { ZodError } from 'zod';
 import { HttpError } from '@/lib/auth';
-import { normalizeProviderEnvelope } from '@/lib/gupshup';
+import { isUnlabelledGupshupFailure, normalizeProviderEnvelope, singleGupshupApp } from '@/lib/gupshup';
 import { createHmac } from 'node:crypto';
 import { safeEqual } from '@/lib/secret';
 import { after, NextRequest, NextResponse } from 'next/server';
@@ -46,10 +46,13 @@ export async function POST(req: NextRequest) {
 
   const leadgen = containsLeadgenEvent(payload);
   const pageCallback = leadgen || payload.object === 'page' || payload.object === 'instagram';
+  // An internal pre-Meta rejection has neither an app ID nor a Meta signature.
+  // This branch cannot carry incoming messages, successful statuses or echoes.
+  const internalFailure = !req.headers.has('x-hub-signature-256') && isUnlabelledGupshupFailure(payload);
   if (pageCallback) {
     const { verifyMetaSignature } = await import('@/services/meta-lead-service');
     if (!verifyMetaSignature(raw, req.headers.get('x-hub-signature-256')).ok) return empty(401);
-  } else if (payload.object === 'whatsapp_business_account' && typeof payload.gs_app_id !== 'string') {
+  } else if (!internalFailure && payload.object === 'whatsapp_business_account' && typeof payload.gs_app_id !== 'string') {
     const appSecret = process.env.META_APP_SECRET?.trim();
     const signature = req.headers.get('x-hub-signature-256');
     if (!appSecret || !signature) return empty(401);
@@ -62,8 +65,14 @@ export async function POST(req: NextRequest) {
     if (!safeEqual(supplied, secret)) return empty(401);
     const app = process.env.GUPSHUP_APP_NAME?.trim();
     if (!app) return empty(503);
+    if (internalFailure) {
+      const appId = singleGupshupApp();
+      if (!appId) return empty(400);
+      // Pin the verified receiving application before persisting for local replay.
+      payload = { ...payload, gs_app_id: appId, inferred_app_from_authenticated_endpoint: true };
+    }
     if (typeof payload.gs_app_id === 'string'
-      ? process.env.GUPSHUP_APP_ID && payload.gs_app_id !== process.env.GUPSHUP_APP_ID
+      ? process.env.GUPSHUP_APP_ID && payload.gs_app_id !== process.env.GUPSHUP_APP_ID.trim()
       : payload.app !== app) return empty(400);
   }
 

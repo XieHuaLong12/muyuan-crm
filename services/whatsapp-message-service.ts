@@ -1,3 +1,5 @@
+import { rejectedSend } from './wa-failure-service';
+import { deliveryFields, deliveryForPage } from './wa-delivery-service';
 import {isWithdrawnWa} from './wa-visibility';
 import {inaccessibleWaRows, readableHistoryMessages} from './wa-metric-visibility';
 import {waRoomRevision} from './wa-message-events';
@@ -77,7 +79,7 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
   };
   const cursor = before ? await db.whatsAppMessage.findFirst({ where: { customerId,...filter, id: before } }) : null;
   if (before && !cursor) throw new HttpError(400, '无效的聊天分页位置');
-  const messages = await db.whatsAppMessage.findMany({ where: { customerId,...filter }, select: messageSelect,
+  const messages = await db.whatsAppMessage.findMany({ where: { customerId,...filter }, select: {...messageSelect,...deliveryFields},
     orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], take: 51, ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}) });
   const primary = requested||archive||first?null:await db.whatsAppIntegration.findUnique({where:{id:'primary'},
     select:{status:true,phoneNumberId:true,encryptedAccessToken:true,tokenExpiresAt:true}});
@@ -89,15 +91,21 @@ export async function listWhatsAppMessages(customerId: string, user: Actor, befo
     :await customerServiceWindow(customerId,user,account);
   const blocked=room?.contact.phoneE164?await db.crmChannel.findFirst({where:{customerId,normalized:room.contact.phoneE164,OR:[{blocked:true},{valid:false},{available:false}]},select:{id:true}}):null;
   const reason=archive?'历史消息没有可核实的会话归属，仅供查看':blocked?'该号码已禁联或不可用':business?.reason||(!business?'请先选择已连接的业务号':'');
-  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:page.reverse().map(m=>isWithdrawnWa(m)
+  const diagnostics=await deliveryForPage(page,user.role==='ADMIN');
+  const display=page.map(({providerAccountId,providerMessageId,failedAt,deliveredAt,readAt,...m})=>{
+    // Do not forward internal routing identities through the legacy transcript endpoint.
+    void providerAccountId; void providerMessageId; void failedAt; void deliveredAt; void readAt;
+    return {...m,delivery:diagnostics.get(m.id)??null};
+  });
+  return {businessNumber:business?.display||'',recipient:room?.contact.phoneE164??null,messages:display.reverse().map(m=>isWithdrawnWa(m)
       ?{...m,content:'[消息已撤回]',messageType:'DELETED',mediaUrl:null,fileName:null,mimeType:null,attachmentMetadata:null}
-      :{...m,mediaUrl:messageMediaHref(m),attachmentMetadata:attachmentLabels(m.attachmentMetadata)}),nextCursor:hasMore?page[0].id:null,stage:customer.stage,
+      :{...m,mediaUrl:messageMediaHref(m),attachmentMetadata:attachmentLabels(m.attachmentMetadata)}),nextCursor:hasMore?display[0].id:null,stage:customer.stage,
     lastInboundAt:window.lastCustomerMessageAt,configured:!reason&&!!business?.canSend,businessKey:business?.key??null,
     businessVersion:business?.version??0,alias:business?.alias||'',brand:business?.brand||'',reason,
     templates:!!business?.templates&&!reason,...window};
 }
 
-export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: string) {
+export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: string):Promise<{message:import('@prisma/client').WhatsAppMessage;error?:string}> {
   const { customerId, content, requestId, mediaAssetId, original, conversationId, sendKind,businessKey:requestedKey,businessVersion,basedOnMessageId,revision } = sendMessageSchema.parse(input);
   const customer = await accessible(customerId, user);
   if(templateHoles(content))throw new HttpError(400,'还有未替换的变量，请核对后发送');
@@ -193,7 +201,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
     if((revision??0)!==await waRoomRevision(message.conversationId))throw new HttpError(409,'消息已编辑或撤回');
     if(transport==='META'&&!await db.whatsAppIntegration.findFirst({where:{phoneNumberId,status:'CONNECTED',updatedAt:integration?.updatedAt},select:{id:true}}))throw new HttpError(409,'业务号授权已变化，请重新核实');
   }catch{
-    return {message:await db.whatsAppMessage.update({where:{id:message.id},data:{status:'FAILED'}}),error:'授权或发件身份发生变化，没有提交消息'};
+    return rejectedSend(message.id,'授权或发件身份发生变化，没有提交消息');
   }
   let providerMessageId = '';
   try {
@@ -236,8 +244,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
       if (!response.ok || !providerMessageId) {
         const code = body.error?.code ? ` [${body.error.code}]` : '';
         const detail = 'Meta WhatsApp 未接受此消息，请核对权限、号码与会话窗口';
-        return { message: await db.whatsAppMessage.update({ where: { id: message.id }, data: { status: 'FAILED' } }),
-          error: `发送失败${code}：${detail}` };
+        return rejectedSend(message.id,`发送失败${code}：${detail}`,body,response.status);
       }
     } else {
       const response = await fetch('https://api.gupshup.io/wa/api/v1/msg', { method: 'POST',redirect:'error',
@@ -247,8 +254,7 @@ export async function sendWhatsAppMessage(input: unknown, user: Actor, origin?: 
         signal: AbortSignal.timeout(20_000) });
       const body = await response.json().catch(() => ({})) as { status?: string; messageId?: string };
       if (!response.ok || body.status !== 'submitted' || typeof body.messageId !== 'string' || !body.messageId) {
-        return { message: await db.whatsAppMessage.update({ where: { id: message.id }, data: { status: 'FAILED' } }),
-          error: 'Gupshup 未接受此消息，请检查账号、号码与会话窗口。' };
+        return rejectedSend(message.id,'Gupshup 未接受此消息，请检查账号、号码与会话窗口。',body,response.status);
       }
       providerMessageId = body.messageId;
     }

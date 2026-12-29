@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/dialog';
 import type { NoteRow, RoomSearch } from '@/lib/inbox-context';
 import { compareTerms } from '@/lib/inbox-guard';
 import { Media, Status, visibleText } from './ChatMedia';
+import { DeliveryNotice, DeliveryStatus } from './delivery-diagnostic';
 import { formatDateTime, formatDay, formatTime } from './types';
 import { explain, type DisplayMessage } from './RoomTypes';
 import type { PrivateController } from './usePrivateRoom';
@@ -201,13 +202,14 @@ export function MessageLog({
     if (log.current && sticky.current) log.current.scrollTop = log.current.scrollHeight;
   };
   const first = messages[0]?.id,
-    last = messages.at(-1)?.id;
+    last = messages.at(-1)?.id,
+    lastDelivery = messages.at(-1)?.wa?.delivery;
   useLayoutEffect(() => {
     if (delta.current && log.current) {
       log.current.scrollTop += log.current.scrollHeight - delta.current;
       delta.current = 0;
     } else bottom();
-  }, [first, last, p.info?.translations]);
+  }, [first, last, lastDelivery?.label, lastDelivery?.failureReason, p.info?.translations]);
   useEffect(() => {
     if (!focus?.id) return;
     const timer = setTimeout(() => {
@@ -277,6 +279,7 @@ export function MessageLog({
           const translated = p.info?.translations.find((t) => t.id === m.id);
           const body = m.wa ? visibleText(m.wa) : m.content;
           const incoming = m.direction === 'INBOUND';
+          const delivery = !m.deleted && m.direction === 'OUTBOUND' ? m.wa?.delivery : null;
           const day = formatDay(m.sentAt, zone);
           const media = m.social?.media;
           const hasText = !!body.trim() && !/^\[[^\]]*\]$/.test(body.trim());
@@ -289,10 +292,12 @@ export function MessageLog({
                 tabIndex={-1}
                 className={'mi-message' + (!incoming ? ' mi-out' : '') + (focus?.id === m.id ? ' mi-focused' : '')}
               >
-                <div className="mi-by">
+                <div className={delivery ? 'mi-by mi-wrap' : 'mi-by'}>
                   <strong>{incoming ? name : '我方'}</strong>
                   <time dateTime={m.sentAt}>{formatTime(m.sentAt, zone)}</time>
-                  {!incoming && <Status status={m.status} />}
+                  {delivery
+                    ? <DeliveryStatus data={delivery} id={m.id} zone={zone} />
+                    : !incoming && <Status status={m.status} />}
                 </div>
                 <div className="mi-bubble">
                   {m.deleted ? (
@@ -336,6 +341,7 @@ export function MessageLog({
                     </>
                   )}
                 </div>
+                {delivery && <DeliveryNotice data={delivery} />}
                 {!m.deleted && (
                   <div className="mi-message-actions">
                     {hasText &&
