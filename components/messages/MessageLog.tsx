@@ -8,7 +8,6 @@ import { Dialog } from '@/components/ui/dialog';
 import type { NoteRow, RoomSearch } from '@/lib/inbox-context';
 import { compareTerms } from '@/lib/inbox-guard';
 import { Media, Status, visibleText } from './ChatMedia';
-import { DeliveryNotice, DeliveryStatus } from './delivery-diagnostic';
 import { formatDateTime, formatDay, formatTime } from './types';
 import { explain, type DisplayMessage } from './RoomTypes';
 import type { PrivateController } from './usePrivateRoom';
@@ -209,7 +208,7 @@ export function MessageLog({
       log.current.scrollTop += log.current.scrollHeight - delta.current;
       delta.current = 0;
     } else bottom();
-  }, [first, last, lastDelivery?.label, lastDelivery?.failureReason, p.info?.translations]);
+  }, [first, last, lastDelivery?.status, lastDelivery?.failureReason, p.info?.translations]);
   useEffect(() => {
     if (!focus?.id) return;
     const timer = setTimeout(() => {
@@ -295,9 +294,9 @@ export function MessageLog({
                 <div className={delivery ? 'mi-by mi-wrap' : 'mi-by'}>
                   <strong>{incoming ? name : '我方'}</strong>
                   <time dateTime={m.sentAt}>{formatTime(m.sentAt, zone)}</time>
-                  {delivery
-                    ? <DeliveryStatus data={delivery} id={m.id} zone={zone} />
-                    : !incoming && <Status status={m.status} />}
+                  {!incoming && !m.deleted && (
+                    <Status status={delivery?.status ?? m.status} failureReason={delivery?.failureReason} />
+                  )}
                 </div>
                 <div className="mi-bubble">
                   {m.deleted ? (
@@ -341,7 +340,6 @@ export function MessageLog({
                     </>
                   )}
                 </div>
-                {delivery && <DeliveryNotice data={delivery} />}
                 {!m.deleted && (
                   <div className="mi-message-actions">
                     {hasText &&

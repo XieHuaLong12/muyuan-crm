@@ -17,16 +17,13 @@ export type WaOutcome = {
   error?: string;
 };
 export function waResult(result: WaOutcome) {
-  const messages: Record<string, string> = {
-    PENDING: '提交处理中，等待平台回执',
-    ENQUEUED: '平台已受理，等待发送回执',
-    SENT: '发送已确认',
-    DELIVERED: '已送达',
-    READ: '对方已读',
-    FAILED: '消息未被接受，请核对后再试',
-    UNKNOWN: '发送结果待核实，请勿重复提交',
-  };
-  return result.error || messages[result.message.status] || '平台状态尚待核对';
+  if (result.error) return result.error;
+  const status = result.message.status;
+  // 投递状态随消息刷新，避免发送区一直停留在提交时的状态。
+  if (['ENQUEUED', 'SENT', 'DELIVERED', 'READ'].includes(status)) return '';
+  if (status === 'FAILED') return '消息未被接受，请核对后再试';
+  if (status === 'PENDING' || status === 'UNKNOWN') return '发送结果待核实，请勿重复提交';
+  return '平台状态尚待核对';
 }
 export function TemplatePicker({
   thread: t,

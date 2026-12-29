@@ -1,3 +1,4 @@
+import { isNativeWaId, mayHaveQueueAlias, verifiedNativeId } from './wa-enqueue-identity';
 import {adReferral,fillPending,fillPlaceholder,type Incoming} from './wa-content-recovery';
 import {applyWaChange,beforeWaOriginal,hasWaChange,isWaChange,isWaStop} from './wa-message-events';
 import { Prisma } from '@prisma/client';
@@ -285,7 +286,19 @@ export async function applyWhatsAppStatus(id: string, status: string, gsId?: str
     // MySQL may compare case-insensitively. Match opaque IDs exactly in JS too.
     if (byProvider ? m.providerMessageId !== gsId || m.providerAccountId !== account.accountId :
       ![m.waMessageId, m.sourceMessageId, m.providerMessageId].includes(id)) return [];
-    if (byProvider && gsId !== id && m.waMessageId && m.waMessageId !== m.providerMessageId && m.waMessageId !== id) return [];
+    let replaceQueueAlias=false;
+    let verifiedDelivery:Date|null=null;
+    if (byProvider && gsId !== id && m.waMessageId && m.waMessageId !== m.providerMessageId && m.waMessageId !== id) {
+      if (!receipt || status==='ENQUEUED' || !isNativeWaId(id) || !mayHaveQueueAlias(m)) return [];
+      const proof=await tx.whatsAppStatusReceipt.findMany({where:{
+        provider:account.provider,accountId:account.accountId,OR:[{gsId},{messageId:{in:[gsId,m.waMessageId,id]}}],
+      },take:101});
+      if (verifiedNativeId(m,proof)!==id || !proof.some(r=>r.id===receipt.id && r.status===status && r.messageId===id && r.gsId===gsId)) return [];
+      if (await tx.whatsAppMessage.findUnique({where:{waMessageId:id},select:{id:true}})) return [];
+      verifiedDelivery=proof.find(r=>r.status==='DELIVERED' && r.messageId===id && r.gsId===gsId &&
+        r.accountId===account.accountId && r.provider===account.provider)?.occurredAt??null;
+      replaceQueueAlias=true;
+    }
     const current=m.status.toUpperCase();
     // Keep conflicting terminal evidence for investigation, never mark it as applied.
     if ((status==='FAILED' && ['READ','DELIVERED'].includes(current)) ||
@@ -301,10 +314,17 @@ export async function applyWhatsAppStatus(id: string, status: string, gsId?: str
       });
       if (!claim.count) return [];
     }
-    const bindNative = !!gsId && id !== gsId && (!m.waMessageId || m.waMessageId === m.providerMessageId) &&
-      (status !== 'ENQUEUED' || id.startsWith('wamid.') || !/^[\da-f-]{36}$/i.test(id));
-    if (!predecessors.includes(m.status.toUpperCase()) && !(bindNative && status === m.status)) return [];
+    const bindNative = !!gsId && id !== gsId && (replaceQueueAlias || !m.waMessageId || m.waMessageId === m.providerMessageId) &&
+      (status !== 'ENQUEUED' || isNativeWaId(id));
+    // A GSID-only confirmation may arrive before the enqueue mapping. Bind the
+    // WAMID for post-commit replay without regressing or re-settling the send.
+    const mappingOnly = status === 'ENQUEUED' && byProvider && bindNative && ['SENT','DELIVERED','READ'].includes(current);
+    if (!mappingOnly && !predecessors.includes(current) && !(bindNative && status === m.status)) return [];
     await lockCustomer(tx,m.customerId);
+    if (mappingOnly) {
+      await tx.whatsAppMessage.update({where:{id:m.id},data:{waMessageId:id}});
+      return [{customerId:m.customerId,settled:false,bindNative}];
+    }
     const failure=status==='FAILED'&&m.status!=='FAILED'&&m.confirmedAt;
     if(failure){
       // A provider reversal cannot silently erase a later, independent contact.
@@ -317,7 +337,7 @@ export async function applyWhatsAppStatus(id: string, status: string, gsId?: str
       ...(bindNative ? {waMessageId:id}:{}),
       ...(time && !m.failedAt && status === 'FAILED' ? {failedAt:time}:{}),
       ...(time && !m.readAt && status === 'READ' ? {readAt:time}:{}),
-      ...(time && !m.deliveredAt && (status === 'READ' || status === 'DELIVERED') ? {deliveredAt:time}:{}),
+      ...(time && !m.deliveredAt && (status === 'READ' || status === 'DELIVERED') ? {deliveredAt:verifiedDelivery??time}:{}),
     }});
     const settled=await settleConfirmed(tx,updated);
     return [{customerId:m.customerId,settled,bindNative}];
