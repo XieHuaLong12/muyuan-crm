@@ -1,3 +1,4 @@
+import { DeliveryReview } from './DeliveryReview';
 import Link from 'next/link';
 import { BOSShell } from '@/components/bos/BOSShell';
 import { Header,Card,Table,Badge,Input,Button,EmptyState } from '@/components/ui/bos';
@@ -13,5 +14,5 @@ export default async function Page({searchParams}:{searchParams:Promise<{q?:stri
     <Card><form className="bos-actions"><Input aria-label="号码、客户或消息 ID" name="q" defaultValue={q} required maxLength={191}/><Button type="submit">检查</Button></form>
       {result?<Table caption="链路验证结果" headings={['链路','结果']}>{result.checks.map(c=><tr key={c.name}><td>{c.name}</td><td><Badge tone={c.status==='PASS'?'green':'warning'}>{c.status}</Badge></td></tr>)}</Table>:<EmptyState title="等待查询" description="输入完整国际号码或已有记录编号。未获取的数据显示 NOT_FOUND。"/>}
       {result?.customerId&&<><p>窗口 {result.window?.conversationWindowStatus} · {result.window?.providerAccountId}</p><Link href={`/customers/${encodeURIComponent(result.customerId)}`}>打开客户会话 ↗</Link></>}
-    </Card>{result?.customerId&&<IdentityTimeline customerId={result.customerId} timezone={boot.settings.timezone}/>}</BOSShell>;
+    </Card><DeliveryReview user={user} q={q} timezone={boot.settings.timezone}/>{result?.customerId&&<IdentityTimeline customerId={result.customerId} timezone={boot.settings.timezone}/>}</BOSShell>;
 }
