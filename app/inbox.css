@@ -448,8 +448,7 @@
 .mi-thread-info time {
   flex: none;
 }
-.mi-thread-info .mi-account,
-.mi-thread-info .mi-tags {
+.mi-thread-info .mi-account {
   justify-content: flex-start;
 }
 .mi-account b {
@@ -462,6 +461,9 @@
   font-size: 13px;
 }
 .mi-inbox .mi-tags {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   gap: 4px;
   overflow: hidden;
   min-height: 20px;
@@ -469,6 +471,7 @@
   flex-wrap: nowrap;
 }
 .mi-tags em {
+  flex: none;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--mu-soft);
@@ -1925,6 +1928,7 @@
 .mi-thread-info > span:first-child .mi-account {
   max-width: 38%;
 }
+.mi-thread-info > .mi-thread-footer:has(> .mi-tags:empty:only-child),
 .mi-inbox .mi-tags:empty {
   display: none;
 }
@@ -1933,4 +1937,26 @@
 }
 .mi-translated p:is(:hover, :focus) > small {
   display: block;
+}
+
+.mi-tags em.bos-chat-grade {
+  font-weight: 650;
+}
+.mi-list-receipt {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--mu-subtle);
+}
+.mi-list-receipt .mi-flex {
+  gap: 3px;
+}
+.mi-list-receipt[data-status='READ'] {
+  color: #2b6cb0;
+}
+.mi-list-receipt[data-status='FAILED'] {
+  color: #a44b36;
+}
+.mi-list-receipt[data-status='UNKNOWN'] {
+  color: #865419;
 }

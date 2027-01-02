@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inboxDisplay } from '../components/messages/inbox-display';
+import { inboxDisplay, listReceipt } from '../components/messages/inbox-display';
 
 const main = { id: 'one', platform: 'WHATSAPP', name: '销售一部', display: '•••• 6695' };
 const other = { ...main, id: 'two', name: '销售二部', display: '•••• 1200' };
@@ -40,4 +40,18 @@ test('混合渠道保留图标和评论入口，同渠道多账号可区分', ()
   assert.deepEqual(view.label(room), { icon: true, text: '' });
   assert.deepEqual(inboxDisplay([main, other, ig]).label(room), { icon: true, text: '6695' });
   assert.equal(inboxDisplay([ig]).onlyWhatsApp, false);
+});
+
+test('回执只对应预览中的我方消息，不将入站已读或平台受理显示为送达', () => {
+  assert.equal(listReceipt(false, 'READ'), null);
+  assert.equal(listReceipt(false, 'DELIVERED'), null);
+  assert.equal(listReceipt(true, 'DELETED'), null);
+  assert.equal(listReceipt(true, 'RECEIVED'), null);
+  assert.equal(listReceipt(true, 'PENDING')?.label, '提交中');
+  assert.equal(listReceipt(true, 'ENQUEUED')?.label, '待回执');
+  assert.equal(listReceipt(true, 'sent')?.label, '已发送');
+  assert.equal(listReceipt(true, 'DELIVERED')?.label, '已送达');
+  assert.equal(listReceipt(true, 'READ')?.label, '已读');
+  assert.equal(listReceipt(true, 'FAILED')?.label, '发送失败');
+  assert.equal(listReceipt(true, 'UNKNOWN')?.label, '待核对');
 });
