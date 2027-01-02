@@ -9,6 +9,7 @@ export type CenterProps = { actorId: string; timezone: string; admin: boolean; i
 export type ChannelProps = CenterProps & {
   selection: Selection;
   businesses: Business[];
+  singleWa?: string;
   onOpen: (target: Selection) => void;
   onResolve: (requested: Selection, target: Selection) => void;
   onBack: () => void;

@@ -37,6 +37,7 @@ type PanelProps = {
   star?: boolean;
   onStar?: () => void;
   conversation?: string;
+  hideBusinessAccount?: boolean;
   initialTab?: '聊天' | '跟进' | '资料' | '概览' | '需求' | '记录';
   social?:boolean;
   onAsk?:(text:string)=>void;
@@ -75,6 +76,7 @@ export function CrmPanel({
   star,
   onStar,
   conversation,
+  hideBusinessAccount,
   initialTab,social,onAsk,headerActions,evaluation,followHistory,records,dangerous,onFollow,
 }: PanelProps) {
   const [ai, suggest] = useState<{ id: string; reason: string; confidence: number }[]>([]);
@@ -337,7 +339,7 @@ export function CrmPanel({
           (windowInfo.open?'当地工作时段':'下个工作时段 '+windowInfo.nextLocal):'时区待确认'}</small>
         {chat&&<Link href={'/customers/'+id}>完整档案 ↗</Link>}
       </div>
-      {chat&&!social&&<small>{actualRoom?actualRoom.phone+' · 我方 '+actualRoom.account:'尚未确定接收业务号'}</small>}
+      {chat&&!social&&<small>{actualRoom?actualRoom.phone+(hideBusinessAccount&&actualRoom.id===conversation?'':' · 我方 '+actualRoom.account):'尚未确定接收业务号'}</small>}
       {headerActions}
       <div className="v-tabs sales-profile-tabs" role="group" aria-label="档案页签">
         {tabs.map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>setTab(t)}>{t}</button>)}
