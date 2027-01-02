@@ -9,7 +9,7 @@ import { inboxQuery } from './inbox-service';
 import { listSocialThreads, socialListConditions, socialHealth } from './social-inbox-service';
 import { pendingReplies } from './crm-pending-reply-service';
 import { businessKey, waBusinesses, waProjection, maskAccount } from './wa-business-service';
-import { allowedUnmatched } from './wa-visibility';
+import { allowedUnmatched, isWithdrawnWa } from './wa-visibility';
 import { readableHistoryMessages } from './wa-metric-visibility';
 import { tagsOf } from './customer-tag-service';
 
@@ -408,6 +408,7 @@ export async function unifiedRooms(user: Actor, input: unknown) {
         tags: tags.get(c.id) || [],
         preview: (m.direction === 'OUTBOUND' ? '我方 · ' : '') + messagePreview(m),
         status: m.status,
+        outbound: m.direction === 'OUTBOUND' && !isWithdrawnWa(m),
       },
     ];
   });

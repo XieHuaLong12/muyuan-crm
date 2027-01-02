@@ -21,7 +21,8 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/client';
 import { defaultInboxSort } from '@/lib/inbox-context';
-import { inboxDisplay } from './inbox-display';
+import { inboxDisplay, listReceipt } from './inbox-display';
+import { Status } from './ChatMedia';
 import { pollInbox } from './poll-inbox';
 import { socialCategories, socialStates } from '@/lib/social-contract';
 import { Dialog } from '@/components/ui/dialog';
@@ -102,6 +103,8 @@ function ThreadItem({
   const who = post ? r.postTitle || '原帖评论' : r.name;
   const channel = r.platform === 'FACEBOOK' && !comment ? 'Messenger' : platformLabels[r.platform];
   const badge = display.label(r);
+  const receipt = r.platform === 'WHATSAPP' ? listReceipt(r.outbound, r.status) : null;
+  const grade = r.platform === 'WHATSAPP' && r.grade ? r.grade + ' 级' : '';
   const Icon = r.platform === 'INSTAGRAM' ? Instagram : r.platform === 'FACEBOOK' ? Facebook : MessageCircle;
   const left = windowLeft(r.expiresAt, now);
   return (
@@ -112,7 +115,9 @@ function ThreadItem({
       onClick={choose}
       aria-current={active ? 'true' : undefined}
       title={[who, channel, r.assetName, r.brand].filter(Boolean).join(' · ')}
-      aria-label={who + ' · ' + channel + ' · ' + r.assetName + (r.unread ? ' · 未读' : '')}
+      aria-label={[who, channel, r.assetName, r.unread && '未读', grade, receipt && '我方' + receipt.label]
+        .filter(Boolean)
+        .join(' · ')}
     >
       <span className={platformClass(r.platform)}>
         {post ? <MessagesSquare size={18} /> : initial(who)}
@@ -139,23 +144,36 @@ function ThreadItem({
             {post ? r.name + ' · ' : ''}
             {r.preview}
           </span>
-          <span className="mi-tags">
-            {post ? (
-              <em>
-                {r.postCount} 条 · {r.pendingCount} 待处理
-              </em>
-            ) : r.pendingSince ? (
-              <em className="mi-wait">待回复 {formatWait(r.pendingSince, now)}</em>
-            ) : r.platform !== 'WHATSAPP' && r.ignored ? (
-              <em>已忽略</em>
-            ) : null}
-            {!r.customerId && <em>访客</em>}
-            {comment && r.category !== 'UNSORTED' && <em>{socialCategories[r.category]}</em>}
-            {r.platform === 'WHATSAPP' && r.grade && <em>{r.grade} 级</em>}
-            {r.platform !== 'WHATSAPP' && r.assetState !== 'ACTIVE' && <em>{socialStates[r.assetState]}</em>}
-            {r.platform === 'WHATSAPP' && !r.canSend && <em>只读</em>}
-            {left && left.minutes > 0 && left.minutes < 120 && <em>剩 {left.text}</em>}
-            {r.platform === 'WHATSAPP' && <RowTags tags={r.tags} />}
+          <span className="mi-thread-footer">
+            <span className="mi-tags">
+              {post ? (
+                <em>
+                  {r.postCount} 条 · {r.pendingCount} 待处理
+                </em>
+              ) : r.pendingSince ? (
+                <em className="mi-wait">待回复 {formatWait(r.pendingSince, now)}</em>
+              ) : r.platform !== 'WHATSAPP' && r.ignored ? (
+                <em>已忽略</em>
+              ) : null}
+              {!r.customerId && <em>访客</em>}
+              {comment && r.category !== 'UNSORTED' && <em>{socialCategories[r.category]}</em>}
+              {r.platform === 'WHATSAPP' && grade && (
+                <em className={'bos-chat-grade is-' + r.grade}>{grade}</em>
+              )}
+              {r.platform !== 'WHATSAPP' && r.assetState !== 'ACTIVE' && <em>{socialStates[r.assetState]}</em>}
+              {r.platform === 'WHATSAPP' && !r.canSend && <em>只读</em>}
+              {left && left.minutes > 0 && left.minutes < 120 && <em>剩 {left.text}</em>}
+              {r.platform === 'WHATSAPP' && <RowTags tags={r.tags} />}
+            </span>
+            {receipt && (
+              <span className="mi-list-receipt" data-status={receipt.status}>
+                {['SENT', 'DELIVERED', 'READ'].includes(receipt.status) ? (
+                  <Status status={receipt.status} />
+                ) : (
+                  receipt.label
+                )}
+              </span>
+            )}
           </span>
         </span>
       )}

@@ -24,3 +24,19 @@ export function inboxDisplay(accounts: Account[], selected?: string) {
     },
   };
 }
+
+const receiptText = {
+  PENDING: '提交中',
+  ENQUEUED: '待回执',
+  SENT: '已发送',
+  DELIVERED: '已送达',
+  READ: '已读',
+  FAILED: '发送失败',
+  UNKNOWN: '待核对',
+};
+
+export function listReceipt(outbound: boolean, status: string) {
+  const key = status.toUpperCase();
+  if (!outbound || !Object.hasOwn(receiptText, key)) return null;
+  return { status: key, label: receiptText[key as keyof typeof receiptText] };
+}
