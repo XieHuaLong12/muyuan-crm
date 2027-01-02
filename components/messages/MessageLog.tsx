@@ -323,12 +323,12 @@ export function MessageLog({
                         ))}
                       {translated?.state === 'READY' && !hidden.includes(m.id) && (
                         <div className="mi-translated">
-                          <p lang="zh-CN" dir="auto">
+                          <p lang="zh-CN" dir="auto" tabIndex={0}>
                             {translated.text}
+                            <small dir="ltr">
+                              中文 · {translated.provider} {translated.model} · {formatDateTime(translated.at, zone)}
+                            </small>
                           </p>
-                          <small>
-                            中文 · {translated.provider} {translated.model} · {formatDateTime(translated.at, zone)}
-                          </small>
                           <Difference source={body} text={translated.text} />
                         </div>
                       )}

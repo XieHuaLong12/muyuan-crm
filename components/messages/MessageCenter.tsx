@@ -8,6 +8,9 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Inbox,
+  Instagram,
+  Facebook,
+  MessageCircle,
   MessagesSquare,
   MessageSquareText,
   Plus,
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '@/lib/client';
 import { defaultInboxSort } from '@/lib/inbox-context';
+import { inboxDisplay } from './inbox-display';
 import { pollInbox } from './poll-inbox';
 import { socialCategories, socialStates } from '@/lib/social-contract';
 import { Dialog } from '@/components/ui/dialog';
@@ -76,6 +80,7 @@ function formatWait(iso: string, now: number) {
 }
 function ThreadItem({
   item: r,
+  display,
   active,
   zone,
   now,
@@ -84,6 +89,7 @@ function ThreadItem({
   group,
 }: {
   item: Room;
+  display: ReturnType<typeof inboxDisplay>;
   active: boolean;
   zone: string;
   now: number;
@@ -95,6 +101,8 @@ function ThreadItem({
   const post = comment && group && !!r.postId;
   const who = post ? r.postTitle || '原帖评论' : r.name;
   const channel = r.platform === 'FACEBOOK' && !comment ? 'Messenger' : platformLabels[r.platform];
+  const badge = display.label(r);
+  const Icon = r.platform === 'INSTAGRAM' ? Instagram : r.platform === 'FACEBOOK' ? Facebook : MessageCircle;
   const left = windowLeft(r.expiresAt, now);
   return (
     <button
@@ -114,14 +122,19 @@ function ThreadItem({
         <span className="mi-thread-info">
           <span>
             <strong>{who}</strong>
+            {badge?.icon && <Icon size={14} aria-hidden="true" />}
+            {badge?.text && <span className="mi-account">{badge.text}</span>}
+            {badge && comment && <span className="mi-account">评论</span>}
             <time dateTime={r.lastAt}>{formatListTime(r.lastAt, zone, new Date(now))}</time>
           </span>
-          <span className="mi-account">
-            <b>
-              {channel} {comment ? '评论' : ''}
-            </b>
-            <span>{r.assetName}</span>
-          </span>
+          {!badge && (
+            <span className="mi-account">
+              <b>
+                {channel} {comment ? '评论' : ''}
+              </b>
+              <span>{r.assetName}</span>
+            </span>
+          )}
           <span className="mi-snippet" dir="auto">
             {post ? r.name + ' · ' : ''}
             {r.preview}
@@ -133,9 +146,9 @@ function ThreadItem({
               </em>
             ) : r.pendingSince ? (
               <em className="mi-wait">待回复 {formatWait(r.pendingSince, now)}</em>
-            ) : (
-              <em>{r.platform !== 'WHATSAPP' && r.ignored ? '已忽略' : '已处理'}</em>
-            )}
+            ) : r.platform !== 'WHATSAPP' && r.ignored ? (
+              <em>已忽略</em>
+            ) : null}
             {!r.customerId && <em>访客</em>}
             {comment && r.category !== 'UNSORTED' && <em>{socialCategories[r.category]}</em>}
             {r.platform === 'WHATSAPP' && r.grade && <em>{r.grade} 级</em>}
@@ -412,8 +425,10 @@ export function MessageCenter(props: CenterProps) {
     ...(rooms?.socialAssets || []).map((r) => ({ id: r.id, name: r.name, brand: r.brand, platform: r.platform })),
     ...(rooms?.businesses || [])
       .filter((r) => r.mode !== 'REVOKED')
-      .map((r) => ({ id: r.key, name: r.alias, brand: r.brand, platform: 'WHATSAPP' as const })),
+      .map((r) => ({ id: r.key, name: r.alias, display: r.display, brand: r.brand, platform: 'WHATSAPP' as const })),
   ];
+  const display = inboxDisplay(accounts, f.assetId);
+  const hideTypes = display.onlyWhatsApp && !counts?.comments && !f.kind && !f.postId && !f.category && !special;
   const healthy = accounts.length
     ? accounts.length -
       (rooms?.socialAssets || []).filter((r) => r.state !== 'ACTIVE' || r.gapSince).length -
@@ -478,11 +493,19 @@ export function MessageCenter(props: CenterProps) {
           ? selection.conversation === r.conversationId
           : !!selection.archive && selection.archive === r.archive)
       : selection.social === r.id;
+  const filterButton = (
+    <button title="筛选和排序" aria-label="筛选和排序" aria-expanded={more} onClick={() => advanced(!more)}>
+      <SlidersHorizontal size={16} />
+    </button>
+  );
   const noRows = special ? !queue?.pending.length && !queue?.todo.length && !queue?.numbers.length : !items.length;
   return (
     <div
       className={
-        'bos-messages-page mi-inbox' + (full ? ' mi-full' : '') + (chosen ? ' mi-selected' : '') + (hideRail ? ' mi-fold' : '')
+        'bos-messages-page mi-inbox' +
+        (full ? ' mi-full' : '') +
+        (chosen ? ' mi-selected' : '') +
+        (hideRail ? ' mi-fold' : '')
       }
     >
       <div className="mi-top">
@@ -494,15 +517,19 @@ export function MessageCenter(props: CenterProps) {
                 <span>
                   待回复 <b>{counts.pendingDm}</b>
                 </span>
-                <span>
-                  待处理评论 <b>{counts.pendingComments}</b>
-                </span>
+                {counts.pendingComments > 0 && (
+                  <span>
+                    待处理评论 <b>{counts.pendingComments}</b>
+                  </span>
+                )}
                 <span>
                   未读 <b>{counts.unread}</b>
                 </span>
-                <span>
-                  访客 <b>{counts.visitors}</b>
-                </span>
+                {counts.visitors > 0 && (
+                  <span>
+                    访客 <b>{counts.visitors}</b>
+                  </span>
+                )}
                 <span>
                   客户 <b>{counts.customers}</b>
                 </span>
@@ -514,9 +541,9 @@ export function MessageCenter(props: CenterProps) {
             )}
           </span>
         )}
-        {!special && rooms && (
+        {!special && rooms && (!accounts.length || healthy < accounts.length) && (
           <button className="mi-health" onClick={() => openAccounts(true)} aria-label="查看接收账号状态">
-            可读写 {healthy}/{accounts.length}
+            {accounts.length ? '可读写 ' + healthy + '/' + accounts.length : '暂无可读账号'}
             {healthy < accounts.length ? ' · ' + (accounts.length - healthy) + ' 需核对' : ''}
           </button>
         )}
@@ -607,6 +634,7 @@ export function MessageCenter(props: CenterProps) {
                   />
                 </label>
               )}
+              {!hideRail && display.hidePicker && filterButton}
               <button title="发起新会话" aria-label="发起新会话" onClick={() => create(true)}>
                 <Plus size={17} />
               </button>
@@ -627,62 +655,66 @@ export function MessageCenter(props: CenterProps) {
             </div>
             {!hideRail && (
               <>
-                <div className="mi-flex">
-                  <select
-                    aria-label="接收账号"
-                    value={f.assetId || ''}
-                    disabled={special}
-                    onChange={(e) => {
-                      const a = accounts.find((a) => a.id === e.target.value);
-                      change({
-                        assetId: a?.id,
-                        platform: a?.platform,
-                        brand: undefined,
-                        postId: undefined,
-                        kind: a?.platform === 'WHATSAPP' ? undefined : f.kind,
-                      });
-                    }}
-                  >
-                    <option value="">全部已授权账号 · {accounts.length}</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {platformLabels[a.platform]} · {a.brand ? a.brand + ' / ' : ''}
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button title="筛选和排序" aria-label="筛选和排序" aria-expanded={more} onClick={() => advanced(!more)}>
-                    <SlidersHorizontal size={16} />
-                  </button>
-                </div>
-                <div className="mi-segments" role="group" aria-label="消息类型">
-                  {(
-                    [
-                      ['', '全部', counts?.total],
-                      ['DM', '私信', counts?.dm],
-                      ['COMMENT', '评论', counts?.comments],
-                    ] as const
-                  ).map(([key, name, n]) => (
-                    <button
-                      key={key}
-                      aria-pressed={!special && (f.kind || '') === key}
-                      onClick={() =>
+                {!display.hidePicker && (
+                  <div className="mi-flex">
+                    <select
+                      aria-label="接收账号"
+                      value={f.assetId || ''}
+                      disabled={special}
+                      onChange={(e) => {
+                        const a = accounts.find((a) => a.id === e.target.value);
                         change({
-                          kind: key,
-                          filter: undefined,
+                          assetId: a?.id,
+                          platform: a?.platform,
+                          brand: undefined,
                           postId: undefined,
-                          category: key === 'COMMENT' ? f.category : undefined,
-                        })
-                      }
+                          kind: a?.platform === 'WHATSAPP' ? undefined : f.kind,
+                        });
+                      }}
                     >
-                      {name} {n ?? ''}
-                    </button>
-                  ))}
-                </div>
+                      <option value="">全部已授权账号 · {accounts.length}</option>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {platformLabels[a.platform]} · {a.brand ? a.brand + ' / ' : ''}
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    {filterButton}
+                  </div>
+                )}
+                {!hideTypes && (
+                  <div className="mi-segments" role="group" aria-label="消息类型">
+                    {(
+                      [
+                        ['', '全部', counts?.total],
+                        ['DM', '私信', counts?.dm],
+                        ['COMMENT', '评论', counts?.comments],
+                      ] as const
+                    ).map(([key, name, n]) => (
+                      <button
+                        key={key}
+                        aria-pressed={!special && (f.kind || '') === key}
+                        onClick={() =>
+                          change({
+                            kind: key,
+                            filter: undefined,
+                            postId: undefined,
+                            category: key === 'COMMENT' ? f.category : undefined,
+                          })
+                        }
+                      >
+                        {name} {n ?? ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="mi-flex mi-status">
                   <select
                     aria-label="处理范围"
-                    value={special || f.filter ? f.filter : stages.length === 1 ? stages[0] : stages.length ? 'mix' : ''}
+                    value={
+                      special || f.filter ? f.filter : stages.length === 1 ? stages[0] : stages.length ? 'mix' : ''
+                    }
                     onChange={(e) => {
                       const value = e.target.value;
                       const status = Object.hasOwn(statusOptions, value) ? value : '';
@@ -757,6 +789,9 @@ export function MessageCenter(props: CenterProps) {
                   <div className="mi-filters">
                     <div className="mi-flex">
                       <strong>筛选</strong>
+                      {!special && accounts.length > 0 && healthy === accounts.length && (
+                        <button onClick={() => openAccounts(true)}>接收账号状态</button>
+                      )}
                       <button onClick={reset}>清空</button>
                       <button aria-label="关闭筛选" onClick={() => advanced(false)}>
                         <X size={16} />
@@ -890,6 +925,7 @@ export function MessageCenter(props: CenterProps) {
                 <ThreadItem
                   key={r.platform + r.id}
                   item={r}
+                  display={display}
                   zone={timezone}
                   now={now}
                   active={active(r)}
@@ -935,6 +971,7 @@ export function MessageCenter(props: CenterProps) {
             key={JSON.stringify(selection)}
             {...props}
             selection={selection}
+            singleWa={display.singleWa}
             businesses={rooms?.businesses || []}
             onOpen={selectRoom}
             onResolve={resolveRoom}

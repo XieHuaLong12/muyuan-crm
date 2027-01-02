@@ -1914,3 +1914,23 @@
     font-size: 16px;
   }
 }
+
+.mi-thread-info > span:first-child time {
+  margin-left: auto;
+}
+.mi-thread-info > span:first-child svg {
+  flex: none;
+  color: var(--mu-subtle);
+}
+.mi-thread-info > span:first-child .mi-account {
+  max-width: 38%;
+}
+.mi-inbox .mi-tags:empty {
+  display: none;
+}
+.mi-translated p > small {
+  display: none;
+}
+.mi-translated p:is(:hover, :focus) > small {
+  display: block;
+}

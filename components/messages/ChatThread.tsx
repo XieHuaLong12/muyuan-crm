@@ -328,6 +328,7 @@ function RoomSurface(
         : expiry && (!wa || wa.window.status !== 'UNKNOWN')
           ? '窗口已关闭'
           : '暂无有效窗口';
+  const hideAccount = !!props.singleWa && !!wa?.activeRoom && !wa.archive && wa.sending.businessKey === props.singleWa;
   const profile = (
     <div className="mi-profile-content">
       {!props.drawer && (
@@ -361,6 +362,7 @@ function RoomSurface(
           chat
           social={!!s}
           conversation={wa?.activeRoom}
+          hideBusinessAccount={hideAccount}
           revision={messages.length}
           onChanged={(message) => {
             tell(message);
@@ -404,10 +406,12 @@ function RoomSurface(
             )}
             <div className="mi-heading">
               <h2>{name}</h2>
-              <span>
-                {s ? platformLabels[s.platform] + (comment ? ' 评论' : ' 私信') : 'WhatsApp'} ·{' '}
-                {s?.assetName || wa?.sending.alias || '未选业务号'}
-              </span>
+              {!hideAccount && (
+                <span>
+                  {s ? platformLabels[s.platform] + (comment ? ' 评论' : ' 私信') : 'WhatsApp'} ·{' '}
+                  {s?.assetName || wa?.sending.alias || '未选业务号'}
+                </span>
+              )}
             </div>
             <button aria-label="搜索会话内消息" title="搜索会话内消息" onClick={() => setSearch(true)}>
               <Search size={17} />
